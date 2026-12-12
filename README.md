@@ -2,6 +2,18 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.6.0: Sealed-Produkte
+
+- **Versiegelte Produkte sammeln** – für alle drei Spiele: Booster, Displays (Booster-Boxen), Elite-Trainer-Boxen, Tins, Blister, Kollektionen und Decks. In der Sammlung gibt es dafür die Ansicht **Sealed** neben Karten und Sets.
+- **Per Foto:** Verpackung fotografieren, die KI liest Produkt, Art, Sprache und Zustand (auch deutsche Namen wie „Top-Trainer-Box“), die App zeigt die passenden Einträge aus dem Katalog zur Auswahl. Das eigene Foto wird das Bild des Produkts. Erkennt der normale Scan keine Karte, bietet er „Ist ein Sealed-Produkt“ an.
+- **Per Suche:** „Paldea Evolved Display“, „151 Top-Trainer-Box“ … mit Filter nach Art. Nicht im Katalog? „Ohne Katalog anlegen“.
+- **Preise in Euro von Cardmarket**, einmal am Tag: Trend, „ab“, 7- und 30-Tage-Schnitt, Preisverlauf, Kurse. Gilt für das Produkt in allen Sprachen.
+- **Eigener Wert:** Wer mag, trägt selbst einen Wert ein; der zählt dann statt des Cardmarket-Preises (praktisch bei Produkten ohne Preis).
+- Anzahl, Kaufpreis und Gewinn, Zustand (versiegelt, Folie beschädigt, geöffnet), Alben und Vitrine wie bei Karten. Gleiches Produkt nochmal hinzugefügt: Die Anzahl steigt.
+- Summen auf Startseite, in der Sammlung und im Profil zählen Sealed mit; in Karten-Ansicht, Sets und Doppelten bleiben sie außen vor.
+
+**Woher die Daten kommen:** Eine GitHub Action (`.github/workflows/sealed.yml`, Skript `tools/sealed.mjs`) lädt jeden Morgen den Produktkatalog und die Preisliste, die Cardmarket allen Nutzern kostenlos zum Herunterladen anbietet (Pokémon, One Piece, Yu-Gi-Oh!), dazu die Produktbilder von TCGplayer über tcgcsv.com (zugeordnet über den Namen, nur geänderte Gruppen). Sie legt das Ergebnis als `data/sealed-<spiel>.json` neben die App. Die App lädt nur diese eigenen Dateien – ohne Konto, ohne Kosten, offline aus dem Zwischenspeicher. Direkt aus dem Browser ginge das nicht (die Quellen erlauben keinen Abruf von fremden Seiten). Auf Knopfdruck: GitHub → Actions → „Sealed-Preise aktualisieren“ → „Run workflow“.
+
 ## Neu in 2.5.0: Mehrere Karten auf einem Foto, sicherer erkennen
 
 - **Mehrere Karten auf einmal:** Im Stapel und beim normalen Scannen dürfen mehrere Karten auf einem Foto liegen (am besten bis zu 9, mit etwas Abstand, auf ruhigem Untergrund, von oben). Die KI findet alle Karten und ihre Ecken; die App schneidet jede Karte aus dem Originalfoto in voller Auflösung aus, zieht sie gerade und sucht sie einzeln. Liegen beim normalen Scannen mehrere Karten auf dem Foto, geht es automatisch im Stapel weiter. Jede Karte steht dort mit ihrem eigenen Ausschnitt.

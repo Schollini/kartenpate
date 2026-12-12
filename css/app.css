@@ -1058,3 +1058,21 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .w-or { margin: -4px 0 0; text-align: center; color: var(--ink-2); font-size: 14px; }
 .w-ok { width: 84px; height: 84px; border-radius: 50%; display: grid; place-items: center; background: var(--up); color: #fff; }
 .w-ok svg { width: 44px; height: 44px; }
+
+/* ---------- Sealed-Produkte: Verpackungen sind nicht kartenförmig */
+.sealed-actions { display: flex; gap: 10px; margin: 4px 0 18px; }
+.sealed-actions .btn { flex: 1; min-width: 0; }
+.tile.sealed .card-img, .sealed-choice .card-img, .sealed-photo .card-img, .sealed-stage .card-img {
+  aspect-ratio: 1; object-fit: contain; border-radius: 10px; background: var(--surface);
+}
+.tile.sealed .card-img { box-shadow: 0 2px 8px rgba(22, 27, 36, .1); }
+.sealed-ph { display: grid; place-items: center; aspect-ratio: 1; border-radius: 10px; background: var(--surface); color: var(--ink-2); box-shadow: 0 2px 8px rgba(22, 27, 36, .08); }
+.sealed-ph svg { width: 38%; height: auto; opacity: .6; }
+.sealed-ph.big { width: 100%; }
+.sealed-photo { width: min(80vw, 320px); }
+.sealed-types { margin-top: 12px; }
+.sealed-results { max-height: none; }
+@media (max-width: 360px) {
+  .v { font-size: 10.5px; letter-spacing: -0.01em; }
+  .v > span:not(.v-n) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+}

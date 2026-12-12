@@ -305,3 +305,61 @@ export async function testKey(key) {
     clearTimeout(timer);
   }
 }
+
+// ---------- Sealed-Produkte (Booster, Display, Elite-Trainer-Box, Tin …)
+
+const SEALED_SCHEMA = {
+  type: 'object',
+  properties: {
+    isSealed: { type: 'boolean', description: 'Ist ein verpacktes Produkt eines der drei Spiele zu sehen (kein einzelne Karte)?' },
+    game: { type: 'string', enum: ['pokemon', 'onepiece', 'yugioh', 'other'] },
+    name: { type: 'string', description: 'Produktname, wie er auf der Verpackung steht (Originalsprache)' },
+    nameEn: { type: 'string', description: 'Englischer Produktname, wie Cardmarket ihn führt, z. B. "Paldea Evolved Booster Box", "151 Elite Trainer Box", "Stellar Crown Booster", "Romance Dawn Booster Box", "Structure Deck: Dragons Collide"' },
+    setName: { type: 'string', description: 'Englischer Name der Erweiterung, z. B. "Paldea Evolved"; leer, wenn keine' },
+    type: { type: 'string', enum: ['booster', 'display', 'etb', 'tin', 'blister', 'box', 'deck', 'special', 'other'] },
+    language: { type: 'string', description: 'Sprache der Verpackung als Kürzel (de, en, fr, it, es, ja, ko, zh)' },
+    condition: { type: 'string', enum: ['sealed', 'damaged', 'open', 'unknown'] },
+    box: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] des Produkts, 0–1000' },
+    problem: { type: 'string' },
+  },
+  required: ['isSealed', 'game', 'name', 'nameEn', 'setName', 'type', 'language', 'condition', 'box', 'problem'],
+};
+
+const SEALED_PROMPT = [
+  'Du siehst ein Foto eines versiegelten Sammelkarten-Produkts (Pokémon, One Piece Card Game oder Yu-Gi-Oh!), zum Beispiel einen Booster, ein Display (Booster-Box), eine Elite-Trainer-Box (deutsch: Top-Trainer-Box), eine Tin-Box, einen Blister, eine Kollektion oder ein Deck.',
+  '- type: booster = einzelnes Booster-Päckchen; display = Karton mit vielen Boostern (Booster Box); etb = Elite-/Top-Trainer-Box; tin = Metalldose; blister = Plastikverpackung mit Booster und Promo; box = Kollektion, Premium- oder Geschenkbox; deck = Themen-, Struktur-, Starter- oder Battle-Deck; special = Special Edition; sonst other.',
+  '- nameEn: so, wie das Produkt auf Cardmarket heißen würde: englischer Name der Erweiterung plus Art, z. B. „Paldea Evolved Booster Box“. Deutsche Namen übersetzt du (Karmesin & Purpur = Scarlet & Violet, Top-Trainer-Box = Elite Trainer Box).',
+  '- condition: sealed = Folie/Verpackung unbeschädigt zu sehen; damaged = beschädigt; open = geöffnet; unknown = nicht zu erkennen.',
+  '- Rate nichts. Ist der Name nicht lesbar, beschreib in problem, was fehlt.',
+  '- Ist kein solches Produkt zu sehen (z. B. eine einzelne Karte), setze isSealed auf false.',
+].join('\n');
+
+export async function identifySealed(photoBlob, { timeoutMs = 90000 } = {}) {
+  const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = (model) => call({
+    contents: [{ role: 'user', parts: [imagePart, { text: SEALED_PROMPT }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SEALED_SCHEMA, temperature: 0.1 },
+  }, controller.signal, model);
+  try {
+    const { data } = await withFallback(run, controller.signal);
+    const r = parseJson(textOf(data)) || {};
+    const str = (v) => String(v ?? '').trim();
+    const game = ['pokemon', 'onepiece', 'yugioh'].includes(r.game) ? r.game : 'pokemon';
+    return {
+      isSealed: r.isSealed !== false && !!(str(r.name) || str(r.nameEn)) && r.game !== 'other',
+      game,
+      name: str(r.name),
+      nameEn: str(r.nameEn),
+      setName: str(r.setName),
+      type: str(r.type) || 'other',
+      language: str(r.language).toLowerCase().slice(0, 2),
+      condition: ['sealed', 'damaged', 'open'].includes(r.condition) ? r.condition : '',
+      box: Array.isArray(r.box) && r.box.length === 4 ? r.box.map(Number) : null,
+      problem: str(r.problem),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}

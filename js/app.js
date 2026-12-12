@@ -8,9 +8,10 @@ import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
+import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.5.0';
+export const APP_VERSION = '2.6.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -20,6 +21,7 @@ const batchInput = document.getElementById('batch-input');
 const importInput = document.getElementById('import-input');
 const avatarInput = document.getElementById('avatar-input');
 const ownInput = document.getElementById('own-input');
+const sealedInput = document.getElementById('sealed-input');
 let ownTarget = '';
 ownInput.addEventListener('change', () => {
   const file = ownInput.files?.[0];
@@ -100,7 +102,7 @@ async function removeOwnPhoto(id) {
 // Bildquellen je nach Spiel; Objekte aus der Suche (ohne eigene ID) gehen auch
 function imagesOf(c, quality) {
   if (c.id && ownPhotos.has(c.id)) return [ownPhotos.get(c.id)[quality === 'high' ? 'full' : 'thumb']];
-  if (gameOf(c) !== 'pokemon') return [quality === 'high' ? c.image || c.imageSmall : c.imageSmall || c.image].filter(Boolean);
+  if (c.kind === 'sealed' || gameOf(c) !== 'pokemon') return [quality === 'high' ? c.image || c.imageSmall : c.imageSmall || c.image].filter(Boolean);
   return TCG.imageCandidates(c.image, 'tcgId' in c ? c.tcgId : c.id, quality, c.lang);
 }
 const thumbSrc = (c) => imagesOf(c, 'low');
@@ -222,7 +224,9 @@ document.addEventListener('error', (e) => {
 }, true);
 
 // Wert in Euro; Dollar-Preise (One Piece, Yu-Gi-Oh!) werden zum aktuellen Kurs umgerechnet
-const value = (c) => (c?.price?.value ? Games.toEur(c.price.value, c.price.currency) : null);
+// Sealed: Ein selbst eingetragener Wert geht vor (z. B. ohne Cardmarket-Preis)
+const value = (c) => (c?.ownValue > 0 ? c.ownValue : c?.price?.value ? Games.toEur(c.price.value, c.price.currency) : null);
+const isSealed = (c) => c?.kind === 'sealed';
 const gameOf = Games.gameOf;
 // Betrag anzeigen: Euro direkt, Dollar als „≈ … €“
 const fmtPrice = (v, cur) => (cur === 'USD' ? `≈ ${fmtMoney(Games.toEur(v, 'USD'))}` : fmtMoney(v, cur));
@@ -309,7 +313,7 @@ async function mergeCards(target, others) {
 }
 const numberLabel = (c) => (gameOf(c) !== 'pokemon' ? c.localId || c.code || c.ai?.cardCode || '' : numberLabelPokemon(c));
 const numberLabelPokemon = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
-const priceShort = (c) => (c.price ? `<b>${esc(fmtPrice(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
+const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : c.price ? `<b>${esc(fmtPrice(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
 // Kleine Prozentangabe neben dem Preis: heutiger Trend gegenüber dem 7-Tage-Schnitt auf Cardmarket
 function tileMove(c) {
   const p = c.price;
@@ -340,7 +344,9 @@ function valueToggle(list) {
 
 function tile(c) {
   const n = qtyOf(c);
-  return `<a class="tile" href="#/karte/${esc(c.id)}"><span class="tile-img">${cardImg(thumbSrc(c))}${n > 1 ? `<span class="tile-qty" aria-label="${n} Exemplare">×${n}</span>` : ''}</span>
+  const src = thumbSrc(c);
+  const img = isSealed(c) && !src.length ? `<span class="sealed-ph" aria-hidden="true">${icon.box}</span>` : cardImg(src);
+  return `<a class="tile${isSealed(c) ? ' sealed' : ''}" href="#/karte/${esc(c.id)}"><span class="tile-img">${img}${n > 1 ? `<span class="tile-qty" aria-label="${n} Exemplare">×${n}</span>` : ''}</span>
     <span class="tile-name">${esc(c.name || 'Unbekannte Karte')}</span>
     <span class="tile-price">${priceShort(c)}${tileMove(c)}</span></a>`;
 }
@@ -350,7 +356,7 @@ function applyPrice(card, { resetHistory = false, track = false } = {}) {
   // Beim Aktualisieren den bisherigen Preis merken, für „seit letztem Mal“ in den Kursen
   if (track && card.price) card.prev = { v: card.price.value, c: card.price.currency, at: card.priceAt || '' };
   if (resetHistory) card.prev = null;
-  card.price = gameOf(card) === 'pokemon' ? TCG.priceFor(card.pricing, card.variantsDetailed, card.variant) : (card.priceData || null);
+  card.price = gameOf(card) === 'pokemon' && !isSealed(card) ? TCG.priceFor(card.pricing, card.variantsDetailed, card.variant) : (card.priceData || null);
   card.priceAt = new Date().toISOString();
   if (resetHistory) card.history = [];
   if (!card.price) return card;
@@ -387,7 +393,7 @@ function render() {
   const key = `${page}/${arg}`;
   const changed = key !== routeKey;
   routeKey = key;
-  document.body.classList.toggle('no-tabbar', page === 'scan');
+  document.body.classList.toggle('no-tabbar', page === 'scan' || page === 'sealed-scan');
   renderTabbar(page);
   let html;
   if (page === 'sammlung') html = viewCollection();
@@ -400,6 +406,7 @@ function render() {
   else if (page === 'scan') html = viewScan();
   else if (page === 'wunsch') html = viewWish(arg);
   else if (page === 'stapel') html = viewBatch();
+  else if (page === 'sealed-scan') html = viewSealedScan();
   else html = viewStart();
   if (html === null) return; // Ansicht hat umgeleitet
   if (changed) {
@@ -456,7 +463,7 @@ function viewStart() {
   const date = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
   const name = (prefs.profile.name || '').trim().split(/\s+/)[0];
   const running = batch?.items.length ? `${batch.items.filter((x) => x.status === 'done').length}/${batch.items.length}` : '';
-  const games = Games.GAMES.filter((g) => gameCards(g.id).length);
+  const games = Games.GAMES.filter((g) => gameAll(g.id).length);
   const weekAgo = new Date(Date.now() - 7 * DAY).toISOString();
   return `
     <header class="start-head">
@@ -478,7 +485,7 @@ function viewStart() {
     ${backupNotice()}
 
     ${games.map((g) => {
-      const list = gameCards(g.id);
+      const list = gameAll(g.id);
       const week = list.filter((c) => (c.createdAt || '') >= weekAgo).length;
       return `<section class="start-sec">
         <h2 class="sec-head">${gameBadge(g.id, 'sm')}<span>Neu bei ${esc(g.name)}</span>${week ? `<small>· ${week} diese Woche</small>` : ''}
@@ -512,12 +519,13 @@ function valueCard() {
   const hidden = prefs.hideValue;
   const ch = dayChange();
   const dir = ch && Math.abs(ch.pct) >= 0.0005 ? (ch.pct > 0 ? 'up' : 'down') : 'flat';
-  const nGames = Games.GAMES.filter((g) => gameCards(g.id).length).length;
+  const nGames = Games.GAMES.filter((g) => gameAll(g.id).length).length;
+  const nSealed = countOf(cards.filter(isSealed));
   return `<div class="value-card">
     <div class="vc-top"><span>Deine Sammlung</span>
       <button class="vc-eye" type="button" data-act="toggle-value" aria-pressed="${hidden}" aria-label="${hidden ? 'Wert anzeigen' : 'Wert ausblenden'}">${hidden ? icon.eyeOff : icon.eye}</button></div>
     <div class="vc-value">${hidden ? `${HIDDEN} €` : esc(fmtMoney(totalValue(cards)))}</div>
-    <div class="vc-bottom"><span>${plural(countOf(cards), 'Karte', 'Karten')}${nGames > 1 ? ` in ${nGames} Spielen` : ''}</span>
+    <div class="vc-bottom"><span>${plural(countOf(onlyCards()), 'Karte', 'Karten')}${nSealed ? ` · ${nSealed} Sealed` : ''}${nGames > 1 ? ` in ${nGames} Spielen` : ''}</span>
       ${ch ? `<a class="vc-move ${dir}" href="#/sammlung" data-act="open-collection" data-view="kurse"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span> ${esc(fmtPct(ch.pct).replace(/^[+−-]/, ''))} ${esc(ch.label)}</a>` : ''}</div>
   </div>`;
 }
@@ -755,6 +763,7 @@ function viewScan() {
       ${s.status === 'error' ? `<button class="btn primary block" type="button" data-act="scan-retry">${icon.refresh}Nochmal versuchen</button>` : ''}
       <button class="btn ${s.status === 'error' ? 'outline' : 'primary'} block" type="button" data-act="camera">${icon.scan}Neues Foto</button>
       <button class="btn outline block" type="button" data-act="scan-search">${icon.search}Karte suchen</button>
+      ${s.status === 'notcard' ? `<button class="btn outline block" type="button" data-act="scan-as-sealed">${icon.box}Ist ein Sealed-Produkt</button>` : ''}
       ${s.ai?.isCard && s.status !== 'notcard' ? '<button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>' : ''}
     </div>`;
 }
@@ -845,7 +854,7 @@ let query = '';
 // Ansicht der Sammlung: alle Karten, Sets oder Alben (früher war „Set“ eine Sortierung)
 function collView() {
   const v = ls.get('karten.view', '');
-  if (v === 'all' || v === 'sets' || v === 'albums' || v === 'kurse' || v === 'wishes') return v;
+  if (['all', 'sets', 'sealed', 'albums', 'kurse', 'wishes'].includes(v)) return v;
   return prefs.sort === 'set' ? 'sets' : 'all';
 }
 function setCollView(v) {
@@ -1167,7 +1176,11 @@ function filterCards(list, q) {
 }
 
 // Karten des Spiels, das die Sammlung gerade zeigt
-const gameCards = (game = prefs.game) => cards.filter((c) => gameOf(c) === game);
+// Karten eines Spiels (ohne Sealed), Sealed-Produkte eines Spiels, alles zusammen
+const gameCards = (game = prefs.game) => cards.filter((c) => gameOf(c) === game && !isSealed(c));
+const gameSealed = (game = prefs.game) => cards.filter((c) => gameOf(c) === game && isSealed(c));
+const gameAll = (game = prefs.game) => cards.filter((c) => gameOf(c) === game);
+const onlyCards = () => cards.filter((c) => !isSealed(c));
 
 function gridHtml() {
   const f = filters();
@@ -1275,27 +1288,32 @@ function albumsHtml() {
 
 function viewCollection() {
   document.title = 'Sammlung · Cultor TCG';
-  const own = gameCards();
+  const own = gameAll();
+  const ownCards = gameCards();
+  const ownSealed = gameSealed();
   const gname = Games.gameName(prefs.game);
+  const counts = [ownCards.length ? plural(countOf(ownCards), 'Karte', 'Karten') : '', ownSealed.length ? `${countOf(ownSealed)} Sealed` : ''].filter(Boolean).join(' · ');
   const hero = `<header class="page-hero"><div>
       <h1 class="display">Sammlung</h1>
-      <p class="hero-sub">${own.length ? `${plural(countOf(own), 'Karte', 'Karten')} · ${valueToggle(own)}` : cards.length ? `Noch keine ${esc(gname)}-Karten` : 'Hier landen deine gescannten Karten.'}</p>
+      <p class="hero-sub">${own.length ? `${counts} · ${valueToggle(own)}` : cards.length ? `Noch keine ${esc(gname)}-Karten` : 'Hier landen deine gescannten Karten.'}</p>
     </div>
     ${cards.length ? `<div class="hero-actions"><button class="round-btn ${refreshing ? 'spin' : ''}" type="button" data-act="refresh" aria-label="Preise aktualisieren">${icon.refresh}</button></div>` : ''}
   </header>
   ${gameSwitch()}`;
-  const view = own.length ? collView() : collView() === 'wishes' ? 'wishes' : '';
+  const view = own.length ? collView() : ['wishes', 'sealed'].includes(collView()) ? collView() : '';
   const nWish = gameWishes().length;
   if (!view) {
     return `${hero}<div class="empty"><div class="ghost-card">${icon.plus}</div>
       <h2>Noch keine ${esc(gname)}-Karten</h2><p>Scann eine ${esc(gname)}-Karte, die App erkennt das Spiel selbst. Oder trag eine ohne Foto ein.</p>
       <button class="btn primary" type="button" data-act="camera">${icon.scan}Karte scannen</button>
       <button class="link-btn" type="button" data-act="search-new">${icon.search}Ohne Foto suchen</button>
+      <button class="link-btn" type="button" data-act="coll-view" data-view="sealed">${icon.box}Sealed-Produkte</button>
       <button class="link-btn" type="button" data-act="coll-view" data-view="wishes">${icon.heart}Wunschliste${nWish ? ` (${nWish})` : ''}</button></div>`;
   }
-  const views = [['all', 'Karten', icon.cards], ['sets', 'Sets', icon.viewSets], ['albums', 'Alben', icon.album], ['kurse', 'Kurse', icon.chart], ['wishes', 'Wünsche', icon.heart, nWish]];
+  const views = [['all', 'Karten', icon.cards], ['sets', 'Sets', icon.viewSets], ['sealed', 'Sealed', icon.box, ownSealed.length], ['albums', 'Alben', icon.album], ['kurse', 'Kurse', icon.chart], ['wishes', 'Wünsche', icon.heart, nWish]];
   let body;
   if (view === 'sets') body = setsHtml();
+  else if (view === 'sealed') body = sealedHtml();
   else if (view === 'albums') body = albumsHtml();
   else if (view === 'kurse') body = moversHtml();
   else if (view === 'wishes') body = wishesHtml();
@@ -1313,7 +1331,7 @@ function viewCollection() {
   return `${hero}
     <div class="views" role="group" aria-label="Ansicht">${views.map(([k, l, ic, n]) => `<button class="v" type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${ic}<span>${l}</span>${n ? `<span class="v-n">${n}</span>` : ''}</button>`).join('')}</div>
     ${body}
-    ${view === 'kurse' || (view === 'wishes' && !nWish) ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
+    ${view === 'kurse' || (view === 'wishes' && !nWish) || (view === 'sealed' && !ownSealed.length) ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
       <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`}`;
 }
 
@@ -1385,7 +1403,7 @@ function openAlbumPicker(albumId) {
   const a = albumById(albumId);
   if (!a) return;
   const chosen = new Set(a.cardIds || []);
-  const list = gameCards(albumGame(a));
+  const list = gameAll(albumGame(a));
   const grid = (q = '') => filterCards(list, q).map((c) => `<button class="choice pick" type="button" data-id="${esc(c.id)}" aria-pressed="${chosen.has(c.id)}">
       <span class="pick-img">${cardImg(thumbSrc(c))}<span class="pick-mark" aria-hidden="true">${icon.check}</span></span>
       <span><b>${esc(c.name)}</b>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span></button>`).join('');
@@ -1839,7 +1857,12 @@ function closeBatch() {
 let refreshing = false;
 // Neuen Preis einer Karte holen, je nach Spiel aus der passenden Datenbank
 async function fetchFresh(c) {
-  if (gameOf(c) === 'pokemon') {
+  if (isSealed(c)) {
+    const f = await Sealed.freshPrice(c);
+    if (!f?.price) return false;
+    c.priceData = f.price;
+    if (f.image && !c.image) Object.assign(c, { image: f.imageLarge, imageSmall: f.image });
+  } else if (gameOf(c) === 'pokemon') {
     const d = await TCG.loadCard(c.tcgId, c.lang || 'en', { fresh: true });
     if (!d) return false;
     c.pricing = d.pricing || null;
@@ -1857,7 +1880,7 @@ async function refreshPrices({ silent = false } = {}) {
   if (refreshing) return;
   Games.refreshFx();
   const wl = wishes().filter((w) => w.tcgId);
-  const list = [...cards.filter((c) => c.tcgId), ...wl];
+  const list = [...cards.filter((c) => c.tcgId || (isSealed(c) && c.cmId)), ...wl];
   if (!list.length) return;
   refreshing = true;
   if (!silent) render();
@@ -1956,7 +1979,7 @@ function moverRow(c, m) {
 }
 
 function moversHtml() {
-  const own = gameCards();
+  const own = gameAll();
   const rows = own.map((c) => ({ c, m: priceChange(c, movePeriod) })).filter((x) => x.m);
   const up = rows.filter((x) => x.m.pct >= 0.0005).sort((a, b) => b.m.pct - a.m.pct);
   const down = rows.filter((x) => x.m.pct <= -0.0005).sort((a, b) => a.m.pct - b.m.pct);
@@ -2158,6 +2181,7 @@ function viewCard(id) {
     return `<div class="top-bar"><a class="glass-btn" href="#/sammlung" aria-label="Zurück">${icon.back}</a></div>
       <div class="empty"><h2>Karte nicht gefunden</h2><p>Vielleicht wurde sie gelöscht.</p></div>`;
   }
+  if (isSealed(c)) return viewSealed(c);
   document.title = `${c.name} · Cultor TCG`;
   const src = photoSrc(c);
   const rows = [
@@ -2203,9 +2227,9 @@ function viewCard(id) {
 
 async function refreshOne(id) {
   const c = byId(id);
-  if (!c?.tcgId) return;
+  if (!c?.tcgId && !(isSealed(c) && c.cmId)) return;
   try {
-    if (!(await fetchFresh(c))) throw new Error('Für diese Karte gibt es gerade keinen neuen Preis.');
+    if (!(await fetchFresh(c))) throw new Error(isSealed(c) ? 'Für dieses Produkt gibt es gerade keinen neuen Preis.' : 'Für diese Karte gibt es gerade keinen neuen Preis.');
     await DB.putCard(c);
     render();
     toast(c.price ? `Aktueller Preis: ${fmtPrice(c.price.value, c.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
@@ -2239,7 +2263,7 @@ async function ownPhotoFromFile(id, file) {
   try {
     const blob = await Img.prepareForAi(file);
     let ai = null;
-    if (AI.hasKey()) ai = (await AI.identifyCard(blob).catch(() => ({ card: null }))).card;
+    if (AI.hasKey() && !isSealed(byId(id))) ai = (await AI.identifyCard(blob).catch(() => ({ card: null }))).card;
     const out = await Img.cardPhotoData(blob, ai);
     await setOwnPhoto(id, out.full, out.thumb);
     toast(out.straightened ? 'Eigenes Bild gespeichert, zugeschnitten und gerade gezogen' : 'Eigenes Bild gespeichert');
@@ -2248,6 +2272,298 @@ async function ownPhotoFromFile(id, file) {
   }
   ownBusy = '';
   render();
+}
+
+// ---------- Sealed-Produkte (Booster, Displays, Elite-Trainer-Boxen, Tins, Decks …)
+// Liegen wie Karten in der Sammlung (kind: 'sealed'), mit Preis aus dem täglichen Cardmarket-Abgleich.
+
+function sealedHtml() {
+  const list = gameSealed();
+  const gname = Games.gameName(prefs.game);
+  return `<div class="sealed-actions">
+      <button class="btn primary" type="button" data-act="sealed-photo">${icon.scan}Foto machen</button>
+      <button class="btn outline" type="button" data-act="sealed-search">${icon.search}Suchen</button>
+    </div>
+    ${list.length ? `<div class="card-grid sealed-grid">${list.map(tile).join('')}</div>`
+      : `<div class="empty album-empty"><p>Hier sammelst du versiegelte ${esc(gname)}-Produkte: Booster, Displays${prefs.game === 'pokemon' ? ', Elite-Trainer-Boxen' : ''}, Tins und Decks. Fotografier die Verpackung oder such im Katalog. Die Preise kommen einmal am Tag von Cardmarket, du kannst aber auch deinen eigenen Wert eintragen.</p></div>`}`;
+}
+
+function sealedChoice(x, act, idx) {
+  const price = Sealed.priceOf(x);
+  const img = Sealed.imageOf(x);
+  return `<button class="choice sealed-choice" type="button" data-act="${act}" data-idx="${idx}">
+    ${img ? cardImg(img, '') : `<span class="sealed-ph" aria-hidden="true">${icon.box}</span>`}
+    <span><b>${esc(x.n)}</b>${esc([Sealed.typeName(x.t), price ? fmtMoney(price.value) : 'ohne Preis'].join(' · '))}</span></button>`;
+}
+
+// Suche im Sealed-Katalog. onPick(eintrag | null, suchtext): null = ohne Katalog anlegen
+function openSealedSearch({ game = prefs.game, prefill = '', title = 'Sealed-Produkt suchen', onPick }) {
+  let type = '';
+  let results = [];
+  let timer = 0;
+  openSheet(`
+    <h2 class="sheet-title">${esc(title)}</h2>
+    <p class="sheet-sub">${esc(Games.gameName(game))}: Name der Erweiterung und Art, z. B. „Paldea Evolved Display“ oder „151 Elite Trainer Box“. Deutsch geht auch.</p>
+    <label class="search"><span class="visually-hidden">Suchen</span>${icon.search}<input name="q" type="search" autocomplete="off" placeholder="Suchen" value="${esc(prefill)}"></label>
+    <div class="pills sealed-types" role="group" aria-label="Art">${[['', 'Alle'], ...Sealed.TYPES.filter(([k]) => k !== 'other')].map(([k, l]) => `<button class="pill" type="button" data-type="${k}" aria-pressed="${k === type}">${esc(l)}</button>`).join('')}</div>
+    <div class="choice-grid sealed-results" data-results><p class="muted">Katalog wird geladen …</p></div>
+    <button class="link-btn" type="button" data-plain>Nicht dabei? Ohne Katalog anlegen</button>`, (form) => {
+    const box = form.querySelector('[data-results]');
+    const run = async () => {
+      try {
+        results = await Sealed.search(game, form.q.value, { type });
+        box.innerHTML = results.length ? results.map((x, k) => sealedChoice(x, 'sp-pick', k)).join('')
+          : `<p class="muted">Nichts gefunden. Versuch es mit weniger Wörtern oder auf Englisch.</p>`;
+      } catch (ex) {
+        box.innerHTML = `<p class="muted">${esc(ex.message)}</p>`;
+      }
+    };
+    form.q.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 160); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); run(); });
+    form.querySelector('.sealed-types').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-type]');
+      if (!b) return;
+      type = b.dataset.type;
+      form.querySelectorAll('[data-type]').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
+      run();
+    });
+    box.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-act="sp-pick"]');
+      if (!b) return;
+      e.stopPropagation();
+      const x = results[Number(b.dataset.idx)];
+      closeSheet();
+      onPick?.(x, form.q.value.trim());
+    });
+    form.querySelector('[data-plain]').addEventListener('click', () => { const q = form.q.value.trim(); closeSheet(); onPick?.(null, q); });
+    run();
+  });
+}
+
+// Ein Produkt in die Sammlung legen. Gleiches Produkt im gleichen Zustand: Anzahl erhöhen.
+async function addSealed(x, game, extra = {}) {
+  const cond = extra.condition || 'sealed';
+  const same = x ? cards.find((c) => isSealed(c) && c.cmId === x.i && gameOf(c) === game && (c.condition || 'sealed') === cond) : null;
+  if (same) {
+    same.qty = qtyOf(same) + 1;
+    await DB.putCard(same);
+    await loadCards();
+    return { item: same, merged: true };
+  }
+  const item = { id: uuid(), createdAt: new Date().toISOString(), ...Sealed.fromCatalog(x, game, extra), condition: cond };
+  applyPrice(item, { resetHistory: true });
+  await DB.putCard(item);
+  await loadCards();
+  return { item, merged: false };
+}
+
+async function pickSealed(x, game, { name = '' } = {}) {
+  if (!x && !name) { toast('Gib zuerst einen Namen ein.'); return; }
+  const { item, merged } = await addSealed(x, game, x ? {} : { name });
+  if (merged) toast(`Schon in der Sammlung, jetzt ×${qtyOf(item)}`);
+  location.hash = `#/karte/${item.id}`;
+}
+
+// Foto einer Verpackung: KI liest Produkt und Art, die App sucht passende Einträge im Katalog
+let sealedScan = null; // { token, file, url, status, ai, candidates, error }
+function startSealedScan(file) {
+  if (!AI.hasKey()) { openKeySheet(() => startSealedScan(file)); return; }
+  if (sealedScan?.url) URL.revokeObjectURL(sealedScan.url);
+  const token = uuid();
+  sealedScan = { token, file, url: URL.createObjectURL(file), status: 'reading', ai: null, candidates: [], error: '' };
+  if (parseRoute().page === 'sealed-scan') render();
+  else location.hash = '#/sealed-scan';
+  runSealedScan(token);
+}
+async function runSealedScan(token) {
+  const s = sealedScan;
+  try {
+    s.blob = await Img.prepareForAi(s.file);
+    const ai = await AI.identifySealed(s.blob);
+    if (sealedScan?.token !== token) return;
+    s.ai = ai;
+    if (!ai.isSealed) { s.status = 'none'; render(); return; }
+    s.status = 'matching';
+    render();
+    s.candidates = await Sealed.matchAi(ai);
+    if (sealedScan?.token !== token) return;
+    s.status = 'choose';
+  } catch (ex) {
+    if (sealedScan?.token !== token) return;
+    s.status = 'error';
+    s.error = ex.message || 'Unbekannter Fehler';
+  }
+  if (parseRoute().page === 'sealed-scan') render();
+}
+async function finishSealedScan(x) {
+  const s = sealedScan;
+  if (!s?.ai) return;
+  const game = s.ai.game || 'pokemon';
+  const extra = { condition: s.ai.condition || 'sealed', language: s.ai.language || '', ai: { name: s.ai.name, nameEn: s.ai.nameEn, type: s.ai.type } };
+  if (!x) Object.assign(extra, { name: s.ai.nameEn || s.ai.name || 'Sealed-Produkt', sealedType: s.ai.type || 'other' });
+  try {
+    const { item, merged } = await addSealed(x, game, extra);
+    if (!merged) {
+      // Das eigene Foto wird das Bild des Produkts (der Katalog hat nicht für alles ein Bild)
+      const out = await Img.cardPhotoData(s.blob || s.file, { box: s.ai.box }).catch(() => null);
+      if (out) await setOwnPhoto(item.id, out.full, out.thumb);
+    } else toast(`Schon in der Sammlung, jetzt ×${qtyOf(item)}`);
+    prefs.game = game;
+    closeSealedScan(false);
+    location.hash = `#/karte/${item.id}`;
+  } catch (ex) {
+    toast(ex.message || 'Speichern hat nicht geklappt.');
+  }
+}
+function closeSealedScan(go = true) {
+  if (sealedScan?.url) URL.revokeObjectURL(sealedScan.url);
+  sealedScan = null;
+  if (go) { setCollView('sealed'); location.hash = '#/sammlung'; }
+}
+
+function viewSealedScan() {
+  const s = sealedScan;
+  if (!s) { location.replace('#/sammlung'); return null; }
+  document.title = 'Sealed erkennen · Cultor TCG';
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="ss-close" aria-label="Schließen">${icon.close}</button></div>`;
+  const stage = `<div class="scan-stage sealed-stage">${cardImg(s.url, 'Dein Foto')}</div>`;
+  if (s.status === 'reading' || s.status === 'matching') {
+    return `${top}${stage}<div class="scan-status busy-status"><h1>${s.status === 'reading' ? 'Verpackung wird gelesen …' : 'Suche im Katalog …'}</h1><p>Das dauert ein paar Sekunden.</p></div>`;
+  }
+  if (s.status === 'choose') {
+    const seen = [s.ai.nameEn || s.ai.name, Sealed.typeName(s.ai.type)].filter(Boolean).join(' · ');
+    return `${top}${stage}
+      <div class="scan-status"><h1>${s.candidates.length ? 'Welches Produkt ist es?' : 'Nicht im Katalog gefunden'}</h1>
+        <p>Erkannt: ${esc(seen)}${s.ai.language ? ` · ${esc(langName(s.ai.language) || s.ai.language)}` : ''}</p></div>
+      ${s.candidates.length ? `<div class="choice-grid">${s.candidates.map((x, k) => sealedChoice(x, 'ss-pick', k)).join('')}</div>` : ''}
+      <div class="btn-col">
+        <button class="btn outline block" type="button" data-act="ss-search">${icon.search}Selbst im Katalog suchen</button>
+        <button class="link-btn quiet" type="button" data-act="ss-plain">Ohne Katalog speichern (eigener Wert)</button>
+      </div>`;
+  }
+  const texts = s.status === 'none'
+    ? ['Kein Sealed-Produkt erkannt', s.ai?.problem || 'Fotografier die Vorderseite der Verpackung, so dass der Name gut lesbar ist.']
+    : ['Das hat nicht geklappt', s.error];
+  return `${top}${stage}<div class="scan-status"><h1>${esc(texts[0])}</h1><p>${esc(texts[1])}</p></div>
+    <div class="btn-col">
+      ${s.status === 'error' ? `<button class="btn primary block" type="button" data-act="ss-retry">${icon.refresh}Nochmal versuchen</button>` : ''}
+      <button class="btn ${s.status === 'error' ? 'outline' : 'primary'} block" type="button" data-act="sealed-photo">${icon.scan}Neues Foto</button>
+      <button class="btn outline block" type="button" data-act="ss-search">${icon.search}Im Katalog suchen</button>
+    </div>`;
+}
+
+function sealedPriceBlock(c) {
+  const p = c.price;
+  const own = c.ownValue > 0 ? c.ownValue : null;
+  if (!p && !own) {
+    return `<div class="price-block"><p class="price-none">Kein Preis</p>
+      <p class="price-source">${c.cmId ? 'Cardmarket hat für dieses Produkt gerade keinen Preis.' : 'Dieses Produkt ist keinem Eintrag im Katalog zugeordnet.'} Du kannst deinen eigenen Wert eintragen.</p>
+      <button class="btn outline small" type="button" data-act="own-value" data-id="${esc(c.id)}">${icon.tag}Eigenen Wert eintragen</button></div>`;
+  }
+  const facts = p ? [['Ab', p.low], ['Ø 7 Tage', p.avg7], ['Ø 30 Tage', p.avg30]] : [];
+  return `<div class="price-block">
+    <div class="price-main"><span class="price-big">${esc(fmtMoney(own ?? p.value))}</span></div>
+    <div class="price-label">${own ? 'Dein eigener Wert' : 'Trendpreis auf Cardmarket'}</div>
+    ${own && p ? `<p class="price-source">Cardmarket-Trend: ${esc(fmtMoney(p.value))}</p>` : ''}
+    ${p ? `<dl class="price-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtMoney(v)) : '–'}</dd></div>`).join('')}</dl>` : ''}
+    <p class="price-source">${p ? `Stand ${esc(fmtDate(c.priceAt))} · Cardmarket-Preisliste, einmal am Tag abgeglichen. Gilt für das Produkt in allen Sprachen.` : 'Kein automatischer Preis.'}</p>
+  </div>`;
+}
+
+function viewSealed(c) {
+  document.title = `${c.name} · Cultor TCG`;
+  const src = photoSrc(c);
+  const n = qtyOf(c);
+  const g = gainOf(c);
+  const b = buyOf(c);
+  const unit = value(c);
+  const rows = [
+    ['Spiel', esc(Games.gameName(gameOf(c)))],
+    ['Art', esc(Sealed.typeName(c.sealedType))],
+    ['Sprache', esc(langName(c.language) || '')],
+    ['Alben', (() => {
+      const names = albums().filter((a) => (a.cardIds || []).includes(c.id)).map((a) => a.name);
+      return `<button class="link-btn inline" type="button" data-act="card-albums" data-id="${esc(c.id)}">${esc(names.join(', ') || 'Zu Album hinzufügen')}${icon.edit}</button>`;
+    })()],
+    ['Hinzugefügt am', esc(fmtDate(c.createdAt))],
+  ].filter(([, v]) => v);
+  return `
+    <div class="top-bar"><button class="glass-btn" type="button" data-act="back" aria-label="Zurück">${icon.back}</button></div>
+    <div class="detail-photo sealed-photo">
+      ${src.length ? `<button type="button" data-act="zoom" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, c.name)}</button>` : `<span class="sealed-ph big" aria-hidden="true">${icon.box}</span>`}
+    </div>
+    ${src.length && !ownPhotos.has(c.id) ? `<p class="img-note">${icon.info}<span>Bild von TCGplayer. Deine Ausgabe kann anders aussehen.</span></p>` : ''}
+    <h1 class="detail-title">${esc(c.name)}</h1>
+    <p class="detail-sub">${esc([Sealed.typeName(c.sealedType), Games.gameName(gameOf(c))].join(' · '))}</p>
+    ${sealedPriceBlock(c)}
+    <h2 class="sub-title">Mein Produkt</h2>
+    <div class="set-list mine">
+      <div class="set-row static"><span class="k">${icon.stack}Anzahl</span>
+        <span class="stepper" role="group" aria-label="Anzahl">
+          <button class="icon-btn" type="button" data-act="qty" data-d="-1" data-id="${esc(c.id)}" aria-label="Eins weniger" ${n <= 1 ? 'disabled' : ''}>${icon.minus}</button>
+          <output aria-live="polite">${n}</output>
+          <button class="icon-btn" type="button" data-act="qty" data-d="1" data-id="${esc(c.id)}" aria-label="Eins mehr">${icon.plus}</button>
+        </span></div>
+      ${n > 1 && unit != null && !prefs.hideValue ? `<div class="set-row static"><span class="k">${icon.tag}Wert zusammen</span><span class="v">${n} × ${esc(fmtMoney(unit))} = <b>${esc(fmtMoney(unit * n))}</b></span></div>` : ''}
+      <button class="set-row" type="button" data-act="sealed-condition" data-id="${esc(c.id)}"><span class="k">${icon.sparkle}Zustand</span>
+        <span class="v">${esc(Sealed.conditionName(c.condition) || 'Eintragen')}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="buy" data-id="${esc(c.id)}"><span class="k">${icon.tag}Kaufpreis</span>
+        <span class="v">${b != null ? `${esc(fmtMoney(b))}${n > 1 ? ' pro Stück' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="own-value" data-id="${esc(c.id)}"><span class="k">${icon.edit}Eigener Wert</span>
+        <span class="v">${c.ownValue > 0 ? esc(fmtMoney(c.ownValue)) : 'Optional'}${icon.chevron}</span></button>
+      ${g ? `<div class="set-row static"><span class="k">${icon.up}${g.diff >= 0 ? 'Gewinn' : 'Verlust'}</span><span class="v gain ${g.diff > 0.004 ? 'up' : g.diff < -0.004 ? 'down' : ''}">${esc(signMoney(g.diff, 'EUR'))}${g.pct != null ? ` (${esc(fmtPct(g.pct))})` : ''}</span></div>` : ''}
+    </div>
+    ${c.price ? priceHistoryBlock(c, { since: 'Seit du es hast', start: 'Dein eigener Verlauf beginnt am' }) : ''}
+    <h2 class="sub-title">Angaben</h2>
+    <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
+    <div class="btn-col">
+      <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
+      ${c.cmId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
+      <a class="btn outline block" href="${esc(Sealed.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird gespeichert …' : ownPhotos.has(c.id) ? 'Eigenes Foto ersetzen' : 'Eigenes Foto einfügen'}</button>
+      ${ownPhotos.has(c.id) && c.image ? `<button class="btn outline block" type="button" data-act="own-remove">${icon.cards}Wieder Katalogbild verwenden</button>` : ''}
+      <button class="btn outline block" type="button" data-act="sealed-assign" data-id="${esc(c.id)}">${icon.edit}${c.cmId ? 'Anderes Produkt zuordnen' : 'Im Katalog zuordnen'}</button>
+      <button class="link-btn danger" type="button" data-act="delete">${icon.trash}Aus der Sammlung entfernen</button>
+    </div>`;
+}
+
+function openSealedConditionSheet(id) {
+  const c = byId(id);
+  if (!c) return;
+  openChoiceSheet('Zustand', Sealed.CONDITIONS.map(([k, name, hint]) => [k, `${name}: ${hint}`]), c.condition || 'sealed', (v) => {
+    c.condition = v;
+    DB.putCard(c);
+  });
+}
+
+function openOwnValueSheet(id) {
+  const c = byId(id);
+  if (!c) return;
+  const cur = c.ownValue > 0 ? c.ownValue : null;
+  openSheet(`
+    <h2 class="sheet-title">Eigener Wert</h2>
+    <p class="sheet-sub">Was ist ${qtyOf(c) > 1 ? 'ein Stück' : 'das Produkt'} für dich wert? Dieser Wert zählt dann statt des Cardmarket-Preises für deine Summen.</p>
+    <label class="field"><span>Wert${qtyOf(c) > 1 ? ' pro Stück' : ''}</span><input name="v" inputmode="decimal" autocomplete="off" placeholder="z. B. 149,90" value="${cur != null ? esc(cur.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : ''}"></label>
+    <p class="form-error" data-err></p>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>
+    ${cur != null ? `<button class="link-btn danger" type="button" data-remove>${c.price ? 'Wieder den Cardmarket-Preis nehmen' : 'Eigenen Wert entfernen'}</button>` : ''}`, (form) => {
+    form.v.focus();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = parseEuro(form.v.value);
+      if (!v) { form.querySelector('[data-err]').textContent = 'Gib einen Betrag ein, z. B. 149,90.'; return; }
+      c.ownValue = v;
+      await DB.putCard(c);
+      closeSheet();
+      render();
+    });
+    form.querySelector('[data-remove]')?.addEventListener('click', async () => {
+      delete c.ownValue;
+      await DB.putCard(c);
+      closeSheet();
+      render();
+    });
+  });
 }
 
 // ---------- Suche ohne Foto
@@ -2491,7 +2807,7 @@ function viewProfile() {
   const sets = new Set(cards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':')));
   // Vitrinen untereinander: Pokémon, One Piece, Yu-Gi-Oh!
   const filled = Games.GAMES.map((g) => ({ g, show: showcaseIds(g.id).map(byId) })).filter((x) => x.show.length);
-  const open = Games.GAMES.filter((g) => gameCards(g.id).length && !showcaseIds(g.id).length);
+  const open = Games.GAMES.filter((g) => gameAll(g.id).length && !showcaseIds(g.id).length);
   let showcase;
   if (!cards.length) {
     showcase = `<h2 class="sub-title">Meine Vitrine</h2><div class="empty sc-empty"><div class="ghost-card">${icon.star}</div>
@@ -2518,7 +2834,7 @@ function viewProfile() {
       ${name && p.avatar ? '' : `<button class="link-btn" type="button" data-act="profile-edit">${name ? 'Profilbild hinzufügen' : 'Namen und Profilbild eintragen'}</button>`}
     </div>
     <div class="stats">
-      <a class="stat" href="#/sammlung" data-act="open-collection" data-view="all"><span class="n">${countOf(cards).toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
+      <a class="stat" href="#/sammlung" data-act="open-collection" data-view="all"><span class="n">${countOf(onlyCards()).toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
@@ -2530,7 +2846,7 @@ function viewShowcaseEdit(gameArg) {
   document.title = `${Games.gameName(game)}-Vitrine · Cultor TCG`;
   const ids = showcaseIds(game);
   const chosen = ids.map(byId);
-  const others = gameCards(game).filter((c) => !ids.includes(c.id)).sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
+  const others = gameAll(game).filter((c) => !ids.includes(c.id)).sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
   const full = ids.length >= SHOWCASE_MAX;
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
@@ -2897,6 +3213,44 @@ app.addEventListener('click', async (e) => {
       render();
       runBatch();
       break;
+    case 'sealed-photo':
+      if (!AI.hasKey()) { openKeySheet(() => sealedInput.click()); break; }
+      sealedInput.click();
+      break;
+    case 'sealed-search': openSealedSearch({ game: prefs.game, onPick: (x, q) => pickSealed(x, prefs.game, { name: q }) }); break;
+    case 'scan-as-sealed': if (scan?.file) startSealedScan(scan.file); break;
+    case 'ss-pick': {
+      const s2 = sealedScan;
+      if (!s2) break;
+      const x = s2.candidates[Number(el.dataset.idx)];
+      await finishSealedScan(x || null);
+      break;
+    }
+    case 'ss-plain': if (sealedScan) await finishSealedScan(null); break;
+    case 'ss-search': {
+      const s2 = sealedScan;
+      if (!s2) break;
+      openSealedSearch({ game: s2.ai?.game || prefs.game, prefill: s2.ai?.nameEn || s2.ai?.name || '', onPick: (x) => finishSealedScan(x) });
+      break;
+    }
+    case 'ss-retry': if (sealedScan) startSealedScan(sealedScan.file); break;
+    case 'ss-close': closeSealedScan(); break;
+    case 'sealed-condition': openSealedConditionSheet(el.dataset.id || arg); break;
+    case 'own-value': openOwnValueSheet(el.dataset.id || arg); break;
+    case 'sealed-assign': {
+      const c = byId(el.dataset.id || arg);
+      if (!c) break;
+      openSealedSearch({ game: gameOf(c), prefill: c.name, title: 'Produkt zuordnen', onPick: async (x) => {
+        if (!x) return;
+        Object.assign(c, { name: x.n, sealedType: x.t, cmId: x.i, expansionId: x.x || null, image: Sealed.imageOf(x, 'high'), imageSmall: Sealed.imageOf(x), priceData: Sealed.priceOf(x) });
+        applyPrice(c, { resetHistory: true });
+        await DB.putCard(c);
+        await loadCards();
+        render();
+        toast('Zugeordnet. Der Preis kommt jetzt von Cardmarket.');
+      } });
+      break;
+    }
     case 'b-resume':
       if (batch) Object.assign(batch, { stopped: false, quotaHits: 0, pauseUntil: 0 });
       render();
@@ -3086,7 +3440,7 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'delete':
-      if (await confirmDialog('Diese Karte aus der Sammlung entfernen?', { ok: 'Entfernen', danger: true })) {
+      if (await confirmDialog(isSealed(byId(arg)) ? 'Dieses Produkt aus der Sammlung entfernen?' : 'Diese Karte aus der Sammlung entfernen?', { ok: 'Entfernen', danger: true })) {
         await removeCard(arg);
         location.hash = '#/sammlung';
       }
@@ -3166,6 +3520,11 @@ const takeFile = (input) => () => {
 camInput.addEventListener('change', takeFile(camInput));
 pickInput.addEventListener('change', takeFile(pickInput));
 batchInput.addEventListener('change', takeFile(batchInput));
+sealedInput?.addEventListener('change', () => {
+  const file = sealedInput.files?.[0];
+  sealedInput.value = '';
+  if (file) startSealedScan(file);
+});
 importInput.addEventListener('change', () => {
   const file = importInput.files?.[0];
   importInput.value = '';
