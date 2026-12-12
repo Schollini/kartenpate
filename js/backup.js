@@ -1,0 +1,70 @@
+// Datensicherung: alle Karten inklusive Fotos als eine Datei.
+import * as DB from './db.js';
+
+const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+  if (!blob) { resolve(null); return; }
+  const r = new FileReader();
+  r.onload = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+
+async function dataUrlToBlob(url) {
+  if (typeof url !== 'string' || !url.startsWith('data:')) return null;
+  const res = await fetch(url);
+  return res.blob();
+}
+
+export async function createBackup(appVersion) {
+  const cards = await DB.allCards();
+  const out = [];
+  for (const c of cards) {
+    out.push({ ...c, photo: await blobToDataUrl(c.photo), thumb: await blobToDataUrl(c.thumb) });
+  }
+  let profile = {};
+  try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
+  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, cards: out });
+  const stamp = new Date().toISOString().slice(0, 10);
+  return new File([json], `Kartenpate-Sicherung-${stamp}.json`, { type: 'application/json' });
+}
+
+export async function shareOrDownload(file) {
+  if (navigator.canShare?.({ files: [file] })) {
+    try {
+      await navigator.share({ files: [file], title: file.name });
+      return 'shared';
+    } catch (ex) {
+      if (ex.name === 'AbortError') return 'aborted';
+    }
+  }
+  const url = URL.createObjectURL(file);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = file.name;
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 2000);
+  return 'downloaded';
+}
+
+// Vorhandene Karten bleiben erhalten, nur neue kommen dazu
+export async function importBackup(file) {
+  let data;
+  try { data = JSON.parse(await file.text()); } catch { throw new Error('Die Datei ist keine Kartenpate-Sicherung.'); }
+  if (data?.app !== 'kartenpate' || !Array.isArray(data.cards)) throw new Error('Die Datei ist keine Kartenpate-Sicherung.');
+  const existing = new Set((await DB.allCards()).map((c) => c.id));
+  let added = 0;
+  for (const c of data.cards) {
+    if (!c?.id || existing.has(c.id)) continue;
+    await DB.putCard({ ...c, photo: await dataUrlToBlob(c.photo), thumb: await dataUrlToBlob(c.thumb) });
+    added += 1;
+  }
+  if (data.profile && typeof data.profile === 'object') {
+    try {
+      const own = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {};
+      if (!own.name && data.profile.name) localStorage.setItem('karten.profile', JSON.stringify({ ...data.profile, ...own, name: data.profile.name }));
+    } catch { /* egal */ }
+  }
+  return { added, skipped: data.cards.length - added };
+}

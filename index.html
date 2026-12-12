@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Kartenpate</title>
+  <meta name="description" content="Pokémon-Karten scannen, Preise von Cardmarket sehen und die Sammlung verwalten">
+  <meta name="theme-color" content="#F5F3EE" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#0E1116" media="(prefers-color-scheme: dark)">
+  <meta name="color-scheme" content="light dark">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="default">
+  <meta name="apple-mobile-web-app-title" content="Kartenpate">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png">
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+  <script>try { var t = localStorage.getItem('karten.theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
+  <link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="css/app.css">
+  <link rel="modulepreload" href="js/app.js">
+  <link rel="modulepreload" href="js/ai.js">
+  <link rel="modulepreload" href="js/backup.js">
+  <link rel="modulepreload" href="js/db.js">
+  <link rel="modulepreload" href="js/icons.js">
+  <link rel="modulepreload" href="js/images.js">
+  <link rel="modulepreload" href="js/tcg.js">
+  <link rel="modulepreload" href="js/ui.js">
+</head>
+<body>
+  <div id="update-banner" class="update-banner" role="status" hidden></div>
+  <main id="app" aria-live="polite"></main>
+  <nav id="tabbar" class="tabbar" aria-label="Hauptmenü"></nav>
+  <div id="toast" class="toast" role="status"></div>
+  <dialog id="sheet" class="sheet"></dialog>
+  <dialog id="confirm" class="confirm"></dialog>
+  <dialog id="viewer" class="viewer"></dialog>
+  <input id="cam-input" type="file" accept="image/*" capture="environment" hidden>
+  <input id="pick-input" type="file" accept="image/*" hidden>
+  <input id="import-input" type="file" accept="application/json,.json" hidden>
+  <noscript>Diese App braucht JavaScript.</noscript>
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>

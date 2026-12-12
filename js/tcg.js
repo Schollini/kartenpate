@@ -1,0 +1,267 @@
+// Kartendaten und Preise von TCGdex (api.tcgdex.net), ohne Schlüssel.
+// Die Cardmarket-Preise stammen aus dem offiziellen Cardmarket-Preisführer, den TCGdex täglich übernimmt.
+
+const API = 'https://api.tcgdex.net/v2';
+export const LANGS = ['de', 'en', 'fr', 'it', 'es', 'pt', 'nl', 'pl', 'ja', 'ko', 'zh-tw', 'zh-cn', 'id', 'th', 'ru'];
+export const LANG_NAMES = {
+  de: 'Deutsch', en: 'Englisch', fr: 'Französisch', it: 'Italienisch', es: 'Spanisch', pt: 'Portugiesisch', nl: 'Niederländisch',
+  pl: 'Polnisch', ja: 'Japanisch', ko: 'Koreanisch', 'zh-tw': 'Chinesisch', 'zh-cn': 'Chinesisch', id: 'Indonesisch', th: 'Thailändisch', ru: 'Russisch',
+};
+export const VARIANT_NAMES = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse Holo' };
+
+export class TcgError extends Error {}
+
+const memo = new Map();
+async function get(path, { fresh = false } = {}) {
+  if (!fresh && memo.has(path)) return memo.get(path);
+  const p = (async () => {
+    let res;
+    try {
+      res = await fetch(API + path, fresh ? { cache: 'no-cache' } : {});
+    } catch {
+      throw new TcgError('Keine Verbindung zur Kartendatenbank. Prüf deine Internetverbindung.');
+    }
+    if (res.status === 404) return null;
+    if (!res.ok) throw new TcgError(`Die Kartendatenbank antwortet gerade nicht (${res.status}). Versuch es gleich noch einmal.`);
+    try { return await res.json(); } catch { throw new TcgError('Die Antwort der Kartendatenbank war unvollständig.'); }
+  })();
+  memo.set(path, p);
+  p.catch(() => memo.delete(path));
+  return p;
+}
+
+const enc = encodeURIComponent;
+
+// ---------- Hilfen zum Vergleichen
+
+// „025“ → „25“, „TG05“ → „TG5“, „SWSH050“ → „SWSH50“
+export function normNum(v) {
+  const t = String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const m = t.match(/^([A-Z]*)0*(\d+)([A-Z]*)$/);
+  return m ? `${m[1]}${m[2]}${m[3]}` : t;
+}
+
+function plain(v) {
+  return String(v ?? '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9぀-ヿ一-鿿가-힯]/g, '');
+}
+function bigrams(t) {
+  const out = new Map();
+  for (let i = 0; i < t.length - 1; i += 1) { const g = t.slice(i, i + 2); out.set(g, (out.get(g) || 0) + 1); }
+  return out;
+}
+export function similarity(a, b) {
+  const x = plain(a);
+  const y = plain(b);
+  if (!x || !y) return 0;
+  if (x === y) return 1;
+  if (x.includes(y) || y.includes(x)) return 0.85;
+  const bx = bigrams(x);
+  const by = bigrams(y);
+  let hit = 0;
+  for (const [g, n] of bx) hit += Math.min(n, by.get(g) || 0);
+  const all = Math.max(1, x.length - 1 + y.length - 1);
+  return (2 * hit) / all;
+}
+
+// Name ohne Zusatz, falls die Datenbank ihn anders schreibt („Glurak-ex“ / „Glurak ex“)
+function baseName(name) {
+  return String(name || '')
+    .replace(/[\s-]*(ex|gx|v|vmax|vstar|v-union|break|lv\.?\s?x|prime|legend|δ|☆|◇|star)$/i, '')
+    .replace(/^(mega|m)\s+/i, '')
+    .trim();
+}
+
+export const imageUrl = (base, quality = 'low') => (base ? `${base}/${quality}.webp` : '');
+
+// ---------- Sets
+
+async function setList(lang) {
+  const key = `karten.sets.${lang}`;
+  try {
+    const cached = JSON.parse(localStorage.getItem(key) || 'null');
+    if (cached && Date.now() - cached.at < 3 * 86400000 && Array.isArray(cached.sets)) return cached.sets;
+  } catch { /* neu laden */ }
+  const sets = (await get(`/${lang}/sets`)) || [];
+  try { localStorage.setItem(key, JSON.stringify({ at: Date.now(), sets: sets.map((s) => ({ id: s.id, name: s.name, cardCount: s.cardCount })) })); } catch { /* voll */ }
+  return sets;
+}
+
+// Set-Namen für die Trefferliste der Suche (id → Name)
+export async function setNames(lang) {
+  try { return new Map((await setList(lang)).map((s) => [s.id, s.name])); } catch { return new Map(); }
+}
+export const setIdOf = (cardId) => String(cardId).slice(0, String(cardId).lastIndexOf('-'));
+
+// ---------- Karte zum Foto finden
+
+function uniq(list) { return [...new Set(list.filter(Boolean))]; }
+
+// ai: Ergebnis aus ai.identifyCard, prefLang: Sprache aus den Einstellungen
+// Gibt { best, candidates } zurück. best ist gesetzt, wenn eine Karte klar vorne liegt.
+export async function findCard(ai, prefLang = 'de') {
+  const num = normNum(ai.number);
+  const total = parseInt(ai.total, 10) || 0;
+  const langs = uniq([LANGS.includes(ai.language) ? ai.language : null, prefLang, 'en']);
+  const found = new Map(); // id → { id, lang, localId, name, image }
+
+  const add = (c, lang, extra = {}) => { if (!found.has(c.id)) found.set(c.id, { ...c, lang, ...extra }); };
+
+  for (const lang of langs) {
+    const names = uniq([ai.name, lang === 'en' ? ai.nameEn : null, baseName(ai.name), lang === 'en' ? baseName(ai.nameEn) : null]);
+    // Weg 1: nach Namen suchen, dann nach Nummer filtern
+    for (const name of names) {
+      const list = (await get(`/${lang}/cards?name=${enc(name)}`)) || [];
+      const hits = num ? list.filter((c) => normNum(c.localId) === num) : list.slice(0, 30);
+      hits.forEach((c) => add(c, lang));
+      if (hits.length) break;
+    }
+    // Weg 2: Sets mit passender Kartenzahl durchsehen (hilft, wenn der Name falsch gelesen wurde)
+    if (num && total && found.size !== 1) {
+      const sets = (await setList(lang)).filter((s) => s.cardCount?.official === total).slice(0, 10);
+      const details = await Promise.all(sets.map((s) => get(`/${lang}/sets/${enc(s.id)}`).catch(() => null)));
+      for (const set of details) {
+        for (const c of set?.cards || []) {
+          if (normNum(c.localId) === num) add(c, lang, { viaSet: true });
+        }
+      }
+    }
+    if (found.size) break;
+  }
+
+  if (!found.size) return { best: null, candidates: [] };
+
+  // Details laden und bewerten
+  const list = [...found.values()].slice(0, 14);
+  const details = await Promise.all(list.map((c) => loadCard(c.id, c.lang).catch(() => null)));
+  const scored = details.filter(Boolean).map((d) => {
+    let score = 0;
+    score += 3 * Math.max(similarity(ai.name, d.name), similarity(ai.nameEn, d.name));
+    if (num && normNum(d.localId) === num) score += 2;
+    if (total && d.set?.cardCount?.official === total) score += 3;
+    if (ai.hp && d.hp && Number(d.hp) === ai.hp) score += 1;
+    if (ai.setName && d.set?.name) score += similarity(ai.setName, d.set.name);
+    return { card: d, score };
+  }).sort((a, b) => b.score - a.score);
+
+  const candidates = scored.map((x) => x.card);
+  const [first, second] = scored;
+  const clear = first && (!second || first.score - second.score >= 1.5) && first.score >= 4;
+  return { best: clear ? first.card : null, candidates };
+}
+
+// Eine Karte mit Preisen laden. Fehlen die Preise in der Sprache, auf Englisch nachsehen.
+export async function loadCard(id, lang = 'en', { fresh = false } = {}) {
+  const card = await get(`/${lang}/cards/${enc(id)}`, { fresh });
+  if (!card) return null;
+  const out = { ...card, lang };
+  if (!hasPricing(out) && lang !== 'en') {
+    const en = await get(`/en/cards/${enc(id)}`, { fresh }).catch(() => null);
+    if (en && hasPricing(en)) {
+      out.pricing = en.pricing;
+      out.variants_detailed = mergeVariantPricing(out.variants_detailed, en.variants_detailed);
+    }
+  }
+  return out;
+}
+
+function mergeVariantPricing(own = [], en = []) {
+  if (!Array.isArray(en) || !en.length) return own;
+  if (!Array.isArray(own) || !own.length) return en;
+  return own.map((v) => (v.pricing ? v : { ...v, pricing: en.find((e) => e.type === v.type && e.pricing)?.pricing }));
+}
+
+const hasPricing = (c) => !!(c?.pricing?.cardmarket || c?.pricing?.tcgplayer || (c?.variants_detailed || []).some((v) => v.pricing?.cardmarket || v.pricing?.tcgplayer));
+
+// Freie Suche: „Glurak“, „Glurak 4/102“, „Pikachu 25“
+export async function searchCards(query, lang = 'de') {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const m = q.match(/^(.*?)[\s#]+([A-Za-z]*\d+[A-Za-z]*)(?:\s*\/\s*(\d+))?$/);
+  const name = (m ? m[1] : q).trim();
+  const num = m ? normNum(m[2]) : '';
+  const total = m && m[3] ? parseInt(m[3], 10) : 0;
+  const langs = uniq([lang, 'en']);
+  for (const l of langs) {
+    if (!name) break;
+    let list = (await get(`/${l}/cards?name=${enc(name)}`)) || [];
+    if (num) list = list.filter((c) => normNum(c.localId) === num);
+    if (list.length) {
+      list = list.slice(0, 60).map((c) => ({ ...c, lang: l }));
+      if (total && list.length > 1) {
+        const sets = new Set((await setList(l)).filter((s) => s.cardCount?.official === total).map((s) => s.id));
+        const narrowed = list.filter((c) => sets.has(setIdOf(c.id)));
+        if (narrowed.length) list = narrowed;
+      }
+      return list.reverse(); // neueste Sets zuerst
+    }
+  }
+  return [];
+}
+
+// ---------- Preise
+
+export function availableVariants(card) {
+  const v = card?.variants || {};
+  const list = ['normal', 'holo', 'reverse'].filter((k) => v[k]);
+  return list.length ? list : ['normal'];
+}
+
+export function defaultVariant(card, finish) {
+  const list = availableVariants(card);
+  if (finish && list.includes(finish)) return finish;
+  return list[0];
+}
+
+const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : null);
+
+// Preis für eine Variante: zuerst Cardmarket (EUR), sonst TCGplayer (USD)
+export function priceFor(pricing, variantsDetailed, variant = 'normal') {
+  const own = (variantsDetailed || []).find((v) => v.type === variant && (v.pricing?.cardmarket || v.pricing?.tcgplayer))?.pricing;
+  const cm = own?.cardmarket || pricing?.cardmarket;
+  if (cm) {
+    // Hat die Variante keinen eigenen Eintrag, stehen Reverse-Preise im Preisführer unter „-holo“
+    const sfx = !own?.cardmarket && variant === 'reverse' && (num(cm['trend-holo']) || num(cm['avg30-holo'])) ? '-holo' : '';
+    const f = (k) => num(cm[k + sfx]);
+    const value = f('trend') ?? f('avg30') ?? f('avg7') ?? f('avg');
+    if (value) {
+      return {
+        source: 'cardmarket', currency: 'EUR', value,
+        trend: f('trend'), low: f('low'), avg1: f('avg1'), avg7: f('avg7'), avg30: f('avg30'), avg: f('avg'),
+        updated: cm.updated || '', productId: cm.idProduct || null,
+      };
+    }
+  }
+  const tp = own?.tcgplayer || pricing?.tcgplayer;
+  if (tp) {
+    const keys = { normal: ['normal', 'unlimited', '1st-edition'], holo: ['holofoil', 'unlimited-holofoil', '1st-edition-holofoil', 'holo'], reverse: ['reverse-holofoil', 'reverse'] }[variant] || [];
+    const entry = keys.map((k) => tp[k]).find((e) => e && typeof e === 'object')
+      || Object.values(tp).find((e) => e && typeof e === 'object');
+    const value = num(entry?.marketPrice) ?? num(entry?.midPrice) ?? num(entry?.lowPrice);
+    if (value) {
+      return { source: 'tcgplayer', currency: 'USD', value, low: num(entry.lowPrice), mid: num(entry.midPrice), high: num(entry.highPrice), updated: tp.updated || '' };
+    }
+  }
+  return null;
+}
+
+// Alles, was wir von einer TCGdex-Karte in der Sammlung speichern
+export function cardFields(d) {
+  return {
+    tcgId: d.id,
+    lang: d.lang || 'en',
+    name: d.name || '',
+    localId: d.localId || '',
+    setId: d.set?.id || '',
+    setName: d.set?.name || '',
+    setTotal: d.set?.cardCount?.official || 0,
+    rarity: d.rarity || '',
+    hp: d.hp || 0,
+    illustrator: d.illustrator || '',
+    image: d.image || '',
+    variants: d.variants || {},
+    pricing: d.pricing || null,
+    variantsDetailed: (d.variants_detailed || []).map((v) => ({ type: v.type, pricing: v.pricing || null })),
+  };
+}
+
+export const cardmarketUrl = (card) => `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${enc(card.nameEn || card.name || '')}`;

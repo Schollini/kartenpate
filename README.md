@@ -1,1 +1,58 @@
-# kartenpate
+# Kartenpate
+
+Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Pflanzpate.
+
+## Was die App kann
+
+**Scannen:** Auf der Startseite auf die Kartenfläche mit dem Plus tippen, Karte fotografieren. Google Gemini liest Name, Nummer und Set vom Foto ab, die App sucht die Karte in der freien Kartendatenbank TCGdex und holt den Preis. Die Karte landet sofort in der Sammlung, mit deinem Foto (auf die Karte zugeschnitten), Name, Set, Nummer und Preis. „Nächste Karte scannen“ öffnet gleich wieder die Kamera.
+
+**Wenn mehrere Karten passen:** Ist z. B. die Zahl nach dem Schrägstrich nicht lesbar, zeigt die App die passenden Karten mit Katalogbild zur Auswahl. Findet sie gar nichts, kann man selbst suchen („Glurak 4/102“) oder die Karte ohne Preis speichern.
+
+**Preise:** Trendpreis aus dem Cardmarket-Preisführer, dazu „Ab“, Durchschnitt 7 und 30 Tage. Normal, Holo und Reverse Holo lassen sich umschalten. Hat Cardmarket keinen Preis, zeigt die App den TCGplayer-Marktpreis in Dollar. Die Preise kommen nie von der KI.
+
+**Sammlung:** Alle Karten als Raster mit Gesamtwert, sortierbar nach Neueste, Wert, Name und Set (mit Wert pro Set), Suche nach Name, Set oder Nummer. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
+
+**Kartenseite:** Dein Foto oder das Katalogbild, Preis mit Verlauf, Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
+
+**Profil:** Name, Anzahl Karten, Gesamtwert, Anzahl Sets, die wertvollsten Karten. Darunter die Einstellungen: Gemini-Schlüssel, KI-Modell, Sprache deiner Karten, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden.
+
+## Gemini-Schlüssel
+
+Wie bei Pflanzpate trägt jeder seinen eigenen kostenlosen Schlüssel ein (aistudio.google.com/apikey). Er bleibt auf dem Gerät. Läuft Pflanzpate im selben Browser unter schollini.github.io, bietet die App an, den Schlüssel von dort zu übernehmen.
+
+Nur das eine Foto geht zum Erkennen an Google. Alles andere bleibt auf dem Gerät. Es gibt keinen eigenen Server und keine laufenden Kosten.
+
+## Aufs iPhone holen
+
+1. Die Adresse der App in **Safari** öffnen.
+2. Unten auf **Teilen** tippen, dann **Zum Home-Bildschirm**.
+3. Die App ab jetzt über das Icon auf dem Home-Bildschirm öffnen.
+
+Wichtig: Die Daten gehören zu der App auf dem Home-Bildschirm. Was du im normalen Safari-Tab einträgst, siehst du dort nicht.
+
+## Technik
+
+- Reines HTML, CSS und JavaScript, ohne Build-Schritt, läuft auf GitHub Pages
+- Speicher: IndexedDB im Browser
+- Offline-Nutzung über einen Service Worker
+- Kartenerkennung: Google Gemini (`js/ai.js`), Antwort als JSON nach festem Schema
+- Kartendaten und Preise: TCGdex API v2 (`js/tcg.js`), frei und ohne Schlüssel. Die Cardmarket-Preise stammen aus dem offiziellen Cardmarket-Preisführer.
+- Schrift: Bricolage Grotesque (SIL Open Font License, siehe `fonts/OFL.txt`)
+
+So findet die App die Karte (`findCard` in `js/tcg.js`):
+
+1. In der Sprache der Karte nach dem Namen suchen und nach der Nummer filtern. Klappt das nicht, ohne Zusatz („Glurak“ statt „Glurak-ex“).
+2. Zusätzlich alle Sets mit der aufgedruckten Kartenzahl (z. B. 165) durchsehen. Das findet die Karte auch, wenn der Name falsch gelesen wurde.
+3. Ohne Treffer: dasselbe auf Englisch.
+4. Die Treffer nach Name, Nummer, Kartenzahl, KP und Set-Name bewerten. Liegt eine klar vorne, wird sie gespeichert, sonst wählt man aus.
+
+## Neue Version veröffentlichen
+
+Bei jeder Änderung die Versionsnummer an drei Stellen gleich erhöhen:
+`APP_VERSION` in `js/app.js`, `version.json` und `CACHE` in `sw.js`.
+
+Kommt ein neues Modul unter `js/` dazu, gehört es in die Liste `ASSETS` in `sw.js` und als `<link rel="modulepreload">` in `index.html`.
+
+## GitHub Pages einschalten
+
+Im Repository unter **Settings › Pages** bei „Source“ **Deploy from a branch** wählen, Branch **main**, Ordner **/ (root)**. Nach ein bis zwei Minuten läuft die App unter `https://<name>.github.io/<repository>/`.
