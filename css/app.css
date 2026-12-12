@@ -674,7 +674,14 @@ dialog::backdrop { background: var(--backdrop); }
 .sheet[open] { animation: sheet-up .32s cubic-bezier(.2, .8, .2, 1); }
 @keyframes sheet-up { from { transform: translateY(100%); } to { transform: none; } }
 .sheet-form { display: grid; gap: 18px; padding: 10px var(--pad) calc(20px + var(--safe-bottom)); }
-.sheet-grip { width: 40px; height: 5px; border-radius: 3px; background: var(--line); justify-self: center; }
+.sheet-head { position: relative; display: flex; justify-content: center; align-items: center; min-height: 28px; margin: -10px calc(var(--pad) * -1) -14px; padding: 10px var(--pad) 0; touch-action: none; }
+.sheet-grip { width: 40px; height: 5px; border-radius: 3px; background: var(--dash); }
+.sheet-x {
+  position: absolute; right: 12px; top: 6px; width: 44px; height: 44px; border-radius: 50%; border: 0; cursor: pointer;
+  display: grid; place-items: center; background: var(--surface); color: var(--ink); box-shadow: var(--shadow);
+}
+.sheet-x svg { width: 20px; height: 20px; }
+.sheet-title { padding-right: 52px; }
 .sheet-title { margin: 4px 0 0; font-family: var(--display); font-size: 26px; font-weight: 700; letter-spacing: -0.025em; }
 .sheet-title:focus { outline: none; }
 .sheet-sub { margin: -10px 0 0; color: var(--ink-2); }

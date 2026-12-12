@@ -9,7 +9,7 @@ import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirm
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 
-export const APP_VERSION = '2.0.1';
+export const APP_VERSION = '2.0.2';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');

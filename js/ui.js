@@ -35,13 +35,59 @@ export function hideToast() { toastEl.classList.remove('show'); }
 // ---------- Blatt von unten
 
 const sheetEl = document.getElementById('sheet');
+// Tipp neben das Blatt schließt es (auf dem iPhone kommt der Tipp manchmal als Berührung an)
 sheetEl.addEventListener('click', (e) => { if (e.target === sheetEl) closeSheet(); });
 // Erst leeren, wenn nicht gleich danach schon das nächste Blatt geöffnet wurde
-sheetEl.addEventListener('close', () => { if (!sheetEl.open) sheetEl.innerHTML = ''; });
+sheetEl.addEventListener('close', () => { if (!sheetEl.open) sheetEl.innerHTML = ''; sheetEl.style.transform = ''; });
+
+// Nach unten wischen schließt das Blatt. Mitten im Inhalt nur, wenn ganz nach oben gescrollt ist.
+let drag = null;
+sheetEl.addEventListener('touchstart', (e) => {
+  if (e.touches.length !== 1) return;
+  const onGrip = !!e.target.closest('.sheet-head');
+  if (!onGrip && sheetEl.scrollTop > 0) return;
+  if (e.target.closest('input, select, textarea')) return;
+  drag = { y: e.touches[0].clientY, x: e.touches[0].clientX, dy: 0, t: Date.now(), active: false, onGrip };
+}, { passive: true });
+sheetEl.addEventListener('touchmove', (e) => {
+  if (!drag) return;
+  const dy = e.touches[0].clientY - drag.y;
+  const dx = e.touches[0].clientX - drag.x;
+  if (!drag.active) {
+    if (dy > 8 && dy > Math.abs(dx) && (drag.onGrip || sheetEl.scrollTop <= 0)) drag.active = true;
+    else if (dy < -4 || Math.abs(dx) > 12) { drag = null; return; }
+  }
+  if (drag.active) {
+    e.preventDefault();
+    drag.dy = Math.max(0, dy);
+    sheetEl.style.transition = 'none';
+    sheetEl.style.transform = `translateY(${drag.dy}px)`;
+  }
+}, { passive: false });
+const endDrag = () => {
+  if (!drag) return;
+  const { dy, t, active } = drag;
+  drag = null;
+  if (!active) return;
+  const fast = dy > 40 && dy / Math.max(1, Date.now() - t) > 0.5;
+  sheetEl.style.transition = 'transform .22s ease-out';
+  if (dy > 110 || fast) {
+    sheetEl.style.transform = 'translateY(100%)';
+    setTimeout(() => { sheetEl.style.transition = ''; closeSheet(); }, 200);
+  } else {
+    sheetEl.style.transform = '';
+    setTimeout(() => { sheetEl.style.transition = ''; }, 230);
+  }
+};
+sheetEl.addEventListener('touchend', endDrag);
+sheetEl.addEventListener('touchcancel', endDrag);
 
 // html: Inhalt des Formulars; mount(form) wird nach dem Öffnen aufgerufen
 export function openSheet(html, mount) {
-  sheetEl.innerHTML = `<form class="sheet-form" method="dialog" novalidate><div class="sheet-grip" aria-hidden="true"></div>${html}</form>`;
+  sheetEl.style.transform = '';
+  sheetEl.innerHTML = `<form class="sheet-form" method="dialog" novalidate>
+    <div class="sheet-head"><span class="sheet-grip" aria-hidden="true"></span>
+      <button class="sheet-x" type="button" data-close aria-label="Schließen">${icon.close}</button></div>${html}</form>`;
   if (!sheetEl.open) sheetEl.showModal();
   const form = sheetEl.querySelector('form');
   form.querySelector('.sheet-title')?.setAttribute('tabindex', '-1');
