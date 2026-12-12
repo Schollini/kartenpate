@@ -54,6 +54,16 @@ export function normName(s) {
     .replace(/[^a-z0-9]+/g, ' ').replace(/\b(the|pokemon|tcg)\b/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
+// Lockerer Vergleich: Reihenfolge egal, Einzahl/Mehrzahl egal, Füllwörter weg
+// („Roaring Skies: Regirock 3-Pack Blister“ = „Roaring Skies 3 Pack Blister [Regirock]“)
+const DROP = new Set(['eu', 'us', 'version', 'exclusive', 'english', 'cards', 'card', 'boosters', 'and', 'of', 'set', 'pack', '1st', 'edition', 'unlimited', 'display']);
+export function looseKey(norm) {
+  const t = norm.replace(/^ex (?=\w)/, '').split(' ').filter(Boolean)
+    .map((w) => (w.length > 3 && w.endsWith('s') ? w.slice(0, -1) : w))
+    .filter((w) => !DROP.has(w));
+  return [...new Set(t)].sort().join(' ');
+}
+
 async function getJson(url, tries = 3) {
   for (let k = 1; ; k += 1) {
     try {
@@ -97,11 +107,19 @@ async function imageIndex(game, cache) {
   // Gruppen, die es nicht mehr gibt, vergessen
   const alive = new Set(groups.map((g) => String(g.groupId)));
   for (const k of Object.keys(store.groups)) if (!alive.has(k)) delete store.groups[k];
-  const map = new Map();
-  for (const g of Object.values(store.groups)) for (const [n, id] of g.p || []) if (!map.has(n)) map.set(n, id);
-  console.log(`${game.id}: ${todo.length} von ${groups.length} TCGplayer-Gruppen neu geladen, ${map.size} Bilder`);
+  const exact = new Map();
+  const loose = new Map();
+  for (const g of Object.values(store.groups)) {
+    for (const [n, id] of g.p || []) {
+      if (/^code card/.test(n)) continue; // Online-Code-Karten sehen anders aus
+      if (!exact.has(n)) exact.set(n, id);
+      const k = looseKey(n);
+      if (k && !loose.has(k)) loose.set(k, id);
+    }
+  }
+  console.log(`${game.id}: ${todo.length} von ${groups.length} TCGplayer-Gruppen neu geladen, ${exact.size} Bilder`);
   delete store.names;
-  return map;
+  return { get: (name) => { const n = normName(name); return exact.get(n) ?? loose.get(looseKey(n)); } };
 }
 
 async function main() {
@@ -113,7 +131,7 @@ async function main() {
       getJson(`${CM}/priceGuide/price_guide_${game.cm}.json`),
     ]);
     const prices = new Map((guide.priceGuides || []).map((p) => [p.idProduct, p]));
-    let images = new Map();
+    let images = { get: () => undefined };
     try { images = await imageIndex(game, cache); } catch (ex) { console.warn('Keine Bilder von TCGplayer:', ex.message); }
     const items = [];
     for (const p of catalog.products || []) {
@@ -124,7 +142,7 @@ async function main() {
         i: p.idProduct, n: p.name, t, x: p.idExpansion || undefined,
         d: String(p.dateAdded || '').slice(0, 10) || undefined,
         p: round(g.trend), a: round(g.avg), l: round(g.low), a1: round(g.avg1), a7: round(g.avg7), a30: round(g.avg30),
-        g: images.get(normName(p.name)),
+        g: images.get(p.name),
       };
       items.push(Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined)));
     }
