@@ -8,7 +8,7 @@ import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 import { lineChart, bindCharts } from './charts.js';
 
-export const APP_VERSION = '1.7.0';
+export const APP_VERSION = '1.7.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1109,24 +1109,34 @@ function fanCaption(c, i, n) {
     <span class="fan-price">${priceShort(c)}${tileMove(c)}<span class="muted"> · ${i + 1} von ${n}</span></span>`;
 }
 
-// Karten fächerartig anordnen: die gewählte vorn, die anderen versetzt dahinter
+// Karten im Kreis anordnen: die gewählte vorn, die anderen links und rechts dahinter.
+// Wer weiterwischt, sieht die vordere Karte nach hinten wandern und auf der anderen Seite wiederkommen.
 function layoutFan(root, drag = 0) {
   const cardsEl = [...root.querySelectorAll('.fan-card')];
   const n = cardsEl.length;
   const i = Number(root.dataset.index) || 0;
   const w = root.querySelector('.fan-stage').clientWidth || 300;
   const off = drag / (w * 0.45);
+  // Winkel zwischen zwei Karten: bei wenigen Karten kleiner, damit man sie trotzdem sieht
+  const step = n > 2 ? Math.min((2 * Math.PI) / n, 0.95) : 0.95;
   cardsEl.forEach((el, k) => {
-    const d = k - i + off;
-    const ad = Math.abs(d);
-    const x = Math.sign(d) * Math.min(ad, 3.2) * 34;
-    const rot = Math.max(-3, Math.min(3, d)) * 7;
-    const scale = 1 - Math.min(ad, 3) * 0.09;
-    el.style.transform = `translateX(calc(-50% + ${x}%)) rotate(${rot}deg) scale(${scale})`;
-    el.style.zIndex = String(100 - Math.round(ad * 10));
-    el.style.opacity = ad > 3.4 ? '0' : '1';
-    el.style.filter = ad > 0.5 ? `brightness(${1 - Math.min(ad, 3) * 0.12})` : '';
-    el.style.pointerEvents = ad > 3.4 ? 'none' : '';
+    let d = k - i + off;
+    if (n > 2) {
+      d = ((d % n) + n) % n; // kürzester Weg im Kreis, von −n/2 bis n/2
+      if (d > n / 2) d -= n;
+    }
+    const th = d * step;
+    const depth = (Math.cos(th) + 1) / 2; // 1 = ganz vorn, 0 = ganz hinten
+    const x = Math.sin(th) * 64;
+    const scale = 0.58 + 0.42 * depth;
+    const rot = Math.sin(th) * 8;
+    // An der Nahtstelle hinten kurz ausblenden, damit der Wechsel von rechts nach links nicht auffällt
+    const seam = n > 2 ? n / 2 - Math.abs(d) : 1;
+    el.style.transform = `translateX(calc(-50% + ${x.toFixed(2)}%)) rotate(${rot.toFixed(2)}deg) scale(${scale.toFixed(3)})`;
+    el.style.zIndex = String(Math.round(depth * 100));
+    el.style.opacity = String(Math.max(0, Math.min(1, seam * 2)));
+    el.style.filter = depth < 0.97 ? `brightness(${(0.62 + 0.38 * depth).toFixed(2)})` : '';
+    el.style.pointerEvents = seam < 0.3 ? 'none' : '';
   });
   root.classList.toggle('dragging', drag !== 0);
   if (n && !drag) {
@@ -1142,7 +1152,8 @@ function layoutFan(root, drag = 0) {
 function fanGo(root, step, to = null) {
   const n = root.querySelectorAll('.fan-card').length;
   const cur = Number(root.dataset.index) || 0;
-  const next = to ?? Math.max(0, Math.min(n - 1, cur + step));
+  // Im Kreis: nach der letzten Karte kommt wieder die erste
+  const next = to ?? (n ? (((cur + step) % n) + n) % n : 0);
   fanIndex = next;
   root.dataset.index = String(next);
   layoutFan(root);
