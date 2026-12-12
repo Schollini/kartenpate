@@ -11,7 +11,7 @@ import * as Games from './games.js';
 import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.6.1';
+export const APP_VERSION = '2.6.2';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2296,12 +2296,13 @@ function sealedHtml() {
       : `<div class="empty album-empty"><p>Hier sammelst du versiegelte ${esc(gname)}-Produkte: Booster, Displays${prefs.game === 'pokemon' ? ', Elite-Trainer-Boxen' : ''}, Tins und Decks. Fotografier die Verpackung oder such im Katalog. Die Preise kommen einmal am Tag von Cardmarket, du kannst aber auch deinen eigenen Wert eintragen.</p></div>`}`;
 }
 
-function sealedChoice(x, act, idx) {
+// Ein Katalog-Eintrag als Zeile: voller Name (bricht um), Art und Preis, Bild wenn vorhanden
+function sealedChoice(x, act, idx, extra = '') {
   const price = Sealed.priceOf(x);
   const img = Sealed.imageOf(x);
-  return `<button class="choice sealed-choice" type="button" data-act="${act}" data-idx="${idx}">
-    ${img ? cardImg(img, '') : `<span class="sealed-ph" aria-hidden="true">${icon.box}</span>`}
-    <span><b>${esc(x.n)}</b>${esc([Sealed.typeName(x.t), price ? fmtMoney(price.value) : 'ohne Preis'].join(' · '))}</span></button>`;
+  return `<button class="sealed-row ${extra}" type="button" data-act="${act}" data-idx="${idx}">
+    <span class="sr-img">${img ? cardImg(img, '') : `<span class="sealed-ph" aria-hidden="true">${icon.box}</span>`}</span>
+    <span class="sr-text"><b>${esc(x.n)}</b><span>${esc([Sealed.typeName(x.t), price ? fmtMoney(price.value) : 'ohne Preis'].join(' · '))}</span></span></button>`;
 }
 
 // Suche im Sealed-Katalog. onPick(eintrag | null, suchtext): null = ohne Katalog anlegen
@@ -2314,7 +2315,7 @@ function openSealedSearch({ game = prefs.game, prefill = '', title = 'Sealed-Pro
     <p class="sheet-sub">${esc(Games.gameName(game))}: Name der Erweiterung und Art, z. B. „Paldea Evolved Display“ oder „151 Elite Trainer Box“. Deutsch geht auch.</p>
     <label class="search"><span class="visually-hidden">Suchen</span>${icon.search}<input name="q" type="search" autocomplete="off" placeholder="Suchen" value="${esc(prefill)}"></label>
     <div class="pills sealed-types" role="group" aria-label="Art">${[['', 'Alle'], ...Sealed.TYPES.filter(([k]) => k !== 'other')].map(([k, l]) => `<button class="pill" type="button" data-type="${k}" aria-pressed="${k === type}">${esc(l)}</button>`).join('')}</div>
-    <div class="choice-grid sealed-results" data-results><p class="muted">Katalog wird geladen …</p></div>
+    <div class="sealed-list sealed-results" data-results><p class="muted">Katalog wird geladen …</p></div>
     <button class="link-btn" type="button" data-plain>Nicht dabei? Ohne Katalog anlegen</button>`, (form) => {
     const box = form.querySelector('[data-results]');
     const run = async () => {
@@ -2393,8 +2394,15 @@ async function runSealedScan(token) {
     if (!ai.isSealed) { s.status = 'none'; render(); return; }
     s.status = 'matching';
     render();
-    s.candidates = await Sealed.matchAi(ai);
+    // 1. Breite Vorauswahl aus dem Katalog, 2. die KI sucht mit dem Foto das passende Produkt heraus
+    const list = await Sealed.shortlist(ai);
+    let pick = { best: -1, others: [], sure: false };
+    if (list.length) pick = await AI.pickSealed(s.blob, ai, list.map((x) => x.n)).catch(() => pick);
     if (sealedScan?.token !== token) return;
+    const chosen = [pick.best, ...pick.others].filter((i) => i >= 0).map((i) => list[i]);
+    const rest = (await Sealed.matchAi(ai)).filter((x) => !chosen.includes(x));
+    s.best = pick.best >= 0 ? list[pick.best] : null;
+    s.candidates = [...chosen, ...rest].slice(0, 12);
     s.status = 'choose';
   } catch (ex) {
     if (sealedScan?.token !== token) return;
@@ -2439,13 +2447,20 @@ function viewSealedScan() {
     return `${top}${stage}<div class="scan-status busy-status"><h1>${s.status === 'reading' ? 'Verpackung wird gelesen …' : 'Suche im Katalog …'}</h1><p>Das dauert ein paar Sekunden.</p></div>`;
   }
   if (s.status === 'choose') {
-    const seen = [s.ai.nameEn || s.ai.name, Sealed.typeName(s.ai.type)].filter(Boolean).join(' · ');
+    const seen = [s.ai.name || s.ai.nameEn, Sealed.typeName(s.ai.type)].filter(Boolean).join(' · ');
+    const list = s.candidates;
+    const start = s.best ? 1 : 0;
+    const more = list.slice(start, s.showAll ? 12 : start + 4);
     return `${top}${stage}
-      <div class="scan-status"><h1>${s.candidates.length ? 'Welches Produkt ist es?' : 'Nicht im Katalog gefunden'}</h1>
-        <p>Erkannt: ${esc(seen)}${s.ai.language ? ` · ${esc(langName(s.ai.language) || s.ai.language)}` : ''}</p></div>
-      ${s.candidates.length ? `<div class="choice-grid">${s.candidates.map((x, k) => sealedChoice(x, 'ss-pick', k)).join('')}</div>` : ''}
+      <div class="scan-status"><h1>${s.best ? 'Ist es das?' : list.length ? 'Nicht sicher gefunden' : 'Nicht im Katalog gefunden'}</h1>
+        <p>Auf der Verpackung: ${esc(seen)}${s.ai.language ? ` · ${esc(langName(s.ai.language) || s.ai.language)}` : ''}</p></div>
+      ${s.best ? `<div class="sealed-list">${sealedChoice(s.best, 'ss-pick', 0, 'best')}</div>
+        <button class="btn primary block ss-yes" type="button" data-act="ss-pick" data-idx="0">${icon.check}Ja, das ist es</button>` : ''}
+      ${more.length ? `<h2 class="sub-title">${s.best ? 'Oder eins davon?' : 'Vielleicht eins davon?'}</h2>
+        <div class="sealed-list">${more.map((x) => sealedChoice(x, 'ss-pick', list.indexOf(x))).join('')}</div>
+        ${!s.showAll && list.length > start + 4 ? '<button class="link-btn" type="button" data-act="ss-more">Mehr anzeigen</button>' : ''}` : ''}
       <div class="btn-col">
-        <button class="btn outline block" type="button" data-act="ss-search">${icon.search}Selbst im Katalog suchen</button>
+        <button class="btn ${s.best ? 'outline' : 'primary'} block" type="button" data-act="ss-search">${icon.search}Selbst im Katalog suchen</button>
         <button class="link-btn quiet" type="button" data-act="ss-plain">Ohne Katalog speichern (eigener Wert)</button>
       </div>`;
   }
@@ -3293,10 +3308,12 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'ss-plain': if (sealedScan) await finishSealedScan(null); break;
+    case 'ss-more': if (sealedScan) { sealedScan.showAll = true; render(); } break;
     case 'ss-search': {
       const s2 = sealedScan;
       if (!s2) break;
-      openSealedSearch({ game: s2.ai?.game || prefs.game, prefill: s2.ai?.nameEn || s2.ai?.name || '', onPick: (x) => finishSealedScan(x) });
+      const pre = s2.ai?.setName ? `${s2.ai.setName} ${s2.ai.type && s2.ai.type !== 'other' ? Sealed.typeName(s2.ai.type).replace('Elite-Trainer-Box', 'Elite Trainer Box').replace('Kollektion / Box', '') : ''}`.trim() : (s2.ai?.nameEn || s2.ai?.name || '');
+      openSealedSearch({ game: s2.ai?.game || prefs.game, prefill: pre, onPick: (x) => finishSealedScan(x) });
       break;
     }
     case 'ss-retry': if (sealedScan) startSealedScan(sealedScan.file); break;

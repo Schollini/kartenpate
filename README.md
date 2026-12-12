@@ -2,6 +2,15 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.6.2: Sealed-Erkennung zuverlässiger
+
+Rückmeldung: Von drei fotografierten Produkten wurde keins auf Anhieb gefunden; die Vorschläge hatten meist kein Bild und abgeschnittene Namen, so dass man nichts zuordnen konnte. Die Suche von Hand klappte besser.
+
+- **Die KI wählt aus echten Katalog-Namen:** Nach dem Lesen der Verpackung stellt die App eine breite Vorauswahl aus dem Cardmarket-Katalog zusammen (passende Erweiterung, englischer und deutscher Name, dazu die neuesten Produkte derselben Art) und lässt die KI mit dem Foto daraus das passende Produkt heraussuchen. Dadurch passen auch deutsche Verpackungen und Produkte, die Cardmarket anders benennt. Eine Anfrage mehr pro Foto.
+- **„Ist es das?“** zeigt den besten Treffer groß mit „Ja, das ist es“, darunter weitere Möglichkeiten. Ohne sicheren Treffer: „Nicht sicher gefunden“ mit Vorschlägen und „Selbst im Katalog suchen“ (vorbelegt mit Erweiterung und Art).
+- **Lesbar:** Treffer stehen als Zeilen mit vollem Namen, Art und Preis (vorher drei abgeschnittene Kacheln nebeneinander), auch in der Suche.
+- **Deutsche Erweiterungsnamen** (Reisegefährten, Prismatische Entwicklungen, Stellarkrone, Entwicklungen in Paldea …) werden in der Suche ins Englische übersetzt.
+
 ## Neu in 2.6.1: Wunschliste erst per Knopf
 
 - Wer über „Karte auf die Wunschliste“ sucht und einen Treffer antippt, sieht die Karte zuerst als **Vorschau** (Bild, Set, Nummer, Preis). Auf die Wunschliste kommt sie erst mit **„Auf die Wunschliste“**; dort lässt sich gleich ein **Zielpreis** eintragen. „Zurück zu den Treffern“ führt ohne neue Suche zur Trefferliste zurück. Steht die Karte schon auf der Wunschliste, sagt die Vorschau das und bietet „Auf der Wunschliste ansehen“ an.

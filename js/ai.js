@@ -315,7 +315,7 @@ const SEALED_SCHEMA = {
     game: { type: 'string', enum: ['pokemon', 'onepiece', 'yugioh', 'other'] },
     name: { type: 'string', description: 'Produktname, wie er auf der Verpackung steht (Originalsprache)' },
     nameEn: { type: 'string', description: 'Englischer Produktname, wie Cardmarket ihn führt, z. B. "Paldea Evolved Booster Box", "151 Elite Trainer Box", "Stellar Crown Booster", "Romance Dawn Booster Box", "Structure Deck: Dragons Collide"' },
-    setName: { type: 'string', description: 'Englischer Name der Erweiterung, z. B. "Paldea Evolved"; leer, wenn keine' },
+    setName: { type: 'string', description: 'Offizieller englischer Name der Erweiterung, wie auf Cardmarket, z. B. "Paldea Evolved" (deutsch: Entwicklungen in Paldea), "Journey Together" (Reisegefährten); leer, wenn keine' },
     type: { type: 'string', enum: ['booster', 'display', 'etb', 'tin', 'blister', 'box', 'deck', 'special', 'other'] },
     language: { type: 'string', description: 'Sprache der Verpackung als Kürzel (de, en, fr, it, es, ja, ko, zh)' },
     condition: { type: 'string', enum: ['sealed', 'damaged', 'open', 'unknown'] },
@@ -358,6 +358,48 @@ export async function identifySealed(photoBlob, { timeoutMs = 90000 } = {}) {
       condition: ['sealed', 'damaged', 'open'].includes(r.condition) ? r.condition : '',
       box: Array.isArray(r.box) && r.box.length === 4 ? r.box.map(Number) : null,
       problem: str(r.problem),
+    };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Zweiter Schritt: Die KI wählt mit dem Foto aus einer Vorauswahl echter Katalog-Namen (Cardmarket, englisch).
+// So passen auch deutsche Verpackungen und Produkte, die Cardmarket anders benennt.
+const PICK_SCHEMA = {
+  type: 'object',
+  properties: {
+    best: { type: 'integer', description: 'Nummer des Eintrags, der genau dieses Produkt ist, sonst -1' },
+    others: { type: 'array', items: { type: 'integer' }, description: 'Bis zu 3 weitere Nummern, die es auch sein könnten, wahrscheinlichste zuerst' },
+    sure: { type: 'boolean', description: 'true, wenn best eindeutig passt' },
+  },
+  required: ['best', 'others', 'sure'],
+};
+
+export async function pickSealed(photoBlob, seen, names, { timeoutMs = 60000 } = {}) {
+  const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
+  const prompt = [
+    'Auf dem Foto ist ein versiegeltes Sammelkarten-Produkt. Gelesen wurde bisher: ' + JSON.stringify({ name: seen.name, nameEn: seen.nameEn, setName: seen.setName, type: seen.type }) + '.',
+    'Hier sind Produkte aus dem Cardmarket-Katalog (englische Namen, gelten für alle Sprachen). Welches davon ist genau das Produkt auf dem Foto?',
+    'Achte auf: Erweiterung (deutsche Verpackungen haben deutsche Namen, z. B. Reisegefährten = Journey Together, Prismatische Entwicklungen = Prismatic Evolutions, Karmesin & Purpur = Scarlet & Violet), Art (einzelner Booster, Booster Box/Display mit 36 oder 18 Boostern, Elite/Top-Trainer-Box, Pokémon-Center-Ausgabe, Tin, Blister, Kollektion, Bundle), abgebildete Pokémon oder Figuren und Zusätze wie „Case“ (mehrere Kartons).',
+    'Ist keines davon richtig, setze best auf -1.',
+    '',
+    ...names.map((n, k) => `${k}: ${n}`),
+  ].join('\n');
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = (model) => call({
+    contents: [{ role: 'user', parts: [imagePart, { text: prompt }] }],
+    generationConfig: { responseMimeType: 'application/json', responseJsonSchema: PICK_SCHEMA, temperature: 0 },
+  }, controller.signal, model);
+  try {
+    const { data } = await withFallback(run, controller.signal);
+    const r = parseJson(textOf(data)) || {};
+    const ok = (i) => Number.isInteger(i) && i >= 0 && i < names.length;
+    return {
+      best: ok(r.best) ? r.best : -1,
+      others: (Array.isArray(r.others) ? r.others : []).filter(ok).filter((i) => i !== r.best).slice(0, 3),
+      sure: !!r.sure && ok(r.best),
     };
   } finally {
     clearTimeout(timer);

@@ -52,6 +52,19 @@ const SYNONYMS = [
   [/\bsammelbox\b/gi, 'collection box'],
   [/karmesin (und|&) purpur/gi, 'scarlet violet'],
   [/schwert (und|&) schild/gi, 'sword shield'],
+  // Deutsche Namen der Erweiterungen → englische Namen auf Cardmarket
+  ...[
+    ['mega[ -]entwicklung', 'mega evolution'], ['schwarze blitze', 'black bolt'], ['wei(ß|ss)e flamme', 'white flare'],
+    ['ewige rivalen', 'destined rivals'], ['reisegef(ä|a)hrten', 'journey together'], ['prismatische entwicklungen', 'prismatic evolutions'],
+    ['st(ü|u)rmische funken', 'surging sparks'], ['stellarkrone', 'stellar crown'], ['nebel der sagen', 'shrouded fable'],
+    ['maskerade im zwielicht', 'twilight masquerade'], ['gewalten der zeit', 'temporal forces'], ['paldeas schicksale', 'paldean fates'],
+    ['paradoxrift', 'paradox rift'], ['obsidianflammen', 'obsidian flames'], ['entwicklungen in paldea', 'paldea evolved'],
+    ['zenit der k(ö|o)nige', 'crown zenith'], ['silberne sturmwinde', 'silver tempest'], ['verlorener ursprung', 'lost origin'],
+    ['astralglanz', 'astral radiance'], ['strahlende sterne', 'brilliant stars'], ['fusionsangriff', 'fusion strike'],
+    ['drachenwandel', 'evolving skies'], ['kampfstile', 'battle styles'], ['gl(ä|a)nzendes schicksal', 'shining fates'],
+    ['farbenschock', 'vivid voltage'], ['weg des champs', "champion's path"], ['flammende finsternis', 'darkness ablaze'],
+    ['clash der rebellen', 'rebel clash'],
+  ].map(([de, en]) => [new RegExp(de, 'gi'), en]),
 ];
 const english = (s) => SYNONYMS.reduce((t, [re, to]) => t.replace(re, to), String(s || ''));
 
@@ -80,6 +93,44 @@ export async function search(game, q, { type = '' } = {}) {
     .sort((a, b) => b.s - a.s || (b.x.p || 0) - (a.x.p || 0) || b.x.i - a.x.i)
     .slice(0, 40)
     .map((r) => r.x);
+}
+
+// Serien-Namen vorne weglassen („Scarlet & Violet Prismatic Evolutions …“ heißt auf Cardmarket nur
+// „Prismatic Evolutions …“), solange danach noch genug übrig bleibt
+const SERIES = [['scarlet', 'violet'], ['sword', 'shield'], ['sun', 'moon'], ['black', 'white'], ['diamond', 'pearl'], ['heartgold', 'soulsilver']];
+function withoutSeries(words) {
+  for (const pair of SERIES) {
+    if (words[0] === pair[0] && words[1] === pair[1] && words.length > 3) return words.slice(2);
+  }
+  return words;
+}
+const hasWord = (have, w) => have.has(w) || [...have].some((h) => h.startsWith(w) || (w.length >= 5 && h.includes(w)));
+
+// Vorauswahl für die KI: bis zu 40 Katalog-Einträge, unter denen das fotografierte Produkt sein sollte.
+// Breit gefasst (Erweiterung, englischer und deutscher Name, Art), die KI sucht danach mit dem Foto aus.
+export async function shortlist(ai, max = 40) {
+  const { items } = await catalog(ai.game || 'pokemon');
+  const qEn = withoutSeries(tokens(english(ai.nameEn)));
+  const qDe = withoutSeries(tokens(english(ai.name)));
+  const set = withoutSeries(tokens(english(ai.setName)));
+  const scored = items.map((x) => {
+    const have = new Set(tokens(x.n));
+    let s = Math.max(score(x, qEn), score(x, qDe) * 0.9);
+    if (set.length) {
+      const n = set.filter((w) => hasWord(have, w)).length;
+      s += n === set.length ? 0.35 : n ? 0.1 * n / set.length : 0;
+    }
+    if (ai.type && x.t === ai.type) s += 0.15;
+    return { x, s };
+  }).filter((r) => r.s >= 0.3).sort((a, b) => b.s - a.s || b.x.i - a.x.i);
+  const out = scored.slice(0, max).map((r) => r.x);
+  // Dazu die neuesten Produkte derselben Art: Falls die Erweiterung nur auf Deutsch gelesen wurde
+  // („Reisegefährten“), ist das gesuchte Produkt meist trotzdem dabei – die KI ordnet es dann zu.
+  if (ai.type && ai.type !== 'other') {
+    const seen = new Set(out.map((x) => x.i));
+    out.push(...items.filter((x) => x.t === ai.type && !seen.has(x.i)).sort((a, b) => b.i - a.i).slice(0, 40));
+  }
+  return out;
 }
 
 // Ergebnis der Foto-Erkennung im Katalog suchen. Liefert Treffer, beste zuerst.
