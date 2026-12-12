@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.0.1';
+export const APP_VERSION = '1.0.2';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');

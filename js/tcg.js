@@ -234,7 +234,9 @@ export function priceFor(pricing, variantsDetailed, variant = 'normal') {
   // Eigener Eintrag der Variante (ohne Sonderstempel wie 1. Edition)
   const own = (variantsDetailed || []).find((v) => variantType(v.type) === variant && !v.stamp?.length && (v.pricing?.cardmarket || v.pricing?.tcgplayer))?.pricing;
   // Reverse hat oft ein eigenes Produkt; sonst gilt der Grundpreis der Karte
-  const useOwn = variant === 'reverse' ? own?.cardmarket : !pricing?.cardmarket && own?.cardmarket;
+  // Zeigt der Reverse-Eintrag auf dasselbe Cardmarket-Produkt, stehen seine Preise dort unter „-holo“
+  const sameProduct = !!(own?.cardmarket && pricing?.cardmarket && own.cardmarket.idProduct === pricing.cardmarket.idProduct);
+  const useOwn = variant === 'reverse' ? !!own?.cardmarket && !sameProduct : !pricing?.cardmarket && !!own?.cardmarket;
   const cm = useOwn ? own.cardmarket : pricing?.cardmarket;
   if (cm) {
     // Ohne eigenes Reverse-Produkt stehen die Reverse-Preise im Preisführer unter „-holo“
