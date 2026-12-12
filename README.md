@@ -1,4 +1,4 @@
-# Kartenpate
+# Cultor TCG
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Pflanzpate.
 

@@ -1,6 +1,6 @@
 {
-  "name": "Kartenpate",
-  "short_name": "Kartenpate",
+  "name": "Cultor TCG",
+  "short_name": "Cultor TCG",
   "description": "Pokémon-, One-Piece- und Yu-Gi-Oh!-Karten scannen, Preise sehen und die Sammlung verwalten",
   "lang": "de",
   "start_url": "./",

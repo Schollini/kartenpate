@@ -1,4 +1,4 @@
-// Kartenpate: Pokémon-Karten scannen, Preise sehen, Sammlung verwalten.
+// Cultor TCG: Pokémon-Karten scannen, Preise sehen, Sammlung verwalten.
 import * as DB from './db.js';
 import * as AI from './ai.js';
 import * as TCG from './tcg.js';
@@ -9,7 +9,7 @@ import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirm
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 
-export const APP_VERSION = '2.0.2';
+export const APP_VERSION = '2.1.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -280,7 +280,7 @@ function goBack(fallback) {
 // ---------- Startseite
 
 function viewStart() {
-  document.title = 'Kartenpate';
+  document.title = 'Cultor TCG';
   const date = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
   const recent = cards.slice(0, 12);
   return `
@@ -399,7 +399,7 @@ async function saveScan(detail) {
 
 function viewScan() {
   if (!scan) { location.replace('#/'); return null; }
-  document.title = 'Scannen · Kartenpate';
+  document.title = 'Scannen · Cultor TCG';
   const s = scan;
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="scan-close" aria-label="Schließen">${icon.close}</button></div>`;
   const read = s.ai ? [s.ai.name, s.ai.cardCode || [s.ai.number, s.ai.total].filter(Boolean).join('/')].filter(Boolean).join(' · ') : '';
@@ -656,7 +656,7 @@ function albumsHtml() {
 }
 
 function viewCollection() {
-  document.title = 'Sammlung · Kartenpate';
+  document.title = 'Sammlung · Cultor TCG';
   const own = gameCards();
   const gname = Games.gameName(prefs.game);
   const hero = `<header class="page-hero"><div>
@@ -700,7 +700,7 @@ function viewSet(key) {
   const g = setGroups(Games.GAMES.some((x) => x.id === keyGame) ? keyGame : 'pokemon').find((x) => x.key === key);
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button></div>`;
   if (!g) return `${top}<div class="empty"><h2>Set nicht gefunden</h2><p>Vielleicht sind die Karten daraus gelöscht.</p></div>`;
-  document.title = `${g.name} · Kartenpate`;
+  document.title = `${g.name} · Cultor TCG`;
   const pct = g.total ? Math.min(100, Math.round((g.unique / g.total) * 100)) : 0;
   return `${top}
     <header class="page-hero"><div>
@@ -718,7 +718,7 @@ function viewAlbum(id) {
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button>
     ${a ? `<button class="glass-btn" type="button" data-act="album-menu" data-id="${esc(a.id)}" aria-label="Album umbenennen oder löschen">${icon.edit}</button>` : ''}</div>`;
   if (!a) return `${top}<div class="empty"><h2>Album nicht gefunden</h2><p>Vielleicht wurde es gelöscht.</p></div>`;
-  document.title = `${a.name} · Kartenpate`;
+  document.title = `${a.name} · Cultor TCG`;
   const items = albumCards(a);
   return `${top}
     <header class="page-hero"><div>
@@ -1044,7 +1044,7 @@ function viewCard(id) {
     return `<div class="top-bar"><a class="glass-btn" href="#/sammlung" aria-label="Zurück">${icon.back}</a></div>
       <div class="empty"><h2>Karte nicht gefunden</h2><p>Vielleicht wurde sie gelöscht.</p></div>`;
   }
-  document.title = `${c.name} · Kartenpate`;
+  document.title = `${c.name} · Cultor TCG`;
   const src = photoSrc(c);
   const rows = [
     ['Spiel', esc(Games.gameName(gameOf(c)))],
@@ -1366,7 +1366,7 @@ function fanHtml(game, show) {
 }
 
 function viewProfile() {
-  document.title = 'Profil · Kartenpate';
+  document.title = 'Profil · Cultor TCG';
   const p = prefs.profile;
   const name = p.name || '';
   const initial = name ? name.trim()[0].toUpperCase() : '';
@@ -1410,7 +1410,7 @@ function viewProfile() {
 
 function viewShowcaseEdit(gameArg) {
   const game = Games.GAMES.some((g) => g.id === gameArg) ? gameArg : 'pokemon';
-  document.title = `${Games.gameName(game)}-Vitrine · Kartenpate`;
+  document.title = `${Games.gameName(game)}-Vitrine · Cultor TCG`;
   const ids = showcaseIds(game);
   const chosen = ids.map(byId);
   const others = gameCards(game).filter((c) => !ids.includes(c.id)).sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
@@ -1440,7 +1440,7 @@ function viewShowcaseEdit(gameArg) {
 }
 
 function viewSettings() {
-  document.title = 'Einstellungen · Kartenpate';
+  document.title = 'Einstellungen · Cultor TCG';
   const themeName = { '': 'Wie das Gerät', light: 'Hell', dark: 'Dunkel' }[prefs.theme] || 'Wie das Gerät';
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>

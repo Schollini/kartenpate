@@ -12,7 +12,7 @@ export async function createBackup(appVersion) {
   try { albums = JSON.parse(localStorage.getItem('karten.albums') || '[]') || []; } catch { /* leer */ }
   const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, cards: out });
   const stamp = new Date().toISOString().slice(0, 10);
-  return new File([json], `Kartenpate-Sicherung-${stamp}.json`, { type: 'application/json' });
+  return new File([json], `Cultor-TCG-Sicherung-${stamp}.json`, { type: 'application/json' });
 }
 
 export async function shareOrDownload(file) {
@@ -38,8 +38,8 @@ export async function shareOrDownload(file) {
 // Vorhandene Karten bleiben erhalten, nur neue kommen dazu
 export async function importBackup(file) {
   let data;
-  try { data = JSON.parse(await file.text()); } catch { throw new Error('Die Datei ist keine Kartenpate-Sicherung.'); }
-  if (data?.app !== 'kartenpate' || !Array.isArray(data.cards)) throw new Error('Die Datei ist keine Kartenpate-Sicherung.');
+  try { data = JSON.parse(await file.text()); } catch { throw new Error('Die Datei ist keine Cultor-TCG-Sicherung.'); }
+  if (data?.app !== 'kartenpate' || !Array.isArray(data.cards)) throw new Error('Die Datei ist keine Cultor-TCG-Sicherung.');
   const existing = new Set((await DB.allCards()).map((c) => c.id));
   let added = 0;
   for (const c of data.cards) {
