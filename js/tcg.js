@@ -163,13 +163,18 @@ export async function findCard(ai, prefLang = 'de') {
       hits.forEach((c) => add(c, lang));
       if (hits.length) break;
     }
-    // Weg 2: Sets mit passender Kartenzahl durchsehen (hilft, wenn der Name falsch gelesen wurde)
+    // Weg 2: Sets mit passender Kartenzahl durchsehen (hilft, wenn der Name falsch gelesen wurde).
+    // Das aufgedruckte Set-Kürzel (z. B. PAL) passt bei neueren Sets zum Kürzel der Datenbank (tcgOnline).
     if (num && total && found.size !== 1) {
-      const sets = (await setList(lang)).filter((s) => s.cardCount?.official === total && !isDigital(`${s.id}-0`)).slice(0, 10);
+      const sets = (await setList(lang)).filter((s) => s.cardCount?.official === total && !isDigital(`${s.id}-0`)).slice(0, 30);
       const details = await Promise.all(sets.map((s) => get(`/${lang}/sets/${enc(s.id)}`).catch(() => null)));
       for (const set of details) {
+        const codeHit = !!ai.setCode && String(set?.tcgOnline || '').toUpperCase() === ai.setCode;
         for (const c of set?.cards || []) {
-          if (normNum(c.localId) === num) add(c, lang, { viaSet: true });
+          if (normNum(c.localId) === num) {
+            add(c, lang, { viaSet: true });
+            if (codeHit) found.get(c.id).codeHit = true;
+          }
         }
       }
     }
@@ -178,8 +183,9 @@ export async function findCard(ai, prefLang = 'de') {
 
   if (!found.size) return { best: null, candidates: [] };
 
-  // Details laden und bewerten
-  const list = [...found.values()].slice(0, 14);
+  // Details laden und bewerten (Treffer mit passendem Set-Kürzel zuerst)
+  const list = [...found.values()].sort((a, b) => (b.codeHit ? 1 : 0) - (a.codeHit ? 1 : 0)).slice(0, 24);
+  const codeHits = new Set(list.filter((c) => c.codeHit).map((c) => c.id));
   const details = await Promise.all(list.map((c) => loadCard(c.id, c.lang).catch(() => null)));
   const scored = details.filter(Boolean).map((d) => {
     let score = 0;
@@ -188,13 +194,32 @@ export async function findCard(ai, prefLang = 'de') {
     if (total && d.set?.cardCount?.official === total) score += 3;
     if (ai.hp && d.hp && Number(d.hp) === ai.hp) score += 1;
     if (ai.setName && d.set?.name) score += similarity(ai.setName, d.set.name);
+    if (codeHits.has(d.id)) score += 2;
     return { card: d, score };
   }).sort((a, b) => b.score - a.score);
 
   const candidates = scored.map((x) => x.card);
   const [first, second] = scored;
-  const clear = first && (!second || first.score - second.score >= 1.5) && first.score >= 4;
-  return { best: clear ? first.card : null, candidates };
+  // Nummer und Kartenzahl allein reichen nicht: Der Name muss zumindest ungefähr passen,
+  // sonst landet bei einer falsch gelesenen Nummer irgendeine Karte aus dem Set in der Sammlung.
+  const q = first ? matchQuality(ai, first.card) : null;
+  const code = first ? codeHits.has(first.card.id) : false;
+  const clear = !!first && (!second || first.score - second.score >= 1.5) && first.score >= 4 && (q.name >= 0.6 || (code && q.num));
+  // Sicher (darf ohne Nachfrage gespeichert werden): Name und Nummer passen, Kartenzahl und KP widersprechen nicht
+  const sure = clear && q.num && q.totalOk && q.hpOk && (q.name >= 0.8 || (code && q.name >= 0.5));
+  return { best: clear ? first.card : null, candidates, sure };
+}
+
+// Wie gut passt ein Datenbank-Treffer zu dem, was die KI gelesen hat?
+export function matchQuality(ai, d) {
+  const num = normNum(ai?.number);
+  const total = parseInt(ai?.total, 10) || 0;
+  return {
+    name: Math.max(similarity(ai?.name, d?.name), similarity(ai?.nameEn, d?.name)),
+    num: !!num && normNum(d?.localId) === num,
+    totalOk: !total || d?.set?.cardCount?.official === total,
+    hpOk: !(ai?.hp && d?.hp && Number(d.hp) !== ai.hp),
+  };
 }
 
 // Eine Karte mit Preisen laden. Fehlen die Preise in der Sprache, auf Englisch nachsehen.

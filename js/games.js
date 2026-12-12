@@ -153,13 +153,15 @@ export async function searchOnePiece(query) {
 export async function findOnePiece(ai) {
   const code = normOpCode(ai.cardCode || ai.number);
   let list = code ? await opVersions(code) : [];
+  const byCode = list.length > 0;
   if (!list.length && ai.name) list = await searchOnePiece(ai.name);
   if (!list.length) return { best: null, candidates: [] };
   // Die Versionen unterscheiden sich im Preis teils um das Hundertfache (normal, Reprint, Parallel,
   // Manga, SP): deshalb immer auswählen lassen. Passend zum Hinweis der KI zuerst normal oder zuerst Alt-Art.
   const alt = (d) => /parallel|alternate|manga|\bsp\b|gold|wanted/i.test(d.name);
   list.sort((a, b) => (ai.altArt ? alt(b) - alt(a) : alt(a) - alt(b)));
-  return { best: list.length === 1 ? list[0] : null, candidates: list };
+  // Sicher nur, wenn die Kartennummer gelesen wurde und es genau eine Version gibt
+  return { best: list.length === 1 ? list[0] : null, candidates: list, sure: byCode && list.length === 1 };
 }
 
 export async function freshOnePiece(card) {
@@ -249,12 +251,14 @@ export async function findYugioh(ai) {
   if (code) {
     const d = await ygoByCode(code, lang);
     // Den aufgedruckten Code behalten (z. B. LOB-DE001), abgefragt wird mit dem englischen
-    if (d) { d.printedCode = String(ai.cardCode || '').toUpperCase(); return { best: d, candidates: [d] }; }
+    if (d) { d.printedCode = String(ai.cardCode || '').toUpperCase(); return { best: d, candidates: [d], sure: true }; }
   }
   const list = await searchYugioh(ai.name, lang);
   if (!list.length && ai.nameEn) list.push(...await searchYugioh(ai.nameEn));
   const exact = list.filter((d) => d.name.toLowerCase() === ai.name.toLowerCase() || d.name.toLowerCase() === (ai.nameEn || '').toLowerCase());
-  return { best: exact.length === 1 ? exact[0] : list.length === 1 ? list[0] : null, candidates: list.slice(0, 24) };
+  // Ohne Set-Code nie sicher: Der Name allein sagt nicht, welche Ausgabe (und welcher Preis) es ist.
+  // Ein einzelner Treffer der unscharfen Namenssuche zählt nur, wenn der Name genau passt.
+  return { best: exact.length === 1 ? exact[0] : null, candidates: [...exact, ...list.filter((d) => !exact.includes(d))].slice(0, 24), sure: false };
 }
 
 export async function freshYugioh(card) {

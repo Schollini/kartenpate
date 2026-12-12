@@ -61,6 +61,10 @@ async function call(body, signal, model = getModel(), key = getKey()) {
     const err = new AiError(explainError(res.status, msg, model));
     err.status = res.status;
     err.raw = msg;
+    // Google nennt bei „Kontingent aufgebraucht“ oft, wie lange man warten soll (z. B. "34s")
+    const delay = (data?.error?.details || []).map((d) => d?.retryDelay).find(Boolean);
+    const sec = parseFloat(String(delay || ''));
+    if (Number.isFinite(sec)) err.retryAfter = sec;
     throw err;
   }
   return data;
@@ -109,9 +113,12 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
 const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
 // Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
-async function withFallback(run, signal) {
+// strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das Karten schlechter liest.
+// Dann lieber mit „Kontingent aufgebraucht“ abbrechen, und der Stapel wartet.
+const isLite = (id) => /lite/i.test(id);
+async function withFallback(run, signal, { strong = false } = {}) {
   const first = getModel();
-  const order = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first)];
+  const order = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
   let lastErr;
   for (const model of order) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
@@ -158,8 +165,7 @@ const SCHEMA = {
   required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem', 'condition', 'conditionNote'],
 };
 
-const PROMPT = [
-  'Du siehst ein Foto einer Sammelkarte. Erkenne das Spiel (Pokémon, One Piece Card Game oder Yu-Gi-Oh!) und lies die Angaben genau so ab, wie sie gedruckt sind.',
+const CARD_RULES = [
   '- game: „pokemon“, „onepiece“ oder „yugioh“. Eine andere Karte: „other“ und isCard false.',
   '- name: der Kartenname in der Sprache der Karte. Pokémon mit Zusätzen wie „ex“, „V“, „VMAX“, „VSTAR“, „GX“ oder „Mega“. Bei Trainer-, Energie-, Zauber- und Fallenkarten der Titel.',
   '- nameEn: derselbe Name auf Englisch (z. B. Glurak → Charizard, „Blauäugiger w. Drache“ → Blue-Eyes White Dragon).',
@@ -172,7 +178,31 @@ const PROMPT = [
   '- box und corners: der Umriss und die vier Ecken der Karte möglichst genau auf der äußeren Kante, damit die App die Karte bei Bedarf ausschneiden und gerade ziehen kann. Liegt die Karte schräg oder gedreht, gib die Ecken so an, wie die Karte aufrecht gelesen wird: oben links ist die Ecke links neben dem Kartennamen.',
   '- condition: Schätze den Zustand der Vorderseite nach der Cardmarket-Skala: MT (makellos), NM (höchstens winzige Spuren), EX (leichte Spuren an Kanten oder Ecken), GD (deutliche Spuren, kleine Kratzer), LP (sichtbar bespielt, weiße Kanten), PL (starke Gebrauchsspuren), PO (Knick, Riss, Wasserschaden). Achte auf weiße Stellen an Kanten und Ecken, Kratzer, Dellen und Knicke. Sei eher vorsichtig: Ohne sichtbare Mängel NM, nicht MT. Steckt die Karte in einer Hülle mit Spiegelungen, ist das Foto unscharf oder zu klein, dann „unknown“. conditionNote nennt kurz, was dir auffällt.',
   '- Rate keine Zahlen oder Codes. Ist etwas nicht lesbar, lass das Feld leer und schreib in problem, was fehlt.',
+];
+
+const PROMPT = [
+  'Du siehst ein Foto einer Sammelkarte. Erkenne das Spiel (Pokémon, One Piece Card Game oder Yu-Gi-Oh!) und lies die Angaben genau so ab, wie sie gedruckt sind.',
+  ...CARD_RULES,
   '- Ist keine Sammelkarte dieser drei Spiele zu sehen, setze isCard auf false und lass die übrigen Felder leer bzw. 0.',
+].join('\n');
+
+// Mehrere Karten auf einem Foto: zuerst alle finden. Die App schneidet danach jede Karte
+// in voller Auflösung aus und lässt unsichere Karten noch einmal einzeln lesen.
+const MULTI_SCHEMA = {
+  type: 'object',
+  properties: {
+    cards: { type: 'array', items: SCHEMA, description: 'Ein Eintrag je Karte, deren Vorderseite zu sehen ist, in Lesereihenfolge (Reihe für Reihe von oben links nach unten rechts)' },
+  },
+  required: ['cards'],
+};
+
+const MULTI_PROMPT = [
+  'Auf dem Foto liegen eine oder mehrere Sammelkarten (Pokémon, One Piece Card Game oder Yu-Gi-Oh!). Gib in cards für jede Karte, deren Vorderseite zu sehen ist, einen eigenen Eintrag, in Lesereihenfolge: Reihe für Reihe von oben links nach unten rechts. Vergiss keine Karte und zähl keine doppelt.',
+  'Karten, die zum großen Teil verdeckt oder nur von hinten zu sehen sind, lässt du weg. Ist gar keine Karte zu sehen, ist cards leer.',
+  'Lies bei jeder Karte die Angaben genau so ab, wie sie gedruckt sind:',
+  ...CARD_RULES,
+  '- box und corners beziehen sich immer auf das ganze Foto. Sie müssen genau diese eine Karte umschließen und dürfen keine Nachbarkarte mit einschließen.',
+  '- Sind die Karten klein und die Nummer nicht sicher lesbar, lass number, total und cardCode lieber leer: Die App schaut sich die Karte danach vergrößert an.',
 ].join('\n');
 
 const s = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -205,7 +235,7 @@ function normalize(raw) {
   };
 }
 
-export async function identifyCard(photoBlob, { timeoutMs = 90000 } = {}) {
+export async function identifyCard(photoBlob, { timeoutMs = 90000, strong = false } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -225,8 +255,37 @@ export async function identifyCard(photoBlob, { timeoutMs = 90000 } = {}) {
     }
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal);
+    const { data, model } = await withFallback(run, controller.signal, { strong });
     return { card: normalize(parseJson(textOf(data))), model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Alle Karten auf einem Foto. Liefert eine Liste (bei einer Karte mit einem Eintrag).
+export async function identifyCards(photoBlob, { timeoutMs = 150000, strong = false } = {}) {
+  const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = async (model) => {
+    try {
+      return await call({
+        contents: [{ role: 'user', parts: [imagePart, { text: MULTI_PROMPT }] }],
+        generationConfig: { responseMimeType: 'application/json', responseJsonSchema: MULTI_SCHEMA, temperature: 0.1 },
+      }, controller.signal, model);
+    } catch (ex) {
+      if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
+      return call({
+        contents: [{ role: 'user', parts: [imagePart, { text: `${MULTI_PROMPT}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(MULTI_SCHEMA)}` }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+      }, controller.signal, model);
+    }
+  };
+  try {
+    const { data, model } = await withFallback(run, controller.signal, { strong });
+    const raw = parseJson(textOf(data));
+    const list = Array.isArray(raw?.cards) ? raw.cards : Array.isArray(raw) ? raw : raw && typeof raw === 'object' && 'name' in raw ? [raw] : [];
+    return { cards: list.slice(0, 40).map(normalize).filter((c) => c.isCard), model };
   } finally {
     clearTimeout(timer);
   }

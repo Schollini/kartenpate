@@ -71,7 +71,7 @@ export function boxToCrop(box) {
 // ---------- Karte gerade ziehen
 
 // Ecken (oben links, oben rechts, unten rechts, unten links; je [y, x] von 0 bis 1000) in Pixel umrechnen und prüfen
-export function cornersToQuad(corners, width, height) {
+export function cornersToQuad(corners, width, height, minArea = 0.04) {
   if (!Array.isArray(corners) || corners.length !== 8) return null;
   const n = corners.map(Number);
   if (!n.every((v) => Number.isFinite(v) && v >= -30 && v <= 1030)) return null;
@@ -81,9 +81,9 @@ export function cornersToQuad(corners, width, height) {
   const cross = (a, b, c) => (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
   const turns = [0, 1, 2, 3].map((i) => Math.sign(cross(q[i], q[(i + 1) % 4], q[(i + 2) % 4])));
   if (turns.some((t) => t === 0) || !turns.every((t) => t === turns[0])) return null;
-  // Fläche: mindestens 4 % des Fotos
+  // Fläche: mindestens 4 % des Fotos (bei mehreren Karten auf einem Foto weniger)
   const area = Math.abs(q.reduce((s, p, i) => { const r = q[(i + 1) % 4]; return s + p.x * r.y - r.x * p.y; }, 0)) / 2;
-  if (area < width * height * 0.04) return null;
+  if (area < width * height * minArea) return null;
   // Seitenverhältnis wie eine Karte (63 × 88 mm, also etwa 1,4)
   let w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2;
   let h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
@@ -122,8 +122,12 @@ function warp(img, quad, W, H) {
   const src = document.createElement('canvas');
   src.width = img.naturalWidth;
   src.height = img.naturalHeight;
+  src.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
+  return warpFrom(src, quad, W, H);
+}
+
+function warpFrom(src, quad, W, H) {
   const sctx = src.getContext('2d', { willReadFrequently: true });
-  sctx.drawImage(img, 0, 0);
   const sw = src.width;
   const sh = src.height;
   const s = sctx.getImageData(0, 0, sw, sh).data;
@@ -204,6 +208,82 @@ export async function cardPhotoData(blob, ai) {
     const tw = 258;
     const th = Math.round((full.height / full.width) * tw);
     return { full: full.toDataURL('image/jpeg', 0.84), thumb: scaled(full, tw, th).toDataURL('image/jpeg', 0.8), straightened };
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// ---------- Mehrere Karten auf einem Foto
+
+const toBlob = (canvas, q = 0.9) => new Promise((resolve, reject) => {
+  canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Foto konnte nicht verarbeitet werden.'))), 'image/jpeg', q);
+});
+
+// Umriss mit etwas Rand, ohne Mindestgröße (kleine Karten auf einem großen Foto)
+function looseBox(box) {
+  if (!Array.isArray(box) || box.length !== 4) return null;
+  const [y0, x0, y1, x1] = box.map(Number);
+  if (![y0, x0, y1, x1].every(Number.isFinite)) return null;
+  const padY = (y1 - y0) * 0.04;
+  const padX = (x1 - x0) * 0.04;
+  const top = Math.max(0, y0 - padY) / 1000;
+  const left = Math.max(0, x0 - padX) / 1000;
+  const bottom = Math.min(1000, y1 + padY) / 1000;
+  const right = Math.min(1000, x1 + padX) / 1000;
+  if (right - left < 0.03 || bottom - top < 0.03) return null;
+  return { x: left, y: top, w: right - left, h: bottom - top };
+}
+
+// Eine Karte aus dem Originalfoto herauslösen: gerade gezogen, wenn die Ecken stimmen,
+// sonst als Rechteck. Hoch genug aufgelöst, dass die kleine Nummer unten lesbar ist.
+function cutOne(img, ai, minArea) {
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const quad = cornersToQuad(ai?.corners, W, H, minArea);
+  if (quad) {
+    // Nur den Bereich um die Karte lesen, nicht das ganze Foto (spart Speicher auf dem iPhone)
+    const xs = quad.map((p) => p.x);
+    const ys = quad.map((p) => p.y);
+    const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 4);
+    const y0 = Math.max(0, Math.floor(Math.min(...ys)) - 4);
+    const x1 = Math.min(W, Math.ceil(Math.max(...xs)) + 4);
+    const y1 = Math.min(H, Math.ceil(Math.max(...ys)) + 4);
+    const scale = Math.min(1, 2200 / Math.max(x1 - x0, y1 - y0));
+    const region = document.createElement('canvas');
+    region.width = Math.max(1, Math.round((x1 - x0) * scale));
+    region.height = Math.max(1, Math.round((y1 - y0) * scale));
+    region.getContext('2d', { willReadFrequently: true }).drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, region.width, region.height);
+    const local = quad.map((p) => ({ x: (p.x - x0) * scale, y: (p.y - y0) * scale }));
+    const side = Math.hypot(local[0].x - local[3].x, local[0].y - local[3].y);
+    const outH = Math.round(Math.max(700, Math.min(1260, side)));
+    return warpFrom(region, local, Math.round(outH * 63 / 88), outH);
+  }
+  const crop = looseBox(ai?.box);
+  return crop ? drawCrop(img, 1600, crop) : null;
+}
+
+// Für jede erkannte Karte ein eigenes Bild (Blob) oder null, wenn der Umriss nicht passt
+export async function cutCards(file, list) {
+  const { img, url } = await loadImage(file);
+  try {
+    const out = [];
+    for (const ai of list) {
+      const canvas = cutOne(img, ai, 0.004);
+      out.push(canvas ? await toBlob(canvas) : null);
+    }
+    return out;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+// Zweiter Blick auf eine einzelne Karte: nur die Karte, vergrößert. null, wenn der Umriss nicht passt
+// (dann brächte ein zweiter Blick nichts Neues).
+export async function cutForReread(file, ai) {
+  const { img, url } = await loadImage(file);
+  try {
+    const canvas = cutOne(img, ai, 0.02);
+    return canvas ? await toBlob(canvas) : null;
   } finally {
     URL.revokeObjectURL(url);
   }

@@ -823,6 +823,15 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .b-price { font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .b-error .b-info b, .b-notcard .b-info b, .b-nomatch .b-info b { color: var(--alarm); }
 .b-choose .b-info b { color: var(--sun); }
+/* Bitte prüfen: eigenes Foto neben dem Treffer, Knöpfe in eigener Zeile */
+.b-check { flex-wrap: wrap; }
+.b-check .b-info b { color: var(--sun); }
+.b-check .b-actions { width: 100%; justify-content: flex-end; }
+.b-pair { width: auto; display: flex; gap: 4px; }
+.b-pair .card-img { width: 40px; }
+.b-wait { margin: 0 0 10px; }
+.b-own { display: flex; align-items: center; gap: 10px; margin: 0 0 12px; color: var(--ink-2); font-size: 13px; }
+.b-own .card-img { width: 64px; border-radius: 4px; }
 .btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; }
 .update-banner { flex-wrap: wrap; border-radius: 22px; }
 .notice + .price-block { border-top: 0; }

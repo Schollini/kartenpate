@@ -10,7 +10,7 @@ import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.4.0';
+export const APP_VERSION = '2.5.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -592,17 +592,23 @@ async function runScan(token) {
     if (!scan.aiBlob) scan.aiBlob = await Img.prepareForAi(scan.file);
     if (!alive(token)) return;
     if (!scan.ai) {
-      const { card: ai } = await AI.identifyCard(scan.aiBlob);
+      const { cards: found } = await AI.identifyCards(scan.aiBlob);
       if (!alive(token)) return;
-      scan.ai = ai;
-      if (!ai.isCard) { scan.status = 'notcard'; render(); return; }
+      if (!found.length) { scan.ai = { isCard: false, problem: '' }; scan.status = 'notcard'; render(); return; }
+      // Mehrere Karten auf dem Foto: jede ausschneiden und im Stapel einzeln erkennen
+      if (found.length > 1) {
+        const { file } = scan;
+        if (scan.photoUrl) URL.revokeObjectURL(scan.photoUrl);
+        scan = null;
+        await addCutCards(file, found);
+        toast(`${found.length} Karten auf dem Foto gefunden. Sie werden jetzt einzeln erkannt.`);
+        return;
+      }
+      [scan.ai] = found;
     }
     scan.status = 'matching';
     render();
-    const game = scan.ai.game || 'pokemon';
-    const { best, candidates } = game === 'onepiece' ? await Games.findOnePiece(scan.ai)
-      : game === 'yugioh' ? await Games.findYugioh(scan.ai)
-        : await TCG.findCard(scan.ai, prefs.lang);
+    const { best, candidates } = await matchAi(scan.ai);
     if (!alive(token)) return;
     scan.candidates = candidates;
     if (best) await saveScan(best);
@@ -614,6 +620,15 @@ async function runScan(token) {
     scan.error = ex.message || 'Unbekannter Fehler';
   }
   if (alive(token) && parseRoute().page === 'scan') render();
+}
+
+// Gelesene Karte in der passenden Datenbank suchen. Liefert { best, candidates, sure }:
+// best = klarer Favorit, sure = so sicher, dass er ohne Nachfrage gespeichert werden darf.
+function matchAi(ai) {
+  const game = ai.game || 'pokemon';
+  return game === 'onepiece' ? Games.findOnePiece(ai)
+    : game === 'yugioh' ? Games.findYugioh(ai)
+      : TCG.findCard(ai, prefs.lang);
 }
 
 // Felder einer gefundenen Karte übernehmen, je nach Spiel
@@ -744,14 +759,17 @@ function viewScan() {
     </div>`;
 }
 
-function choiceBtn(d, act, idx) {
+function detailLine(d) {
   const set = d.set?.name || d.setName || '';
   const total = d.set?.cardCount?.official;
   const num = d.game && d.game !== 'pokemon' ? [d.code, d.rarity].filter(Boolean).join(' ') : total ? `${d.localId}/${total}` : d.localId;
+  return [set, num].filter(Boolean).join(' · ');
+}
+function choiceBtn(d, act, idx) {
   const price = d.price?.value ? ` · ${fmtPrice(d.price.value, d.price.currency)}` : '';
   return `<button class="choice" type="button" data-act="${act}" data-idx="${idx}">
     ${cardImg(thumbSrc(d), '')}
-    <span><b>${esc(d.name)}</b>${esc([set, num].filter(Boolean).join(' · ') + price)}</span></button>`;
+    <span><b>${esc(d.name)}</b>${esc(detailLine(d) + price)}</span></button>`;
 }
 
 // ---------- Preis anzeigen
@@ -1565,11 +1583,39 @@ async function wishToCollection(id) {
 
 // ---------- Stapel: mehrere Karten nacheinander scannen
 
-let batch = null; // { items: [...], running }
+// Ein Foto kann mehrere Karten zeigen: Die KI findet sie, die App schneidet jede in voller Auflösung aus
+// (cut: true) und sucht sie einzeln. Gespeichert wird ohne Nachfrage nur, was sicher passt; der Rest
+// steht als „Bitte prüfen“ (check) mit dem eigenen Foto neben dem Katalogbild da.
+let batch = null; // { items: [...], running, pauseUntil, quotaHits, stopped }
+const batchItem = (file, extra = {}) => ({ id: uuid(), file, url: URL.createObjectURL(file), status: 'wait', ai: null, candidates: [], cardId: '', error: '', guess: null, cut: false, reread: false, ...extra });
 function addToBatch(files) {
   if (!AI.hasKey()) { openKeySheet(() => addToBatch(files)); return; }
   if (!batch) batch = { items: [], running: false };
-  for (const file of files) batch.items.push({ id: uuid(), file, url: URL.createObjectURL(file), status: 'wait', ai: null, candidates: [], cardId: '', error: '' });
+  for (const file of files) batch.items.push(batchItem(file));
+  if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
+  else render();
+  runBatch();
+}
+
+// Aus einem Foto mit mehreren Karten je Karte einen Eintrag machen (ersetzt den Eintrag des Fotos)
+async function splitBatchItem(b, it, found) {
+  const blobs = await Img.cutCards(it.file, found).catch(() => found.map(() => null));
+  const fresh = found.map((ai, k) => (blobs[k]
+    ? batchItem(blobs[k], { ai: { ...ai, corners: null, box: null }, cut: true })
+    // Umriss unbrauchbar: mit dem ganzen Foto weiter, ohne zweiten Blick
+    : batchItem(it.file, { ai, reread: true })));
+  const idx = b.items.indexOf(it);
+  if (it.url) URL.revokeObjectURL(it.url);
+  if (idx >= 0) b.items.splice(idx, 1, ...fresh);
+  else b.items.push(...fresh);
+}
+
+// Vom Einzel-Scan: ein Foto mit mehreren Karten in den Stapel übernehmen
+async function addCutCards(file, found) {
+  if (!batch) batch = { items: [], running: false };
+  const it = batchItem(file, { status: 'reading' });
+  batch.items.push(it);
+  await splitBatchItem(batch, it, found);
   if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
   else render();
   runBatch();
@@ -1582,12 +1628,22 @@ async function runBatch() {
   if (!b || b.running) return;
   b.running = true;
   let it;
-  while (batchAlive(b) && (it = b.items.find((x) => x.status === 'wait'))) {
+  while (batchAlive(b) && !b.stopped && (it = b.items.find((x) => x.status === 'wait'))) {
+    if (b.pauseUntil > Date.now()) { await waitForQuota(b); continue; }
     await processBatchItem(b, it);
     renderBatch();
   }
   b.running = false;
   renderBatch();
+}
+
+// Kostenloses Kontingent kurz aufgebraucht: warten (Anzeige mit Restzeit), dann mit demselben Modell weiter
+async function waitForQuota(b) {
+  while (batchAlive(b) && b.pauseUntil > Date.now()) {
+    renderBatch();
+    await new Promise((r) => { setTimeout(r, Math.min(5000, Math.max(200, b.pauseUntil - Date.now()))); });
+  }
+  b.pauseUntil = 0;
 }
 
 // Gefundene Karte speichern; gibt es sie schon, zählt sie als weiteres Exemplar
@@ -1605,24 +1661,56 @@ async function processBatchItem(b, it) {
   try {
     it.status = 'reading';
     renderBatch();
-    if (!it.aiBlob) it.aiBlob = await Img.prepareForAi(it.file);
     if (!it.ai) {
-      const { card: ai } = await AI.identifyCard(it.aiBlob);
-      it.ai = ai;
+      if (!it.aiBlob) it.aiBlob = await Img.prepareForAi(it.file);
+      const { cards: found } = await AI.identifyCards(it.aiBlob, { strong: true });
+      if (!batchAlive(b)) return;
+      b.quotaHits = 0;
+      if (!found.length) { it.ai = { isCard: false, problem: '' }; it.status = 'notcard'; return; }
+      if (found.length > 1) { await splitBatchItem(b, it, found); return; }
+      [it.ai] = found;
     }
-    if (!batchAlive(b)) return;
     if (!it.ai.isCard) { it.status = 'notcard'; return; }
     it.status = 'matching';
     renderBatch();
-    const game = it.ai.game || 'pokemon';
-    const { best, candidates } = game === 'onepiece' ? await Games.findOnePiece(it.ai)
-      : game === 'yugioh' ? await Games.findYugioh(it.ai)
-        : await TCG.findCard(it.ai, prefs.lang);
+    let m = await matchAi(it.ai);
     if (!batchAlive(b)) return;
-    it.candidates = candidates;
-    if (best) await saveBatchItem(it, best);
-    else it.status = candidates.length ? 'choose' : 'nomatch';
+    // Zweiter Blick, wenn es nicht sicher passt: die Karte vergrößert noch einmal lesen lassen.
+    // (Bei One Piece mit gelesener Nummer nicht: dort wählt man ohnehin die Version.)
+    const versions = it.ai.game === 'onepiece' && it.ai.cardCode && m.candidates.length;
+    if (!m.sure && !it.reread && !versions) {
+      const crop = it.cut ? it.file : await Img.cutForReread(it.file, it.ai).catch(() => null);
+      if (crop) {
+        it.status = 'reading';
+        renderBatch();
+        const { card: ai2 } = await AI.identifyCard(await Img.prepareForAi(crop), { strong: true });
+        if (!batchAlive(b)) return;
+        b.quotaHits = 0;
+        it.reread = true;
+        if (ai2.isCard) {
+          it.status = 'matching';
+          renderBatch();
+          const m2 = await matchAi(ai2);
+          if (!batchAlive(b)) return;
+          const better = m2.sure || (m2.best && !m.best) || (m2.candidates.length && !m.candidates.length);
+          if (better) { it.ai = ai2; m = m2; }
+        }
+      } else it.reread = true;
+    }
+    it.candidates = m.candidates;
+    if (m.sure && m.best) await saveBatchItem(it, m.best);
+    else if (m.best || m.candidates.length === 1) { it.guess = m.best || m.candidates[0]; it.status = 'check'; }
+    else it.status = m.candidates.length ? 'choose' : 'nomatch';
   } catch (ex) {
+    if (ex instanceof AI.AiError && ex.status === 429) {
+      // Kontingent aufgebraucht: warten statt auf ein schwächeres Modell auszuweichen.
+      // Nach mehreren Versuchen hintereinander ist wohl das Tageskontingent weg: anhalten.
+      it.status = 'wait';
+      b.quotaHits = (b.quotaHits || 0) + 1;
+      if (b.quotaHits >= 4) b.stopped = true;
+      else b.pauseUntil = Date.now() + Math.min(120, Math.max(15, ex.retryAfter || 40)) * 1000;
+      return;
+    }
     console.error(ex);
     it.status = 'error';
     it.error = ex.message || 'Unbekannter Fehler';
@@ -1643,7 +1731,12 @@ function batchRow(it) {
     sub = [c.setName, numberLabel(c)].filter(Boolean).join(' · ');
     actions = `<span class="b-price">${c.price ? esc(fmtPrice(c.price.value, c.price.currency)) : 'Kein Preis'}</span>`;
   } else if (it.status === 'done') { title = 'Entfernt'; sub = ''; }
-  else if (it.status === 'choose') {
+  else if (it.status === 'check' && it.guess) {
+    title = it.guess.name;
+    sub = detailLine(it.guess);
+    actions = `<button class="btn primary small" type="button" data-act="b-ok" data-id="${esc(it.id)}">Stimmt</button>
+      <button class="btn ghost small" type="button" data-act="b-choose" data-id="${esc(it.id)}">Andere</button>`;
+  } else if (it.status === 'choose') {
     title = it.ai?.name || 'Mehrere Treffer';
     sub = it.ai?.game === 'onepiece' ? 'Welche Version? Bitte auswählen.' : 'Mehrere Karten passen.';
     actions = `<button class="btn ghost small" type="button" data-act="b-choose" data-id="${esc(it.id)}">Auswählen</button>`;
@@ -1654,8 +1747,12 @@ function batchRow(it) {
       ${it.status !== 'notcard' ? `<button class="btn ghost small" type="button" data-act="b-search" data-id="${esc(it.id)}">Suchen</button>` : ''}`;
   }
   const busy = it.status === 'reading' || it.status === 'matching';
-  const note = it.status === 'done' && c ? [it.merged ? `Weiteres Exemplar · jetzt ×${qtyOf(c)}` : '', c.condition ? `Zustand ${conditionName(c.condition)}${c.conditionBy === 'ai' ? ' (geschätzt)' : ''}` : ''].filter(Boolean).join(' · ') : '';
-  const inner = `<span class="b-thumb ${busy ? 'busy' : ''}">${cardImg(c ? thumbSrc(c) : it.url, '')}</span>
+  const note = it.status === 'done' && c ? [it.merged ? `Weiteres Exemplar · jetzt ×${qtyOf(c)}` : '', c.condition ? `Zustand ${conditionName(c.condition)}${c.conditionBy === 'ai' ? ' (geschätzt)' : ''}` : ''].filter(Boolean).join(' · ')
+    : it.status === 'check' ? 'Bitte prüfen: links dein Foto, rechts der Treffer' : '';
+  const thumb = it.status === 'check' && it.guess
+    ? `<span class="b-thumb b-pair">${cardImg(it.url, 'Dein Foto')}${cardImg(thumbSrc(it.guess), 'Treffer')}</span>`
+    : `<span class="b-thumb ${busy ? 'busy' : ''}">${cardImg(c ? thumbSrc(c) : it.url, '')}</span>`;
+  const inner = `${thumb}
     <span class="b-info"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}${note ? `<span class="b-note">${esc(note)}</span>` : ''}</span>`;
   return `<li class="b-row b-${it.status}">
     ${it.status === 'done' && c ? `<a class="b-main" href="#/karte/${esc(c.id)}">${inner}</a>` : `<span class="b-main">${inner}</span>`}
@@ -1668,21 +1765,28 @@ function viewBatch() {
   const items = batch?.items || [];
   const done = items.filter((x) => x.status === 'done' && x.cardId && byId(x.cardId));
   const open = items.filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length;
-  const todo = items.filter((x) => ['choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length;
+  const todo = items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length;
+  const checks = items.filter((x) => x.status === 'check').length;
   const sum = done.reduce((s2, x) => s2 + (value(byId(x.cardId)) || 0), 0);
   const errors = items.filter((x) => x.status === 'error').length;
+  const waitSec = batch?.pauseUntil > Date.now() ? Math.ceil((batch.pauseUntil - Date.now()) / 1000) : 0;
+  const quota = batch?.stopped
+    ? `<div class="notice">${icon.info}<div><p>Das kostenlose Kontingent für die KI ist aufgebraucht. ${plural(open, 'Foto wartet', 'Fotos warten')} noch. Versuch es später wieder, oft reicht eine Viertelstunde, manchmal erst am nächsten Tag.</p>
+      <div class="notice-btns"><button class="link-btn" type="button" data-act="b-resume">Weiter versuchen</button></div></div></div>`
+    : waitSec ? `<p class="b-wait muted small">Kostenloses Kontingent kurz aufgebraucht. Es geht in etwa ${waitSec} Sekunden von selbst weiter.</p>` : '';
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="b-close" aria-label="Schließen">${icon.close}</button></div>
     <header class="page-hero"><div>
       <p class="eyebrow">Mehrere Karten</p>
       <h1 class="display">Stapel</h1>
-      <p class="hero-sub">${items.length ? `${done.length} von ${items.length} gespeichert${open ? ` · ${open} in Arbeit` : ''}${done.length && !prefs.hideValue ? ` · ${esc(fmtMoney(sum))}` : ''}` : 'Fotografier die Karten nacheinander oder wähl mehrere Fotos auf einmal aus. Die App erkennt sie im Hintergrund.'}</p>
+      <p class="hero-sub">${items.length ? `${done.length} von ${items.length} gespeichert${checks ? ` · ${checks} zu prüfen` : ''}${open ? ` · ${open} in Arbeit` : ''}${done.length && !prefs.hideValue ? ` · ${esc(fmtMoney(sum))}` : ''}` : 'Fotografier die Karten einzeln oder mehrere zusammen auf einem Foto. Die App erkennt jede Karte im Hintergrund.'}</p>
     </div></header>
     <div class="btn-row batch-add">
       <button class="btn primary" type="button" data-act="camera">${icon.scan}Foto machen</button>
       <button class="btn outline" type="button" data-act="batch-pick">${icon.image}Fotos wählen</button>
     </div>
-    ${items.length ? `<ol class="b-list">${[...items].reverse().map(batchRow).join('')}</ol>` : `<div class="empty album-empty"><p>Tipp: Leg die Karten einzeln auf einen ruhigen Untergrund. Die Karten werden nacheinander erkannt, du kannst währenddessen schon das nächste Foto machen.</p></div>`}
+    ${quota}
+    ${items.length ? `<ol class="b-list">${[...items].reverse().map(batchRow).join('')}</ol>` : `<div class="empty album-empty"><p>Tipp: Leg die Karten mit etwas Abstand nebeneinander auf einen ruhigen, einfarbigen Untergrund, am besten bis zu 9 auf einmal, und fotografier sie von oben. Die App schneidet jede Karte aus und erkennt sie einzeln. Du kannst währenddessen schon das nächste Foto machen.</p></div>`}
     ${todo ? `<p class="muted small" style="margin-top:12px">${plural(todo, 'Foto braucht', 'Fotos brauchen')} noch deine Hilfe.</p>` : ''}
     ${errors > 1 ? `<button class="link-btn" type="button" data-act="b-retry-all">${icon.refresh}Alle Fehler nochmal versuchen</button>` : ''}
     ${items.length ? `<div class="btn-col"><button class="btn ${open ? 'outline' : 'primary'} block" type="button" data-act="b-close">${open ? 'Beenden' : 'Fertig'}</button></div>` : ''}`;
@@ -1692,6 +1796,7 @@ function openBatchChoice(it) {
   openSheet(`
     <h2 class="sheet-title">${it.ai?.game === 'onepiece' ? 'Welche Version ist es?' : 'Welche ist es?'}</h2>
     <p class="sheet-sub">${esc([it.ai?.name, it.ai?.cardCode || [it.ai?.number, it.ai?.total].filter(Boolean).join('/')].filter(Boolean).join(' · '))}</p>
+    ${it.cut ? `<div class="b-own">${cardImg(it.url, 'Dein Foto')}<span>Dein Foto</span></div>` : ''}
     <div class="choice-grid">${it.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'pick', k)).join('')}</div>
     <div class="sheet-actions"><button class="btn outline" type="button" data-search>${icon.search}Selbst suchen</button><button class="btn outline" type="button" data-plain>Ohne Preis speichern</button></div>`, (form) => {
     form.addEventListener('click', async (e) => {
@@ -2792,6 +2897,19 @@ app.addEventListener('click', async (e) => {
       render();
       runBatch();
       break;
+    case 'b-resume':
+      if (batch) Object.assign(batch, { stopped: false, quotaHits: 0, pauseUntil: 0 });
+      render();
+      runBatch();
+      break;
+    case 'b-ok': {
+      const it = batch?.items.find((x) => x.id === el.dataset.id);
+      if (!it?.guess || it.status !== 'check') break;
+      el.disabled = true;
+      try { await saveBatchItem(it, it.guess); } catch (ex) { toast(ex.message); }
+      render();
+      break;
+    }
     case 'b-remove': {
       const it = batch?.items.find((x) => x.id === el.dataset.id);
       if (!it) break;
@@ -2801,7 +2919,9 @@ app.addEventListener('click', async (e) => {
     }
     case 'b-close': {
       const open = (batch?.items || []).filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length;
+      const unsure = (batch?.items || []).filter((x) => ['check', 'choose'].includes(x.status)).length;
       if (open && !(await confirmDialog(`Noch ${plural(open, 'Foto ist', 'Fotos sind')} in Arbeit. Trotzdem beenden? Schon gespeicherte Karten bleiben in der Sammlung.`, { ok: 'Beenden' }))) break;
+      if (!open && unsure && !(await confirmDialog(`${plural(unsure, 'Karte ist', 'Karten sind')} noch nicht geprüft und nicht gespeichert. Trotzdem beenden?`, { ok: 'Beenden' }))) break;
       const saved = (batch?.items || []).filter((x) => x.status === 'done' && x.cardId).length;
       closeBatch();
       location.hash = saved ? '#/sammlung' : '#/';
