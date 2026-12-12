@@ -7,6 +7,7 @@ export const LANG_NAMES = {
   de: 'Deutsch', en: 'Englisch', fr: 'Französisch', it: 'Italienisch', es: 'Spanisch', pt: 'Portugiesisch', nl: 'Niederländisch',
   pl: 'Polnisch', ja: 'Japanisch', ko: 'Koreanisch', 'zh-tw': 'Chinesisch (traditionell)', 'zh-cn': 'Chinesisch (vereinfacht)', id: 'Indonesisch', th: 'Thailändisch', ru: 'Russisch',
 };
+export const ASIAN = ['ja', 'ko', 'zh-tw', 'zh-cn', 'th', 'id'];
 export const VARIANT_NAMES = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse Holo' };
 
 export class TcgError extends Error {}
@@ -85,15 +86,17 @@ export function ptcgSetId(setId) {
 // Bildquellen der Reihe nach: TCGdex in der Kartensprache, TCGdex auf Englisch,
 // dann die Pokémon TCG API. Manche Karten (z. B. Shiny Vault, Trainer Gallery, Promos)
 // haben bei TCGdex gar kein Bild.
-export function imageCandidates(image, cardId, quality = 'low') {
+export function imageCandidates(image, cardId, quality = 'low', lang = '') {
   const out = [];
+  // Asiatische Karten haben eigene Sets: dort weder englisches Bild noch Pokémon TCG API (wäre eine andere Karte)
+  const asian = /assets\.tcgdex\.net\/(ja|ko|zh-tw|zh-cn|th|id)\//.test(image || '') || ASIAN.includes(lang);
   if (image) {
     out.push(`${image}/${quality}.webp`);
     const en = image.replace(/(assets\.tcgdex\.net\/)[a-z-]+\//, '$1en/');
-    if (en !== image) out.push(`${en}/${quality}.webp`);
+    if (!asian && en !== image) out.push(`${en}/${quality}.webp`);
   }
   const set = cardId ? setIdOf(cardId) : '';
-  if (set && !isDigital(cardId)) {
+  if (set && !asian && !isDigital(cardId)) {
     const raw = String(cardId).slice(set.length + 1);
     const num = /^\d+$/.test(raw) ? String(parseInt(raw, 10)) : raw.toUpperCase();
     out.push(`https://images.pokemontcg.io/${ptcgSetId(set)}/${num}${quality === 'high' ? '_hires' : ''}.png`);

@@ -1,10 +1,11 @@
-// Datensicherung: alle Karten, Alben und das Profil als eine Datei (ohne Fotos, die Bilder kommen aus dem Katalog).
+// Datensicherung: alle Karten, Alben, eigene Kartenbilder und das Profil als eine Datei.
 import * as DB from './db.js';
 
 export async function createBackup(appVersion) {
   const cards = await DB.allCards();
-  // Ohne eigene Fotos: die Bilder kommen aus dem Katalog
-  const out = cards.map(({ photo, thumb, ...c }) => c);
+  // Eigene Kartenbilder (nur wo eins hinterlegt ist) als data:-Text mitsichern
+  const own = new Map((await DB.allPhotos().catch(() => [])).filter((r) => typeof r.full === 'string').map((r) => [r.id, r]));
+  const out = cards.map(({ photo, thumb, ...c }) => (own.has(c.id) ? { ...c, photo: own.get(c.id).full, thumb: own.get(c.id).thumb } : c));
   let profile = {};
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
   let albums = [];
@@ -43,8 +44,10 @@ export async function importBackup(file) {
   let added = 0;
   for (const c of data.cards) {
     if (!c?.id || existing.has(c.id)) continue;
-    const { photo, thumb, ...data } = c; // Fotos aus alten Sicherungen weglassen
+    const { photo, thumb, ...data } = c;
     await DB.putCard(data);
+    // Eigenes Kartenbild mitnehmen, wenn es eins gibt
+    if (typeof photo === 'string' && photo.startsWith('data:image/')) await DB.putPhoto(c.id, photo, thumb).catch(() => {});
     added += 1;
   }
   if (data.profile && typeof data.profile === 'object') {

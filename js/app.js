@@ -8,7 +8,7 @@ import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 import { lineChart, bindCharts } from './charts.js';
 
-export const APP_VERSION = '1.7.1';
+export const APP_VERSION = '1.8.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -16,6 +16,15 @@ const camInput = document.getElementById('cam-input');
 const pickInput = document.getElementById('pick-input');
 const importInput = document.getElementById('import-input');
 const avatarInput = document.getElementById('avatar-input');
+const ownInput = document.getElementById('own-input');
+let ownTarget = '';
+ownInput.addEventListener('change', () => {
+  const file = ownInput.files?.[0];
+  ownInput.value = '';
+  const id = ownTarget;
+  ownTarget = '';
+  if (file && id && byId(id)) ownPhotoFromFile(id, file);
+});
 
 // ---------- Einstellungen
 
@@ -52,8 +61,9 @@ async function loadCards() { cards = await DB.allCards(); return cards; }
 const byId = (id) => cards.find((c) => c.id === id);
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
-// Bilder: immer das Katalogbild der Karte aus der Datenbank. Eigene Fotos dienen nur zum Erkennen
-// und werden nicht gespeichert. Fotos aus älteren Versionen werden beim Start einmal gelöscht.
+// Bilder: normalerweise das Katalogbild aus der Datenbank. Fehlt es (oft bei japanischen Karten),
+// kann man ein eigenes Bild hinterlegen; das liegt als Bild-Text im Speicher.
+// Fotos aus älteren Versionen (bis 1.4.1, anderes Format) werden beim ersten Start einmal gelöscht.
 async function removeOldPhotos() {
   if (ls.get('karten.photosRemoved', '') === '1') return;
   try {
@@ -64,8 +74,25 @@ async function removeOldPhotos() {
     ls.set('karten.photosRemoved', '1');
   } catch { /* beim nächsten Start noch einmal */ }
 }
-const thumbSrc = (c) => TCG.imageCandidates(c.image, c.tcgId, 'low');
-const photoSrc = (c) => TCG.imageCandidates(c.image, c.tcgId, 'high');
+const ownPhotos = new Map(); // Karten-ID → { full, thumb } als data:-Text
+async function loadOwnPhotos() {
+  ownPhotos.clear();
+  try {
+    for (const r of await DB.allPhotos()) {
+      if (typeof r.full === 'string' && r.full.startsWith('data:image/')) ownPhotos.set(r.id, { full: r.full, thumb: r.thumb || r.full });
+    }
+  } catch { /* ohne eigene Bilder weiter */ }
+}
+async function setOwnPhoto(id, full, thumb) {
+  await DB.putPhoto(id, full, thumb);
+  ownPhotos.set(id, { full, thumb: thumb || full });
+}
+async function removeOwnPhoto(id) {
+  await DB.deletePhoto(id);
+  ownPhotos.delete(id);
+}
+const thumbSrc = (c) => (ownPhotos.has(c.id) ? [ownPhotos.get(c.id).thumb] : TCG.imageCandidates(c.image, c.tcgId, 'low', c.lang));
+const photoSrc = (c) => (ownPhotos.has(c.id) ? [ownPhotos.get(c.id).full] : TCG.imageCandidates(c.image, c.tcgId, 'high', c.lang));
 
 // Bilder, die in dieser Sitzung nicht geladen werden konnten, nicht noch einmal versuchen
 const badImages = new Set();
@@ -368,7 +395,9 @@ function viewScan() {
     if (!c) { scan = null; location.replace('#/'); return null; }
     return `${top}
       <div class="scan-stage">${cardImg(photoSrc(c), c.name)}</div>
+      ${!ownPhotos.has(c.id) && s.aiBlob ? ownHint('scan-own', 'Mein Foto als Bild verwenden') : ''}
       ${c.matched ? imageNote(c) : ''}
+      ${!ownPhotos.has(c.id) && s.aiBlob ? '<p class="own-offer"><button class="link-btn quiet" type="button" data-act="scan-own">Lieber mein Foto als Bild verwenden</button></p>' : ''}
       <div class="result-head"><div>
         <h1>${esc(c.name)}</h1>
         <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
@@ -918,7 +947,13 @@ function priceHistoryBlock(c) {
 
 // Hinweis unter dem Kartenbild: Es ist das Bild aus der Datenbank, nicht dein Foto
 function imageNote(c) {
+  if (ownPhotos.has(c.id)) return `<p class="img-note">${icon.image}<span>Dein eigenes Bild dieser Karte.</span></p>`;
   return `<p class="img-note" data-img-note data-lang="${esc(langOf(c))}">${icon.info}<span>Bild aus der Kartendatenbank. Deine Karte kann anders aussehen, z. B. in einer anderen Sprache.</span></p>`;
+}
+// Erscheint nur, wenn statt eines Bildes der Platzhalter zu sehen ist (per CSS :has)
+function ownHint(act, text) {
+  return `<div class="own-hint"><p>Für diese Karte gibt es kein Bild in der Datenbank.</p>
+    <button class="btn ghost" type="button" data-act="${act}">${icon.image}${text}</button></div>`;
 }
 // Welche Sprache zeigt das tatsächlich geladene Bild?
 function imageLangOf(src) {
@@ -966,6 +1001,7 @@ function viewCard(id) {
     <div class="detail-photo">
       ${src.length ? `<button type="button" data-act="zoom" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, c.name)}</button>` : cardImg('', c.name)}
     </div>
+    ${ownPhotos.has(c.id) ? '' : ownHint('own-photo', ownBusy === c.id ? 'Bild wird zugeschnitten …' : 'Eigenes Bild einfügen')}
     ${src.length ? imageNote(c) : ''}
     <h1 class="detail-title">${esc(c.name)}</h1>
     <p class="detail-sub">${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</p>
@@ -978,6 +1014,8 @@ function viewCard(id) {
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       <a class="btn outline block" href="${esc(TCG.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird zugeschnitten …' : ownPhotos.has(c.id) ? 'Eigenes Bild ersetzen' : 'Eigenes Bild einfügen'}</button>
+      ${ownPhotos.has(c.id) ? `<button class="btn outline block" type="button" data-act="own-remove">${icon.cards}Wieder Katalogbild verwenden</button>` : ''}
       <button class="btn outline block" type="button" data-act="reassign">${icon.edit}Andere Karte zuordnen</button>
       <button class="link-btn danger" type="button" data-act="delete">${icon.trash}Aus der Sammlung entfernen</button>
     </div>`;
@@ -1003,11 +1041,37 @@ async function refreshOne(id) {
 async function removeCard(id, { undo = true } = {}) {
   const c = byId(id);
   if (!c) return;
+  const own = ownPhotos.get(id);
   await DB.deleteCard(id);
+  ownPhotos.delete(id);
   await loadCards();
   if (undo) {
-    toast('Karte entfernt', { label: 'Rückgängig', run: async () => { await DB.putCard(c); await loadCards(); render(); } }, 6000);
+    toast('Karte entfernt', { label: 'Rückgängig', run: async () => {
+      await DB.putCard(c);
+      if (own) await setOwnPhoto(id, own.full, own.thumb);
+      await loadCards();
+      render();
+    } }, 6000);
   }
+}
+
+// Eigenes Bild aus einem Foto machen: mit Schlüssel liefert die KI die Ecken zum Ausschneiden
+let ownBusy = '';
+async function ownPhotoFromFile(id, file) {
+  ownBusy = id;
+  render();
+  try {
+    const blob = await Img.prepareForAi(file);
+    let ai = null;
+    if (AI.hasKey()) ai = (await AI.identifyCard(blob).catch(() => ({ card: null }))).card;
+    const out = await Img.cardPhotoData(blob, ai);
+    await setOwnPhoto(id, out.full, out.thumb);
+    toast(out.straightened ? 'Eigenes Bild gespeichert, zugeschnitten und gerade gezogen' : 'Eigenes Bild gespeichert');
+  } catch (ex) {
+    toast(ex.message || 'Das Bild konnte nicht gespeichert werden.');
+  }
+  ownBusy = '';
+  render();
 }
 
 // ---------- Suche ohne Foto
@@ -1421,6 +1485,7 @@ async function importData(file) {
   try {
     const { added, skipped } = await Backup.importBackup(file);
     await loadCards();
+    await loadOwnPhotos();
     render();
     toast(`${plural(added, 'Karte', 'Karten')} geladen${skipped ? `, ${skipped} schon vorhanden` : ''}.`);
   } catch (ex) {
@@ -1598,6 +1663,26 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'refresh-one': el.disabled = true; await refreshOne(arg); break;
+    case 'own-photo':
+      ownTarget = arg;
+      ownInput.click();
+      break;
+    case 'own-remove':
+      await removeOwnPhoto(arg);
+      render();
+      toast('Es wird wieder das Katalogbild gezeigt');
+      break;
+    case 'scan-own': {
+      if (!scan?.savedId || !scan.aiBlob) break;
+      el.disabled = true;
+      try {
+        const out = await Img.cardPhotoData(scan.aiBlob, scan.ai);
+        await setOwnPhoto(scan.savedId, out.full, out.thumb);
+        toast(out.straightened ? 'Dein Foto ist jetzt das Bild der Karte' : 'Dein Foto ist jetzt das Bild der Karte (nicht zugeschnitten)');
+      } catch (ex) { toast(ex.message); }
+      render();
+      break;
+    }
     case 'reassign': {
       const c = byId(arg);
       openSearchSheet({ title: 'Andere Karte zuordnen', prefill: c ? `${c.ai?.name || c.name} ${c.ai?.number || c.localId || ''}`.trim() : '', onPick: (d) => reassign(arg, d) });
@@ -1705,6 +1790,7 @@ async function start() {
   try {
     await loadCards();
     await removeOldPhotos();
+    await loadOwnPhotos();
   } catch (ex) {
     app.innerHTML = `<div class="empty"><h2>Speicher nicht verfügbar</h2><p>${esc(ex.message || '')}</p></div>`;
     return;

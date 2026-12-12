@@ -1,6 +1,7 @@
 // Speicher im Browser (IndexedDB). Alle Karten bleiben auf dem Gerät.
-// Eigene Fotos werden nicht gespeichert: Die App zeigt immer das Katalogbild der Karte.
-// Den Bereich „photos“ gibt es nur noch, damit ältere Fotos aufgeräumt werden können.
+// Normalerweise zeigt die App das Katalogbild. Fehlt es, kann man ein eigenes Bild hinterlegen.
+// Das liegt im Bereich „photos“ als Bild-Text (data:-Adresse), nie als Blob: Safari speichert Blobs
+// als Dateien, die beim erneuten Speichern verloren gehen können.
 const DB_NAME = 'kartenpate';
 const VERSION = 2;
 let dbPromise = null;
@@ -74,10 +75,20 @@ export async function clearAll() {
   });
 }
 
-// ---------- Fotos aus älteren Versionen (bis 1.4.1) aufräumen; neue werden nicht mehr gespeichert
+// ---------- Eigene Kartenbilder: { id, full, thumb } als data:-Text
 
 export async function clearPhotos() {
   return write('photos', (tx) => tx.objectStore('photos').clear());
+}
+export async function allPhotos() { return read('photos', (s) => s.getAll()); }
+export async function putPhoto(id, full, thumb) {
+  if (typeof full !== 'string' || !full.startsWith('data:image/')) throw new Error('Kein gültiges Bild.');
+  const rec = { id, full, thumb: typeof thumb === 'string' && thumb.startsWith('data:image/') ? thumb : full };
+  await write('photos', (tx) => tx.objectStore('photos').put(rec));
+  return rec;
+}
+export async function deletePhoto(id) {
+  return write('photos', (tx) => tx.objectStore('photos').delete(id));
 }
 
 // Bitte an den Browser, die Daten nicht von selbst zu löschen
