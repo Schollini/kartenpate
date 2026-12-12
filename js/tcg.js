@@ -73,6 +73,34 @@ function baseName(name) {
 
 export const imageUrl = (base, quality = 'low') => (base ? `${base}/${quality}.webp` : '');
 
+// Set-Kennung der Pokémon TCG API (images.pokemontcg.io) aus der TCGdex-Kennung:
+// sv03.5 → sv3pt5, sv01 → sv1, swsh4.5sv → swsh45sv, sm3.5 → sm35, smp → smp
+export function ptcgSetId(setId) {
+  const s = String(setId || '').toLowerCase();
+  const m = s.match(/^(sv|me)0*(\d+)(\.5)?(.*)$/);
+  if (m) return `${m[1]}${m[2]}${m[3] ? 'pt5' : ''}${m[4]}`;
+  return s.replace(/\./g, '');
+}
+
+// Bildquellen der Reihe nach: TCGdex in der Kartensprache, TCGdex auf Englisch,
+// dann die Pokémon TCG API. Manche Karten (z. B. Shiny Vault, Trainer Gallery, Promos)
+// haben bei TCGdex gar kein Bild.
+export function imageCandidates(image, cardId, quality = 'low') {
+  const out = [];
+  if (image) {
+    out.push(`${image}/${quality}.webp`);
+    const en = image.replace(/(assets\.tcgdex\.net\/)[a-z-]+\//, '$1en/');
+    if (en !== image) out.push(`${en}/${quality}.webp`);
+  }
+  const set = cardId ? setIdOf(cardId) : '';
+  if (set && !isDigital(cardId)) {
+    const raw = String(cardId).slice(set.length + 1);
+    const num = /^\d+$/.test(raw) ? String(parseInt(raw, 10)) : raw.toUpperCase();
+    out.push(`https://images.pokemontcg.io/${ptcgSetId(set)}/${num}${quality === 'high' ? '_hires' : ''}.png`);
+  }
+  return [...new Set(out)];
+}
+
 // ---------- Sets
 
 async function setList(lang) {

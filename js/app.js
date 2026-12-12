@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.5.0';
+export const APP_VERSION = '1.5.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -62,24 +62,35 @@ async function removeOldPhotos() {
     ls.set('karten.photosRemoved', '1');
   } catch { /* beim nächsten Start noch einmal */ }
 }
-const thumbSrc = (c) => TCG.imageUrl(c.image, 'low');
-const photoSrc = (c) => TCG.imageUrl(c.image, 'high');
+const thumbSrc = (c) => TCG.imageCandidates(c.image, c.tcgId, 'low');
+const photoSrc = (c) => TCG.imageCandidates(c.image, c.tcgId, 'high');
 
+// Bilder, die in dieser Sitzung nicht geladen werden konnten, nicht noch einmal versuchen
+const badImages = new Set();
+
+// src: eine Adresse oder eine Liste; schlägt eine fehl, kommt die nächste dran
 function cardImg(src, alt = '', extra = '') {
-  return src
-    ? `<img class="card-img" src="${esc(src)}" alt="${esc(alt)}" loading="lazy" decoding="async" ${extra}>`
+  const list = (Array.isArray(src) ? src : [src]).filter((u) => u && !badImages.has(u));
+  return list.length
+    ? `<img class="card-img" src="${esc(list[0])}" ${list.length > 1 ? `data-fb="${esc(list.slice(1).join(' '))}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async" ${extra}>`
     : `<div class="card-img ph" ${alt ? `role="img" aria-label="${esc(alt)}"` : 'aria-hidden="true"'}>${icon.card}</div>`;
 }
-// Fehlt ein Katalogbild, Platzhalter zeigen
+// Fehlt ein Bild, die nächste Quelle versuchen, zuletzt Platzhalter zeigen
 document.addEventListener('error', (e) => {
   const el = e.target;
-  if (el instanceof HTMLImageElement && el.classList.contains('card-img')) {
-    const ph = document.createElement('div');
-    ph.className = 'card-img ph';
-    ph.setAttribute('aria-hidden', 'true');
-    ph.innerHTML = icon.card;
-    el.replaceWith(ph);
+  if (!(el instanceof HTMLImageElement) || !el.classList.contains('card-img')) return;
+  badImages.add(el.getAttribute('src'));
+  const rest = (el.dataset.fb || '').split(' ').filter((u) => u && !badImages.has(u));
+  if (rest.length) {
+    el.dataset.fb = rest.slice(1).join(' ');
+    el.src = rest[0];
+    return;
   }
+  const ph = document.createElement('div');
+  ph.className = 'card-img ph';
+  ph.setAttribute('aria-hidden', 'true');
+  ph.innerHTML = icon.card;
+  el.replaceWith(ph);
 }, true);
 
 const value = (c) => (c?.price?.currency === 'EUR' ? c.price.value : null);
@@ -356,7 +367,7 @@ function choiceBtn(d, act) {
   const total = d.set?.cardCount?.official;
   const num = total ? `${d.localId}/${total}` : d.localId;
   return `<button class="choice" type="button" data-act="${act}" data-id="${esc(d.id)}" data-lang="${esc(d.lang || 'en')}">
-    ${cardImg(TCG.imageUrl(d.image, 'low'), '')}
+    ${cardImg(TCG.imageCandidates(d.image, d.id, 'low'), '')}
     <span><b>${esc(d.name)}</b>${esc([set, num].filter(Boolean).join(' · '))}</span></button>`;
 }
 
@@ -758,7 +769,7 @@ function viewCard(id) {
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back" aria-label="Zurück">${icon.back}</button></div>
     <div class="detail-photo">
-      ${src ? `<button type="button" data-act="zoom" data-src="${esc(src)}" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, c.name)}</button>` : cardImg('', c.name)}
+      ${src.length ? `<button type="button" data-act="zoom" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, c.name)}</button>` : cardImg('', c.name)}
     </div>
     <h1 class="detail-title">${esc(c.name)}</h1>
     <p class="detail-sub">${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</p>
@@ -1254,7 +1265,12 @@ app.addEventListener('click', async (e) => {
     case 'refresh': refreshPrices(); break;
 
     case 'back': goBack('#/sammlung'); break;
-    case 'zoom': viewImage(el.dataset.src, 'Karte'); break;
+    case 'zoom': {
+      // Das Bild nehmen, das gerade wirklich angezeigt wird (nach eventuellem Wechsel der Quelle)
+      const img = el.querySelector('img');
+      if (img?.currentSrc || img?.src) viewImage(img.currentSrc || img.src, 'Karte');
+      break;
+    }
     case 'refresh-one': el.disabled = true; await refreshOne(arg); break;
     case 'reassign': {
       const c = byId(arg);

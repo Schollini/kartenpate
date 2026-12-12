@@ -41,7 +41,7 @@ Wichtig: Die Daten gehören zu der App auf dem Home-Bildschirm. Was du im normal
 ## Technik
 
 - Reines HTML, CSS und JavaScript, ohne Build-Schritt, läuft auf GitHub Pages
-- Speicher: IndexedDB im Browser, nur Kartendaten. Eigene Fotos werden nicht gespeichert (seit 1.5.0); Fotos aus älteren Versionen werden beim ersten Start gelöscht. Die Bilder kommen von TCGdex (`assets.tcgdex.net`); fehlt das Bild in der Kartensprache, nimmt die App das englische.
+- Speicher: IndexedDB im Browser, nur Kartendaten. Eigene Fotos werden nicht gespeichert (seit 1.5.0); Fotos aus älteren Versionen werden beim ersten Start gelöscht. Die Bilder kommen von TCGdex (`assets.tcgdex.net`); fehlt das Bild in der Kartensprache, nimmt die App das englische, und hat TCGdex gar keins (oft bei Shiny Vault, Trainer Gallery und Promos), das Bild der Pokémon TCG API (`images.pokemontcg.io`, Set-Kennung umgerechnet in `ptcgSetId`).
 - Offline-Nutzung über einen Service Worker
 - Kartenerkennung: Google Gemini (`js/ai.js`), Antwort als JSON nach festem Schema
 - Kartendaten und Preise: TCGdex API v2 (`js/tcg.js`), frei und ohne Schlüssel. Die Cardmarket-Preise stammen aus dem offiziellen Cardmarket-Preisführer.
