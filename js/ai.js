@@ -147,9 +147,10 @@ const SCHEMA = {
     hp: { type: 'integer', description: 'KP der Karte, 0 bei Trainer- und Energiekarten' },
     finish: { type: 'string', enum: ['normal', 'holo', 'reverse', 'unknown'], description: 'holo: nur das Bild glänzt; reverse: der Rahmen und Hintergrund glänzen, das Bild nicht' },
     box: { type: 'array', items: { type: 'integer' }, description: 'Umriss der Karte im Foto als [ymin, xmin, ymax, xmax], jeweils 0 bis 1000' },
+    corners: { type: 'array', items: { type: 'integer' }, description: 'Die vier Ecken der Karte als 8 Zahlen [y, x, y, x, y, x, y, x] von 0 bis 1000: oben links, oben rechts, unten rechts, unten links der aufrecht gelesenen Karte (Name oben)' },
     problem: { type: 'string', description: 'Kurzer Hinweis auf Deutsch, falls etwas nicht lesbar ist, z. B. Die Nummer unten ist verdeckt. Sonst leer' },
   },
-  required: ['isCard', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'problem'],
+  required: ['isCard', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem'],
 };
 
 const PROMPT = [
@@ -161,6 +162,7 @@ const PROMPT = [
   '- setCode: das kleine Kürzel aus drei Buchstaben neben der Nummer (z. B. „PAL“, „SVI“, „TEF“). Ältere Karten haben nur ein Symbol, dann leer lassen.',
   '- finish: Schau auf den Glanz. Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, ist es „holo“. Kein Glanz: „normal“. Unsicher: „unknown“.',
   '- box: der Umriss der ganzen Karte im Foto.',
+  '- corners: die vier Ecken der Karte möglichst genau auf der äußeren Kante, damit die App alles außerhalb der Karte wegschneiden und die Karte gerade ziehen kann. Liegt die Karte schräg oder gedreht im Bild, gib die Ecken trotzdem so an, wie die Karte aufrecht gelesen wird: oben links ist die Ecke links neben dem Kartennamen.',
   '- Rate keine Zahlen. Ist die Nummer nicht lesbar, lass number leer und schreib in problem, was fehlt.',
   '- Ist keine Pokémon-Karte zu sehen, setze isCard auf false und lass die übrigen Felder leer bzw. 0.',
 ].join('\n');
@@ -184,6 +186,7 @@ function normalize(raw) {
     hp: Number.isFinite(Number(raw?.hp)) ? Math.max(0, Math.round(Number(raw.hp))) : 0,
     finish: ['normal', 'holo', 'reverse'].includes(raw?.finish) ? raw.finish : 'unknown',
     box: Array.isArray(raw?.box) && raw.box.length === 4 ? raw.box.map(Number) : null,
+    corners: Array.isArray(raw?.corners) && raw.corners.length === 8 && raw.corners.every((v) => Number.isFinite(Number(v))) ? raw.corners.map(Number) : null,
     problem: s(raw?.problem),
   };
 }

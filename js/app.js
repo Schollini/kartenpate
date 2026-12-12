@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.3.0';
+export const APP_VERSION = '1.4.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -50,16 +50,35 @@ async function loadCards() { cards = await DB.allCards(); return cards; }
 const byId = (id) => cards.find((c) => c.id === id);
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
-const urls = new Map();
+// Eigene Fotos: id → { full, thumb, fullUrl, thumbUrl }. Einmal beim Start geladen, danach nur bei neuen Fotos.
+const photos = new Map();
+async function loadPhotos() {
+  for (const p of photos.values()) dropPhotoUrls(p);
+  photos.clear();
+  for (const p of await DB.allPhotos()) photos.set(p.id, { full: p.full, thumb: p.thumb });
+}
+function dropPhotoUrls(p) {
+  if (p?.fullUrl) URL.revokeObjectURL(p.fullUrl);
+  if (p?.thumbUrl) URL.revokeObjectURL(p.thumbUrl);
+}
+async function setPhoto(id, full, thumb) {
+  await DB.putPhoto(id, full, thumb);
+  dropPhotoUrls(photos.get(id));
+  photos.set(id, { full, thumb });
+}
 function blobUrl(card, kind) {
-  const b = card?.[kind];
-  if (!(b instanceof Blob)) return '';
-  const key = `${card.id}:${kind}:${b.size}`;
-  if (!urls.has(key)) urls.set(key, URL.createObjectURL(b));
-  return urls.get(key);
+  const p = photos.get(card?.id);
+  if (!p) return '';
+  const k = kind === 'photo' ? 'full' : 'thumb';
+  const b = p[k] instanceof Blob ? p[k] : (p.full instanceof Blob ? p.full : null);
+  if (!b) return '';
+  const urlKey = `${k}Url`;
+  p[urlKey] ||= URL.createObjectURL(b);
+  return p[urlKey];
 }
 function dropUrls(id) {
-  for (const [k, u] of urls) if (k.startsWith(`${id}:`)) { URL.revokeObjectURL(u); urls.delete(k); }
+  dropPhotoUrls(photos.get(id));
+  photos.delete(id);
 }
 const thumbSrc = (c) => blobUrl(c, 'thumb') || TCG.imageUrl(c.image, 'low');
 const photoSrc = (c) => blobUrl(c, 'photo') || TCG.imageUrl(c.image, 'high');
@@ -230,7 +249,8 @@ async function runScan(token) {
       if (!alive(token)) return;
       scan.ai = ai;
       if (!ai.isCard) { scan.status = 'notcard'; render(); return; }
-      const { full, thumb } = await Img.processPhoto(scan.aiBlob, Img.boxToCrop(ai.box));
+      // Foto auf die Karte zuschneiden und gerade ziehen (Ecken von der KI), sonst grob nach dem Umriss
+      const { full, thumb } = await Img.cardPhoto(scan.aiBlob, ai);
       if (!alive(token)) return;
       scan.photo = full;
       scan.thumb = thumb;
@@ -256,12 +276,7 @@ async function runScan(token) {
 // Erkannte (oder ausgewählte) Karte speichern. Beim Korrigieren wird dieselbe Karte überschrieben.
 async function saveScan(detail) {
   const existing = scan.savedId ? byId(scan.savedId) : null;
-  const card = existing || {
-    id: uuid(),
-    createdAt: new Date().toISOString(),
-    photo: scan.photo || null,
-    thumb: scan.thumb || null,
-  };
+  const card = existing || { id: uuid(), createdAt: new Date().toISOString() };
   card.ai = scan.ai ? { name: scan.ai.name, nameEn: scan.ai.nameEn, number: scan.ai.number, total: scan.ai.total, setCode: scan.ai.setCode, language: scan.ai.language } : null;
   card.nameEn = scan.ai?.nameEn || card.nameEn || '';
   // Die Sprache, die die KI auf der Karte erkannt hat, wird mit der Karte gespeichert
@@ -284,6 +299,7 @@ async function saveScan(detail) {
     });
   }
   await DB.putCard(card);
+  if (!existing && scan.photo) await setPhoto(card.id, scan.photo, scan.thumb);
   await loadCards();
   scan.savedId = card.id;
   scan.status = 'done';
@@ -788,10 +804,33 @@ function viewCard(id) {
     <div class="btn-col">
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
+      ${own ? `<button class="btn outline block" type="button" data-act="recrop">${icon.crop}${recropping === c.id ? 'Wird zugeschnitten …' : 'Foto auf die Karte zuschneiden'}</button>` : ''}
       <a class="btn outline block" href="${esc(TCG.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
       <button class="btn outline block" type="button" data-act="reassign">${icon.edit}Andere Karte zuordnen</button>
       <button class="link-btn danger" type="button" data-act="delete">${icon.trash}Aus der Sammlung entfernen</button>
     </div>`;
+}
+
+// Vorhandenes Foto nachträglich auf die Karte zuschneiden (für Karten, die vorher gescannt wurden)
+let recropping = '';
+async function recrop(id) {
+  const c = byId(id);
+  const p = photos.get(id);
+  if (!c || !(p?.full instanceof Blob) || recropping) return;
+  if (!AI.hasKey()) { openKeySheet(() => recrop(id)); return; }
+  recropping = id;
+  render();
+  try {
+    const { card: ai } = await AI.identifyCard(p.full);
+    const out = await Img.cardPhoto(p.full, ai);
+    if (!out.straightened && !Img.boxToCrop(ai.box)) throw new Error('Die Kartenränder waren auf dem Foto nicht zu finden. Fotografier die Karte am besten neu, flach auf einem dunklen Untergrund.');
+    await setPhoto(id, out.full, out.thumb);
+    toast(out.straightened ? 'Foto zugeschnitten und gerade gezogen' : 'Foto zugeschnitten');
+  } catch (ex) {
+    toast(ex.message);
+  }
+  recropping = '';
+  render();
 }
 
 async function refreshOne(id) {
@@ -811,15 +850,27 @@ async function refreshOne(id) {
   }
 }
 
+// Blob vom Speicher in eine eigene Kopie im Arbeitsspeicher holen (die Datei dahinter verschwindet beim Löschen)
+const copyBlob = async (b) => (b instanceof Blob ? new Blob([await b.arrayBuffer()], { type: b.type || 'image/jpeg' }) : null);
+
 async function removeCard(id, { undo = true } = {}) {
   const c = byId(id);
   if (!c) return;
+  let keep = null;
+  if (undo) {
+    const p = photos.get(id);
+    try { keep = p ? { full: await copyBlob(p.full), thumb: await copyBlob(p.thumb) } : null; } catch { keep = null; }
+  }
   await DB.deleteCard(id);
+  dropUrls(id);
   await loadCards();
   if (undo) {
-    toast('Karte entfernt', { label: 'Rückgängig', run: async () => { await DB.putCard(c); await loadCards(); render(); } }, 6000);
-  } else {
-    dropUrls(id);
+    toast('Karte entfernt', { label: 'Rückgängig', run: async () => {
+      await DB.putCard(c);
+      if (keep) await setPhoto(id, keep.full, keep.thumb);
+      await loadCards();
+      render();
+    } }, 6000);
   }
 }
 
@@ -879,7 +930,7 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', onPick }) {
 }
 
 async function addWithoutPhoto(d) {
-  const card = { id: uuid(), createdAt: new Date().toISOString(), photo: null, thumb: null, ai: null, ...TCG.cardFields(d), language: d.lang || '', matched: true };
+  const card = { id: uuid(), createdAt: new Date().toISOString(), ai: null, ...TCG.cardFields(d), language: d.lang || '', matched: true };
   card.variant = TCG.defaultVariant(d);
   applyPrice(card);
   await DB.putCard(card);
@@ -1110,6 +1161,7 @@ async function importData(file) {
   try {
     const { added, skipped } = await Backup.importBackup(file);
     await loadCards();
+    await loadPhotos();
     render();
     toast(`${plural(added, 'Karte', 'Karten')} geladen${skipped ? `, ${skipped} schon vorhanden` : ''}.`);
   } catch (ex) {
@@ -1277,6 +1329,7 @@ app.addEventListener('click', async (e) => {
     case 'view': detailView = el.dataset.view === 'cat' ? 'cat' : 'own'; render(); break;
     case 'zoom': viewImage(el.dataset.src, 'Karte'); break;
     case 'refresh-one': el.disabled = true; await refreshOne(arg); break;
+    case 'recrop': recrop(arg); break;
     case 'reassign': {
       const c = byId(arg);
       openSearchSheet({ title: 'Andere Karte zuordnen', prefill: c ? `${c.ai?.name || c.name} ${c.ai?.number || c.localId || ''}`.trim() : '', onPick: (d) => reassign(arg, d) });
@@ -1379,6 +1432,7 @@ async function start() {
   if (location.search.includes('update=')) history.replaceState(null, '', location.pathname + location.hash);
   try {
     await loadCards();
+    await loadPhotos();
   } catch (ex) {
     app.innerHTML = `<div class="empty"><h2>Speicher nicht verfügbar</h2><p>${esc(ex.message || '')}</p></div>`;
     return;

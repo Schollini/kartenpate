@@ -19,7 +19,8 @@ export async function createBackup(appVersion) {
   const cards = await DB.allCards();
   const out = [];
   for (const c of cards) {
-    out.push({ ...c, photo: await blobToDataUrl(c.photo), thumb: await blobToDataUrl(c.thumb) });
+    const p = await DB.getPhoto(c.id);
+    out.push({ ...c, photo: await blobToDataUrl(p?.full), thumb: await blobToDataUrl(p?.thumb) });
   }
   let profile = {};
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
@@ -59,7 +60,10 @@ export async function importBackup(file) {
   let added = 0;
   for (const c of data.cards) {
     if (!c?.id || existing.has(c.id)) continue;
-    await DB.putCard({ ...c, photo: await dataUrlToBlob(c.photo), thumb: await dataUrlToBlob(c.thumb) });
+    const { photo, thumb, ...data } = c;
+    await DB.putCard(data);
+    const full = await dataUrlToBlob(photo);
+    if (full) await DB.putPhoto(c.id, full, await dataUrlToBlob(thumb));
     added += 1;
   }
   if (data.profile && typeof data.profile === 'object') {
