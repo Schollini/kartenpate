@@ -10,7 +10,11 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 **Preise:** Trendpreis aus dem Cardmarket-Preisführer, dazu „Ab“, Durchschnitt 7 und 30 Tage. Normal, Holo und Reverse Holo lassen sich umschalten. Hat Cardmarket keinen Preis, zeigt die App den TCGplayer-Marktpreis in Dollar. Die Preise kommen nie von der KI.
 
-**Sammlung:** Alle Karten als Raster mit Gesamtwert (lässt sich mit dem Auge daneben ausblenden), sortierbar nach Neueste, Wert, Name und Set (mit Wert pro Set), Suche nach Name, Set oder Nummer. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
+**Sammlung:** Oben der Gesamtwert (lässt sich mit dem Auge daneben ausblenden), darunter drei Ansichten:
+
+- **Alle Karten:** Raster, sortierbar nach Neueste, Wert und Name, mit Suche nach Name, Set, Nummer oder Sprache.
+- **Sets:** jedes Set als Zeile mit Kartenzahl, Fortschritt („4 von 165“) und Wert. Ein Tipp öffnet das Set mit allen Karten nach Nummer und einem Fortschrittsbalken.
+- **Alben:** eigene Zusammenstellungen wie „Tauschordner“. Neues Album anlegen, Karten auswählen (antippen legt sie hinein oder nimmt sie heraus), umbenennen oder löschen über den Stift oben rechts. Eine Karte kann in mehreren Alben stecken; auf der Kartenseite unter „Alben“ lässt sie sich zuordnen. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
 
 **Kartenseite:** Dein Foto oder das Katalogbild, Preis mit Verlauf, Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
 

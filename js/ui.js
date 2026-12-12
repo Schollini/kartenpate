@@ -36,7 +36,8 @@ export function hideToast() { toastEl.classList.remove('show'); }
 
 const sheetEl = document.getElementById('sheet');
 sheetEl.addEventListener('click', (e) => { if (e.target === sheetEl) closeSheet(); });
-sheetEl.addEventListener('close', () => { sheetEl.innerHTML = ''; });
+// Erst leeren, wenn nicht gleich danach schon das nächste Blatt geöffnet wurde
+sheetEl.addEventListener('close', () => { if (!sheetEl.open) sheetEl.innerHTML = ''; });
 
 // html: Inhalt des Formulars; mount(form) wird nach dem Öffnen aufgerufen
 export function openSheet(html, mount) {

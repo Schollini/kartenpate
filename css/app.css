@@ -388,6 +388,50 @@ button { font: inherit; color: inherit; }
 .link-btn.inline { padding: 0 2px; min-height: 0; font-size: inherit; gap: 4px; }
 .link-btn.inline svg { width: 15px; height: 15px; }
 
+/* ---------- Sets und Alben */
+
+.sort-pills { margin: 0 0 16px; }
+.sort-pills .pill { min-height: 38px; padding: 6px 14px; font-size: 14px; }
+.group-list { margin-top: 4px; }
+.group-row {
+  display: flex; align-items: center; gap: 16px; padding: 14px 0; min-height: 96px;
+  border-bottom: 1px solid var(--line); text-decoration: none; color: inherit;
+}
+.group-row > svg { width: 18px; height: 18px; color: var(--ink-2); flex: none; }
+.group-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
+.group-info b { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.group-info span { font-size: 14px; color: var(--ink-2); }
+.fan { position: relative; width: 86px; height: 72px; flex: none; margin-left: 2px; }
+.fan > span { position: absolute; top: 0; width: 50px; }
+.fan > span .card-img { box-shadow: 0 3px 10px rgba(22, 27, 36, .22); border-radius: 4px; }
+.fan > span:nth-child(1) { left: 18px; z-index: 3; }
+.fan > span:nth-child(2) { left: 6px; transform: rotate(-8deg); transform-origin: bottom center; z-index: 2; }
+.fan > span:nth-child(3) { left: 30px; transform: rotate(8deg); transform-origin: bottom center; z-index: 1; }
+.fan > .fan-empty { left: 18px; height: 70px; border: 2px dashed var(--dash); border-radius: 6px; display: grid; place-items: center; color: var(--dash); }
+.fan > .fan-empty svg { width: 22px; height: 22px; }
+.album-empty { padding: 26px 0 6px; }
+.album-grid { margin-top: 22px; }
+#app > .btn.block { margin-bottom: 4px; }
+
+.progress { margin: -2px 0 22px; }
+.progress-text { font-size: 15px; color: var(--ink-2); margin-bottom: 8px; }
+.progress-text b { color: var(--ink); }
+.progress-bar { height: 8px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.progress-bar span { display: block; height: 100%; background: var(--accent-fill); border-radius: 99px; }
+
+.pick { position: relative; }
+.pick-img { position: relative; display: block; }
+.pick-mark {
+  position: absolute; top: 6px; right: 6px; width: 26px; height: 26px; border-radius: 50%;
+  display: grid; place-items: center; background: rgba(0, 0, 0, .35); color: transparent; border: 2px solid #fff;
+}
+.pick-mark svg { width: 14px; height: 14px; }
+.pick[aria-pressed="true"] .pick-mark { background: var(--accent-fill); color: #fff; }
+.pick[aria-pressed="true"] .card-img { outline: 3px solid var(--accent); outline-offset: 2px; }
+.pick span:last-child { font-size: 13px; color: var(--ink-2); }
+.pick b { color: var(--ink); }
+.sticky-actions { position: sticky; bottom: calc(-20px - var(--safe-bottom)); padding: 10px 0 calc(20px + var(--safe-bottom)); margin-bottom: calc(-20px - var(--safe-bottom)); background: var(--paper); }
+
 /* ---------- Vitrine */
 
 .sc-star { display: grid; justify-items: center; text-align: center; gap: 4px; text-decoration: none; color: inherit; position: relative; padding: 10px 0 6px; }

@@ -23,7 +23,9 @@ export async function createBackup(appVersion) {
   }
   let profile = {};
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
-  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, cards: out });
+  let albums = [];
+  try { albums = JSON.parse(localStorage.getItem('karten.albums') || '[]') || []; } catch { /* leer */ }
+  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, cards: out });
   const stamp = new Date().toISOString().slice(0, 10);
   return new File([json], `Kartenpate-Sicherung-${stamp}.json`, { type: 'application/json' });
 }
@@ -67,6 +69,14 @@ export async function importBackup(file) {
       if (!own.name && data.profile.name) merged.name = data.profile.name;
       if (!(own.showcase || []).length && Array.isArray(data.profile.showcase)) merged.showcase = data.profile.showcase;
       localStorage.setItem('karten.profile', JSON.stringify(merged));
+    } catch { /* egal */ }
+  }
+  // Alben dazunehmen, die es hier noch nicht gibt
+  if (Array.isArray(data.albums) && data.albums.length) {
+    try {
+      const own = JSON.parse(localStorage.getItem('karten.albums') || '[]') || [];
+      const ids = new Set(own.map((a) => a.id));
+      localStorage.setItem('karten.albums', JSON.stringify([...own, ...data.albums.filter((a) => a?.id && !ids.has(a.id))]));
     } catch { /* egal */ }
   }
   return { added, skipped: data.cards.length - added };

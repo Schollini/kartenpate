@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.2.0';
+export const APP_VERSION = '1.3.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -137,7 +137,7 @@ window.addEventListener('hashchange', () => { navCount += 1; render(); });
 function renderTabbar(page) {
   const tabs = [
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' },
-    { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: page === 'sammlung' || page === 'karte' },
+    { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album'].includes(page) },
     { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
@@ -155,6 +155,8 @@ function render() {
   else if (page === 'karte') html = viewCard(arg);
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
+  else if (page === 'set') html = viewSet(arg);
+  else if (page === 'album') html = viewAlbum(arg);
   else if (page === 'vitrine') html = viewShowcaseEdit();
   else if (page === 'scan') html = viewScan();
   else html = viewStart();
@@ -429,15 +431,31 @@ async function setVariant(id, v) {
   render();
 }
 
-// ---------- Sammlung
+// ---------- Sammlung: alle Karten, nach Sets oder in eigenen Alben
 
 let query = '';
+
+// Ansicht der Sammlung: alle Karten, Sets oder Alben (früher war „Set“ eine Sortierung)
+function collView() {
+  const v = ls.get('karten.view', '');
+  if (v === 'all' || v === 'sets' || v === 'albums') return v;
+  return prefs.sort === 'set' ? 'sets' : 'all';
+}
+function setCollView(v) {
+  ls.set('karten.view', v);
+  if (prefs.sort === 'set') prefs.sort = 'new';
+}
+
+const byNumber = (a, b) => {
+  const na = parseInt(String(a.localId).replace(/\D/g, ''), 10);
+  const nb = parseInt(String(b.localId).replace(/\D/g, ''), 10);
+  return (Number.isFinite(na) && Number.isFinite(nb) ? na - nb : 0) || String(a.localId).localeCompare(String(b.localId), 'de', { numeric: true });
+};
 
 function sortCards(list, sort) {
   const out = [...list];
   if (sort === 'value') out.sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
   else if (sort === 'name') out.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de'));
-  else if (sort === 'set') out.sort((a, b) => (a.setName || 'ü').localeCompare(b.setName || 'ü', 'de') || (parseInt(a.localId, 10) || 0) - (parseInt(b.localId, 10) || 0));
   return out;
 }
 
@@ -448,19 +466,81 @@ function filterCards(list, q) {
 }
 
 function gridHtml() {
-  const sort = prefs.sort;
-  const list = sortCards(filterCards(cards, query), sort);
+  const list = sortCards(filterCards(cards, query), prefs.sort);
   if (!list.length) return `<p class="muted">Keine Karte passt zu „${esc(query)}“.</p>`;
-  if (sort !== 'set') return `<div class="card-grid">${list.map(tile).join('')}</div>`;
+  return `<div class="card-grid">${list.map(tile).join('')}</div>`;
+}
+
+// Sets aus den Karten bilden: Schlüssel, Name, Karten, wie viele verschiedene Nummern
+const setKey = (c) => c.setId || (c.setName ? `name:${c.setName}` : 'ohne');
+function setGroups() {
   const groups = new Map();
-  for (const c of list) {
-    const k = c.setName || 'Ohne Set';
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(c);
+  for (const c of cards) {
+    const k = setKey(c);
+    if (!groups.has(k)) groups.set(k, { key: k, name: c.setName || 'Ohne Set', total: c.setTotal || 0, cards: [] });
+    const g = groups.get(k);
+    g.cards.push(c);
+    if (!g.total && c.setTotal) g.total = c.setTotal;
   }
-  return [...groups].map(([name, items]) => `<section class="set-group">
-    <h2 class="sub-title">${esc(name)} <span class="count">${plural(items.length, 'Karte', 'Karten')}${prefs.hideValue ? '' : ` · ${esc(fmtMoney(totalValue(items)))}`}</span></h2>
-    <div class="card-grid">${items.map(tile).join('')}</div></section>`).join('');
+  for (const g of groups.values()) {
+    g.cards.sort(byNumber);
+    g.unique = new Set(g.cards.map((c) => c.localId || c.id)).size;
+    g.latest = g.cards.reduce((m, c) => (c.createdAt > m ? c.createdAt : m), '');
+  }
+  return [...groups.values()].sort((a, b) => b.latest.localeCompare(a.latest));
+}
+
+// Bis zu drei Karten fächerartig als Titelbild
+function fan(list) {
+  const top = list.slice(0, 3);
+  return `<span class="fan" aria-hidden="true">${top.length ? top.map((c) => `<span>${cardImg(thumbSrc(c))}</span>`).join('') : `<span class="fan-empty">${icon.cards}</span>`}</span>`;
+}
+
+function groupRow(href, title, list, sub) {
+  return `<a class="group-row" href="${href}">${fan(list)}
+    <span class="group-info"><b>${esc(title)}</b><span>${sub}</span></span>${icon.chevron}</a>`;
+}
+
+const valuePart = (list) => (prefs.hideValue ? '' : ` · ${esc(fmtMoney(totalValue(list)))}`);
+
+function setsHtml() {
+  const groups = setGroups();
+  return `<div class="group-list">${groups.map((g) => groupRow(
+    `#/set/${encodeURIComponent(g.key)}`,
+    g.name,
+    [...g.cards].sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1)),
+    `${plural(g.cards.length, 'Karte', 'Karten')}${g.total ? ` · ${g.unique} von ${g.total}` : ''}${valuePart(g.cards)}`,
+  )).join('')}</div>`;
+}
+
+// ---------- Alben (eigene Zusammenstellungen; eine Karte kann in mehreren stecken)
+
+function albums() {
+  try {
+    const list = JSON.parse(ls.get('karten.albums', '[]'));
+    return Array.isArray(list) ? list.filter((a) => a && a.id) : [];
+  } catch { return []; }
+}
+function saveAlbums(list) { ls.set('karten.albums', JSON.stringify(list)); }
+const albumCards = (a) => (a.cardIds || []).map(byId).filter(Boolean);
+const albumById = (id) => albums().find((a) => a.id === id);
+function updateAlbum(id, fn) {
+  const list = albums();
+  const a = list.find((x) => x.id === id);
+  if (!a) return null;
+  fn(a);
+  saveAlbums(list);
+  return a;
+}
+
+function albumsHtml() {
+  const list = albums();
+  return `<button class="btn outline block" type="button" data-act="album-new">${icon.plus}Neues Album</button>
+    ${list.length ? `<div class="group-list">${list.map((a) => {
+      const items = albumCards(a);
+      return groupRow(`#/album/${encodeURIComponent(a.id)}`, a.name, items, `${plural(items.length, 'Karte', 'Karten')}${items.length ? valuePart(items) : ''}`);
+    }).join('')}</div>`
+    : `<div class="empty album-empty"><p>Leg eigene Alben an, z. B. „Tauschordner“, „Lieblings-Holos“ oder „Für Max“. Eine Karte kann in mehreren Alben stecken.</p></div>`}`;
 }
 
 function viewCollection() {
@@ -476,13 +556,160 @@ function viewCollection() {
       <h2>Noch keine Karten</h2><p>Scann deine erste Karte. Sie landet mit Foto und Preis direkt hier.</p>
       <button class="btn primary" type="button" data-act="camera">${icon.scan}Erste Karte scannen</button></div>`;
   }
-  const sorts = [['new', 'Neueste'], ['value', 'Wert'], ['name', 'Name'], ['set', 'Set']];
+  const view = collView();
+  const views = [['all', 'Alle Karten'], ['sets', 'Sets'], ['albums', 'Alben']];
+  const sorts = [['new', 'Neueste'], ['value', 'Wert'], ['name', 'Name']];
+  let body;
+  if (view === 'sets') body = setsHtml();
+  else if (view === 'albums') body = albumsHtml();
+  else {
+    body = `${cards.length > 5 ? `<label class="search"><span class="visually-hidden">In der Sammlung suchen</span>${icon.search}<input id="coll-search" type="search" placeholder="Name, Set oder Nummer" value="${esc(query)}" autocomplete="off"></label>` : ''}
+      <div class="pills sort-pills" role="group" aria-label="Sortieren">${sorts.map(([k, l]) => `<button class="pill" type="button" data-act="sort" data-sort="${k}" aria-pressed="${prefs.sort === k}">${l}</button>`).join('')}</div>
+      <div id="grid">${gridHtml()}</div>`;
+  }
   return `${hero}
-    ${cards.length > 5 ? `<label class="search"><span class="visually-hidden">In der Sammlung suchen</span>${icon.search}<input id="coll-search" type="search" placeholder="Name, Set oder Nummer" value="${esc(query)}" autocomplete="off"></label>` : ''}
-    <div class="utabs" role="group" aria-label="Sortieren">${sorts.map(([k, l]) => `<button type="button" data-act="sort" data-sort="${k}" aria-pressed="${prefs.sort === k}">${l}</button>`).join('')}</div>
-    <div id="grid">${gridHtml()}</div>
+    <div class="utabs" role="group" aria-label="Ansicht">${views.map(([k, l]) => `<button type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</div>
+    ${body}
     <p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
       <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`;
+}
+
+// Ein Set mit allen Karten, nach Nummer sortiert
+function viewSet(key) {
+  const g = setGroups().find((x) => x.key === key);
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button></div>`;
+  if (!g) return `${top}<div class="empty"><h2>Set nicht gefunden</h2><p>Vielleicht sind die Karten daraus gelöscht.</p></div>`;
+  document.title = `${g.name} · Kartenpate`;
+  const pct = g.total ? Math.min(100, Math.round((g.unique / g.total) * 100)) : 0;
+  return `${top}
+    <header class="page-hero"><div>
+      <p class="eyebrow">Set</p>
+      <h1 class="display">${esc(g.name)}</h1>
+      <p class="hero-sub">${plural(g.cards.length, 'Karte', 'Karten')}${valuePart(g.cards)}</p>
+    </div></header>
+    ${g.total ? `<div class="progress"><div class="progress-text"><b>${g.unique} von ${g.total}</b> Karten des Sets gesammelt</div>
+      <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${g.total}" aria-valuenow="${g.unique}" aria-label="Fortschritt im Set"><span style="width:${pct}%"></span></div></div>` : ''}
+    <div class="card-grid">${g.cards.map(tile).join('')}</div>`;
+}
+
+function viewAlbum(id) {
+  const a = albumById(id);
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button>
+    ${a ? `<button class="glass-btn" type="button" data-act="album-menu" data-id="${esc(a.id)}" aria-label="Album umbenennen oder löschen">${icon.edit}</button>` : ''}</div>`;
+  if (!a) return `${top}<div class="empty"><h2>Album nicht gefunden</h2><p>Vielleicht wurde es gelöscht.</p></div>`;
+  document.title = `${a.name} · Kartenpate`;
+  const items = albumCards(a);
+  return `${top}
+    <header class="page-hero"><div>
+      <p class="eyebrow">Album</p>
+      <h1 class="display">${esc(a.name)}</h1>
+      <p class="hero-sub">${plural(items.length, 'Karte', 'Karten')}${items.length ? valuePart(items) : ''}</p>
+    </div></header>
+    <button class="btn ghost block" type="button" data-act="album-pick" data-id="${esc(a.id)}">${icon.plus}Karten auswählen</button>
+    ${items.length ? `<div class="card-grid album-grid">${items.map(tile).join('')}</div>`
+      : '<div class="empty album-empty"><p>Noch leer. Tipp auf „Karten auswählen“ und such dir Karten aus deiner Sammlung aus.</p></div>'}`;
+}
+
+function openAlbumNameSheet({ title = 'Neues Album', name = '', ok = 'Anlegen', onSave }) {
+  openSheet(`
+    <h2 class="sheet-title">${esc(title)}</h2>
+    <label class="field"><span>Name</span><input name="name" value="${esc(name)}" placeholder="z. B. Tauschordner" maxlength="40" autocomplete="off"></label>
+    <p class="form-error" data-err></p>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">${esc(ok)}</button></div>`, (form) => {
+    form.name.focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const v = form.name.value.trim();
+      if (!v) { form.querySelector('[data-err]').textContent = 'Gib dem Album einen Namen.'; return; }
+      closeSheet();
+      onSave(v);
+    });
+  });
+}
+
+function createAlbum(name, firstCardId = null) {
+  const a = { id: uuid(), name, cardIds: firstCardId ? [firstCardId] : [], createdAt: new Date().toISOString() };
+  saveAlbums([...albums(), a]);
+  return a;
+}
+
+// Karten für ein Album an- und abwählen
+function openAlbumPicker(albumId) {
+  const a = albumById(albumId);
+  if (!a) return;
+  const chosen = new Set(a.cardIds || []);
+  const list = [...cards];
+  const grid = (q = '') => filterCards(list, q).map((c) => `<button class="choice pick" type="button" data-id="${esc(c.id)}" aria-pressed="${chosen.has(c.id)}">
+      <span class="pick-img">${cardImg(thumbSrc(c))}<span class="pick-mark" aria-hidden="true">${icon.check}</span></span>
+      <span><b>${esc(c.name)}</b>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span></button>`).join('');
+  openSheet(`
+    <h2 class="sheet-title">${esc(a.name)}</h2>
+    <p class="sheet-sub">Tipp Karten an, um sie ins Album zu legen oder wieder herauszunehmen.</p>
+    ${list.length > 6 ? `<label class="search"><span class="visually-hidden">Karten suchen</span>${icon.search}<input name="q" type="search" placeholder="Name, Set oder Nummer" autocomplete="off"></label>` : ''}
+    <div class="choice-grid" data-grid>${grid()}</div>
+    <div class="sheet-actions single sticky-actions"><button class="btn primary" type="submit" data-done>Fertig · ${chosen.size} ausgewählt</button></div>`, (form) => {
+    const g = form.querySelector('[data-grid]');
+    const done = form.querySelector('[data-done]');
+    const save = () => {
+      updateAlbum(albumId, (x) => {
+        // Reihenfolge behalten, neue Karten hinten anhängen
+        const keep = (x.cardIds || []).filter((id) => chosen.has(id));
+        x.cardIds = [...keep, ...[...chosen].filter((id) => !keep.includes(id))];
+      });
+      done.textContent = `Fertig · ${chosen.size} ausgewählt`;
+    };
+    form.addEventListener('click', (e) => {
+      const b = e.target.closest('.pick');
+      if (!b) return;
+      e.preventDefault();
+      const id = b.dataset.id;
+      if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
+      b.setAttribute('aria-pressed', String(chosen.has(id)));
+      save();
+    });
+    form.q?.addEventListener('input', () => { g.innerHTML = grid(form.q.value); });
+    form.addEventListener('submit', (e) => { e.preventDefault(); closeSheet(); render(); });
+  });
+  document.getElementById('sheet').addEventListener('close', () => render(), { once: true });
+}
+
+// Auf der Kartenseite: in welchen Alben steckt die Karte?
+function openCardAlbumsSheet(cardId) {
+  const rows = () => albums().map((a) => {
+    const on = (a.cardIds || []).includes(cardId);
+    return `<button class="set-row" type="button" data-album="${esc(a.id)}" aria-pressed="${on}"><span class="k">${esc(a.name)}</span><span class="v">${on ? icon.check : ''}</span></button>`;
+  }).join('');
+  openSheet(`
+    <h2 class="sheet-title">Alben</h2>
+    <p class="sheet-sub">Tipp ein Album an, um die Karte hineinzulegen oder herauszunehmen.</p>
+    <div class="set-list" data-rows>${rows() || '<p class="muted">Noch keine Alben.</p>'}</div>
+    <div class="two"><label class="field"><span class="visually-hidden">Neues Album</span><input name="name" placeholder="Neues Album" maxlength="40" autocomplete="off"></label>
+      <button class="btn outline" type="button" data-new>${icon.plus}Anlegen</button></div>
+    <div class="sheet-actions single"><button class="btn primary" type="button" data-close>Fertig</button></div>`, (form) => {
+    const box = form.querySelector('[data-rows]');
+    form.addEventListener('click', (e) => {
+      const r = e.target.closest('[data-album]');
+      if (r) {
+        e.preventDefault();
+        updateAlbum(r.dataset.album, (a) => {
+          const ids = a.cardIds || [];
+          a.cardIds = ids.includes(cardId) ? ids.filter((x) => x !== cardId) : [...ids, cardId];
+        });
+        box.innerHTML = rows();
+        return;
+      }
+      if (e.target.closest('[data-new]')) {
+        e.preventDefault();
+        const v = form.name.value.trim();
+        if (!v) { form.name.focus(); return; }
+        createAlbum(v, cardId);
+        form.name.value = '';
+        box.innerHTML = rows();
+      }
+    });
+    form.addEventListener('submit', (e) => { e.preventDefault(); form.querySelector('[data-new]').click(); });
+  });
+  document.getElementById('sheet').addEventListener('close', () => render(), { once: true });
 }
 
 // Alle Preise neu laden (höchstens 4 Anfragen gleichzeitig)
@@ -539,6 +766,10 @@ function viewCard(id) {
     ['Nummer', esc(numberLabel(c))],
     ['Seltenheit', esc(c.rarity)],
     ['Sprache', `<button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}" aria-label="Sprache ändern, jetzt ${esc(langName(langOf(c)) || 'unbekannt')}">${esc(langName(langOf(c)) || 'Unbekannt')}${icon.edit}</button>`],
+    ['Alben', (() => {
+      const names = albums().filter((a) => (a.cardIds || []).includes(c.id)).map((a) => a.name);
+      return `<button class="link-btn inline" type="button" data-act="card-albums" data-id="${esc(c.id)}" aria-label="Alben ändern, jetzt ${esc(names.join(', ') || 'in keinem Album')}">${esc(names.join(', ') || 'Zu Album hinzufügen')}${icon.edit}</button>`;
+    })()],
     ['Illustration', esc(c.illustrator)],
     ['Gescannt am', esc(fmtDate(c.createdAt))],
   ].filter(([, v]) => v);
@@ -725,9 +956,9 @@ function viewProfile() {
       ${name ? '' : '<button class="link-btn" type="button" data-act="name">Namen eintragen</button>'}
     </div>
     <div class="stats">
-      <a class="stat" href="#/sammlung" data-act="open-collection" data-sort="new"><span class="n">${cards.length.toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
+      <a class="stat" href="#/sammlung" data-act="open-collection" data-view="all"><span class="n">${cards.length.toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
-      <a class="stat" href="#/sammlung" data-act="open-collection" data-sort="set"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
+      <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
     <h2 class="sub-title">Meine Vitrine ${show.length ? '<a href="#/vitrine">Bearbeiten</a>' : ''}</h2>
     ${showcase}`;
@@ -960,12 +1191,53 @@ app.addEventListener('click', async (e) => {
       render();
       break;
     case 'open-collection':
-      // Von „Karten“ bzw. „Sets“ im Profil in die Sammlung, passend sortiert
+      // Von „Karten“ bzw. „Sets“ im Profil in die passende Ansicht der Sammlung
       e.preventDefault();
-      prefs.sort = el.dataset.sort || prefs.sort;
+      setCollView(el.dataset.view || 'all');
       query = '';
       location.hash = '#/sammlung';
       break;
+    case 'coll-view':
+      setCollView(el.dataset.view);
+      render();
+      break;
+    case 'back-collection': goBack('#/sammlung'); break;
+    case 'album-new':
+      openAlbumNameSheet({ onSave: (name) => {
+        const a = createAlbum(name);
+        location.hash = `#/album/${encodeURIComponent(a.id)}`;
+        setTimeout(() => openAlbumPicker(a.id), 50);
+      } });
+      break;
+    case 'album-pick': openAlbumPicker(el.dataset.id); break;
+    case 'album-menu': {
+      const a = albumById(el.dataset.id);
+      if (!a) break;
+      openSheet(`<h2 class="sheet-title">${esc(a.name)}</h2>
+        <div class="set-list">
+          <button class="set-row" type="button" data-do="rename"><span class="k">${icon.edit}Umbenennen</span></button>
+          <button class="set-row danger" type="button" data-do="delete"><span class="k">${icon.trash}Album löschen</span></button>
+        </div>
+        <p class="muted small">Beim Löschen bleiben die Karten in deiner Sammlung, nur das Album verschwindet.</p>
+        <div class="sheet-actions single"><button class="btn outline" type="button" data-close>Abbrechen</button></div>`, (form) => {
+        form.addEventListener('click', async (ev) => {
+          const d = ev.target.closest('[data-do]')?.dataset.do;
+          if (!d) return;
+          ev.preventDefault();
+          closeSheet();
+          if (d === 'rename') {
+            openAlbumNameSheet({ title: 'Album umbenennen', name: a.name, ok: 'Speichern', onSave: (name) => { updateAlbum(a.id, (x) => { x.name = name; }); render(); } });
+          } else if (await confirmDialog(`Album „${a.name}“ löschen? Die Karten bleiben in deiner Sammlung.`, { ok: 'Löschen', danger: true })) {
+            const before = albums();
+            saveAlbums(before.filter((x) => x.id !== a.id));
+            location.hash = '#/sammlung';
+            toast('Album gelöscht', { label: 'Rückgängig', run: () => { saveAlbums(before); render(); } }, 6000);
+          }
+        });
+      });
+      break;
+    }
+    case 'card-albums': openCardAlbumsSheet(el.dataset.id); break;
     case 'toggle-value':
       prefs.hideValue = !prefs.hideValue;
       render();
