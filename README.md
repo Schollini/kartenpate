@@ -1,6 +1,18 @@
 # Cultor TCG
 
-Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Pflanzpate.
+Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
+
+## Neu in 2.2.0
+
+- **Anzahl:** Auf der Kartenseite unter „Meine Karte“ die Anzahl der Exemplare einstellen. Wert und Kartenzahl rechnen mit, in der Sammlung steht „×2“ auf der Karte.
+- **Doppelte:** In der Sammlung unter „Alle“ → „Doppelte“: Karten mit mehreren Exemplaren, wie viele zum Tauschen übrig sind, und Karten, die mehrmals einzeln eingetragen sind. „Zusammenführen“ macht daraus einen Eintrag (Alben, Vitrine, Kaufpreis und eigenes Bild werden übernommen). Scannt man eine Karte, die man schon hat, bietet die App „Als weiteres Exemplar zählen“ an.
+- **Kaufpreis und Gewinn:** Kaufpreis pro Stück und Datum eintragen, die App zeigt Gewinn oder Verlust. Unter „Kurse“ steht oben „Seit dem Kauf“ für alle Karten mit Kaufpreis.
+- **Zustand:** Die KI schätzt beim Scannen den Zustand nach der Cardmarket-Skala (Mint bis Poor) und nennt, was ihr auffällt. Er ist als „geschätzt“ markiert und lässt sich ändern. Grading (PSA usw.) gibt es noch nicht.
+- **Wunschliste:** In der Sammlung der Reiter „Wünsche“. Karten suchen und vormerken, optional mit Zielpreis. Die Preise werden mit der Sammlung aktualisiert; fällt eine Karte unter den Zielpreis, meldet die App das nach dem Aktualisieren und auf der Startseite. „Hab ich jetzt“ übernimmt sie in die Sammlung. Nach einem Scan geht auch „Lieber auf die Wunschliste“.
+- **Stapel:** „Mehrere Karten scannen“ auf der Startseite. Fotos nacheinander machen oder mehrere auf einmal auswählen; die App erkennt sie der Reihe nach im Hintergrund, speichert sie und zählt schon vorhandene Karten als weiteres Exemplar. Wo sie unsicher ist (z. B. One-Piece-Versionen), wählt man selbst.
+- **Sicherungs-Erinnerung:** Auf der Startseite, wenn seit 14 Tagen keine Sicherung gemacht wurde und neue Karten dazugekommen sind. „Später“ blendet sie eine Woche aus.
+- **Startbildschirm** mit Icon und Schriftzug wie bei Cultor Flora (hell und dunkel, auch als iOS-Startbilder).
+- Vorbereitung für eine neue Webadresse: Antwortet die alte Adresse nicht mehr, aber `/cultor-tcg/` schon, zeigt die App oben „Sichern“ und „Öffnen“.
 
 ## Was die App kann
 
@@ -43,7 +55,7 @@ YGOPRODeck bittet darum, Bilder nicht ständig direkt von ihrem Server zu laden.
 
 ## Gemini-Schlüssel
 
-Wie bei Pflanzpate trägt jeder seinen eigenen kostenlosen Schlüssel ein (aistudio.google.com/apikey). Er bleibt auf dem Gerät. Läuft Pflanzpate im selben Browser unter schollini.github.io, bietet die App an, den Schlüssel von dort zu übernehmen.
+Wie bei Cultor Flora trägt jeder seinen eigenen kostenlosen Schlüssel ein (aistudio.google.com/apikey). Er bleibt auf dem Gerät. Läuft Cultor Flora im selben Browser unter schollini.github.io, bietet die App an, den Schlüssel von dort zu übernehmen.
 
 Nur das eine Foto geht zum Erkennen an Google und wird danach verworfen. Alles andere bleibt auf dem Gerät. Es gibt keinen eigenen Server und keine laufenden Kosten.
 

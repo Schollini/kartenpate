@@ -255,7 +255,7 @@ button { font: inherit; color: inherit; }
 .search svg { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); width: 19px; height: 19px; color: var(--ink-2); pointer-events: none; }
 .search input { padding-left: 42px; border-radius: 999px; }
 
-.utabs { display: flex; gap: 22px; margin: 4px 0 16px; overflow-x: auto; scrollbar-width: none; }
+.utabs { display: flex; gap: 20px; margin: 4px 0 16px; overflow-x: auto; scrollbar-width: none; }
 .utabs::-webkit-scrollbar { display: none; }
 .utabs button {
   appearance: none; border: 0; background: none; cursor: pointer;
@@ -730,3 +730,99 @@ dialog::backdrop { background: var(--backdrop); }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* ---------- Startbildschirm in der App (wie bei Cultor Flora, gleiche Maße wie icons/splash) */
+
+#splash { display: none; }
+html.standalone #splash {
+  position: fixed; inset: 0; z-index: 100;
+  display: grid; align-content: start; justify-items: center; gap: 4.8vw;
+  padding-top: calc(40vh - 15vw);
+  background: #F5F3EE;
+  transition: opacity .4s ease;
+}
+#splash img { width: 30vw; height: 30vw; border-radius: 6.75vw; }
+#splash span { font-family: var(--display); font-weight: 700; font-size: 9vw; line-height: 1; letter-spacing: -0.02em; color: #161B24; }
+@media (prefers-color-scheme: dark) { html.standalone:not([data-theme="light"]) #splash { background: #0E1116; } html.standalone:not([data-theme="light"]) #splash span { color: #EEF1F5; } }
+html.standalone[data-theme="dark"] #splash { background: #0E1116; }
+html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
+#splash.out { opacity: 0; pointer-events: none; }
+
+/* ---------- Anzahl, Zustand, Kaufpreis */
+
+.tile-img { position: relative; display: block; }
+.tile-qty {
+  position: absolute; top: 6px; right: 6px;
+  background: var(--ink); color: var(--paper); border-radius: 999px;
+  padding: 2px 7px; font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+}
+.tile-qty.hit { background: var(--up); color: var(--paper); right: auto; left: 6px; font-size: 11px; }
+.tile-dup { font-size: 12px; color: var(--sun); font-weight: 600; margin-top: -4px; }
+.stepper { display: inline-flex; align-items: center; gap: 4px; }
+.stepper output { min-width: 28px; text-align: center; font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }
+.stepper .icon-btn { width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 50%; }
+.stepper .icon-btn:disabled { border-color: var(--line); }
+.mine .set-row .v b { color: var(--ink); }
+.v.gain { font-weight: 700; font-variant-numeric: tabular-nums; }
+.v.gain.up { color: var(--up); }
+.v.gain.down { color: var(--down); }
+.ai-chip { font-size: 11.5px; font-weight: 600; color: var(--accent); background: var(--accent-soft); border-radius: 999px; padding: 2px 8px; margin-left: 4px; }
+.ai-chip.hit { color: var(--paper); background: var(--up); }
+.mine-note { margin: 10px 0 0; }
+.cond-k { display: grid !important; gap: 2px !important; }
+.cond-k small { color: var(--ink-2); font-size: 13.5px; font-weight: 400; }
+.dup-notice svg, .wish-notice svg { color: var(--accent); }
+.backup-notice svg { color: var(--sun); }
+.wish-notice svg { color: var(--down); }
+.notice-btns { display: flex; gap: 18px; }
+.dup-grid { margin: 14px 0 22px; }
+.dup-sum { margin: 0 0 12px; }
+.buy-total { margin-top: -1px; }
+.buy-total > .muted:last-child { display: block; margin-top: 4px; }
+
+/* ---------- Wunschliste */
+
+.utabs .n { font-size: 12px; font-weight: 600; color: var(--ink-2); margin-left: 2px; }
+.wish-eyebrow { display: inline-flex; align-items: center; gap: 6px; margin-top: 22px; color: var(--down); }
+.wish-eyebrow svg { width: 16px; height: 16px; }
+.wish-eyebrow + .detail-title { margin-top: 4px; }
+.wish-hits { display: flex; align-items: center; gap: 6px; margin: 14px 0 0; color: var(--up); font-weight: 600; }
+.wish-hits svg { width: 16px; height: 16px; }
+.wish-grid { margin-top: 16px; }
+
+
+/* ---------- Stapel */
+
+.batch-link {
+  display: flex; align-items: center; gap: 14px; margin-top: 18px; padding: 14px 16px;
+  border: 1px solid var(--line); border-radius: 16px; background: var(--surface); color: var(--ink); text-decoration: none;
+}
+.batch-link > svg:first-child { width: 26px; height: 26px; color: var(--accent); flex: none; }
+.batch-link > svg:last-child { width: 18px; height: 18px; color: var(--ink-2); flex: none; margin-left: auto; }
+.batch-link > span { display: grid; gap: 2px; min-width: 0; }
+.batch-link > span > span { color: var(--ink-2); font-size: 14px; }
+.batch-add { margin: 4px 0 18px; }
+.b-list { list-style: none; margin: 0; padding: 0; }
+.b-row { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.b-row:first-child { border-top: 1px solid var(--line); }
+.b-main { display: flex; align-items: center; gap: 12px; min-width: 0; flex: 1; color: inherit; text-decoration: none; }
+.b-thumb { width: 48px; flex: none; position: relative; }
+.b-thumb .card-img { border-radius: 4px; object-fit: cover; }
+.b-thumb.busy::after {
+  content: ''; position: absolute; inset: 0; border-radius: 4px;
+  background: linear-gradient(100deg, transparent 20%, rgba(255, 255, 255, .45) 50%, transparent 80%);
+  background-size: 200% 100%; animation: b-shine 1.2s linear infinite;
+}
+@keyframes b-shine { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+.b-info { display: grid; gap: 2px; min-width: 0; }
+.b-info b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.b-info span { font-size: 13px; color: var(--ink-2); overflow-wrap: anywhere; }
+.b-info .b-note { color: var(--accent); }
+.b-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.b-price { font-weight: 700; font-size: 14px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.b-error .b-info b, .b-notcard .b-info b, .b-nomatch .b-info b { color: var(--alarm); }
+.b-choose .b-info b { color: var(--sun); }
+.btn.small { min-height: 36px; padding: 6px 12px; font-size: 14px; }
+.update-banner { flex-wrap: wrap; border-radius: 22px; }
+.notice + .price-block { border-top: 0; }

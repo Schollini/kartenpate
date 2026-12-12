@@ -9,12 +9,13 @@ import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirm
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 
-export const APP_VERSION = '2.1.2';
+export const APP_VERSION = '2.2.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
 const camInput = document.getElementById('cam-input');
 const pickInput = document.getElementById('pick-input');
+const batchInput = document.getElementById('batch-input');
 const importInput = document.getElementById('import-input');
 const avatarInput = document.getElementById('avatar-input');
 const ownInput = document.getElementById('own-input');
@@ -214,7 +215,87 @@ const value = (c) => (c?.price?.value ? Games.toEur(c.price.value, c.price.curre
 const gameOf = Games.gameOf;
 // Betrag anzeigen: Euro direkt, Dollar als „≈ … €“
 const fmtPrice = (v, cur) => (cur === 'USD' ? `≈ ${fmtMoney(Games.toEur(v, 'USD'))}` : fmtMoney(v, cur));
-const totalValue = (list) => list.reduce((sum, c) => sum + (value(c) || 0), 0);
+// Mehrere Exemplare derselben Karte: Anzahl zählt beim Wert und bei der Kartenzahl mit
+const qtyOf = (c) => Math.max(1, Math.round(Number(c?.qty) || 1));
+const lineValue = (c) => { const v = value(c); return v == null ? null : v * qtyOf(c); };
+const countOf = (list) => list.reduce((n, c) => n + qtyOf(c), 0);
+const totalValue = (list) => list.reduce((sum, c) => sum + (lineValue(c) || 0), 0);
+
+// Zustand nach der Cardmarket-Skala; die KI schätzt ihn beim Scannen, man kann ihn ändern
+const CONDITIONS = [
+  ['MT', 'Mint', 'Wie neu, ohne jede Spur'],
+  ['NM', 'Near Mint', 'Fast neu, höchstens winzige Spuren'],
+  ['EX', 'Excellent', 'Leichte Spuren an Kanten oder Ecken'],
+  ['GD', 'Good', 'Deutliche Spuren, kleine Kratzer'],
+  ['LP', 'Light Played', 'Sichtbar bespielt, weiße Kanten'],
+  ['PL', 'Played', 'Starke Gebrauchsspuren'],
+  ['PO', 'Poor', 'Beschädigt: Knick, Riss oder Wasserschaden'],
+];
+const conditionName = (k) => CONDITIONS.find(([c]) => c === k)?.[1] || '';
+// Kaufpreis pro Stück in Euro; Gewinn = (heutiger Wert − Kaufpreis) × Anzahl
+const buyOf = (c) => (Number.isFinite(c?.buy?.price) && c.buy.price >= 0 ? c.buy.price : null);
+function gainOf(c) {
+  const v = value(c);
+  const b = buyOf(c);
+  if (v == null || b == null) return null;
+  const n = qtyOf(c);
+  return { invest: b * n, now: v * n, diff: (v - b) * n, pct: b > 0 ? (v - b) / b : null };
+}
+const parseEuro = (t) => {
+  const n = Number(String(t || '').replace(/[€\s]/g, '').replace(/\.(?=\d{3}(\D|$))/g, '').replace(',', '.'));
+  return Number.isFinite(n) && n >= 0 ? Math.round(n * 100) / 100 : null;
+};
+
+// Gleiche Karte mehrfach eingetragen? Gleiche Datenbank-Karte, Ausführung und Sprache
+const dupKey = (c) => (c?.tcgId ? `${gameOf(c)}|${c.tcgId}|${c.variant || ''}|${langOf(c)}` : '');
+const dupsOf = (c) => { const k = dupKey(c); return k ? cards.filter((x) => x.id !== c.id && dupKey(x) === k) : []; };
+function dupGroups(game = prefs.game) {
+  const m = new Map();
+  for (const c of gameCards(game)) {
+    const k = dupKey(c);
+    if (!k) continue;
+    if (!m.has(k)) m.set(k, []);
+    m.get(k).push(c);
+  }
+  return [...m.values()].filter((g) => g.length > 1).map((g) => g.sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt))));
+}
+// Einträge zu einem zusammenlegen: Anzahl addieren, Alben, Vitrine und eigenes Bild mitnehmen
+async function mergeCards(target, others) {
+  const all = [target, ...others];
+  const withBuy = all.filter((c) => buyOf(c) != null);
+  if (withBuy.length) {
+    const n = withBuy.reduce((s2, c) => s2 + qtyOf(c), 0);
+    const sum = withBuy.reduce((s2, c) => s2 + buyOf(c) * qtyOf(c), 0);
+    const date = withBuy.map((c) => c.buy.date).filter(Boolean).sort()[0] || '';
+    target.buy = { price: Math.round((sum / n) * 100) / 100, date };
+  }
+  if (target.conditionBy !== 'user') {
+    const userSet = others.find((c) => c.conditionBy === 'user' && c.condition);
+    if (userSet) Object.assign(target, { condition: userSet.condition, conditionBy: 'user', conditionNote: '' });
+    else if (!target.condition) {
+      const any = others.find((c) => c.condition);
+      if (any) Object.assign(target, { condition: any.condition, conditionBy: any.conditionBy, conditionNote: any.conditionNote || '' });
+    }
+  }
+  target.qty = all.reduce((s2, c) => s2 + qtyOf(c), 0);
+  target.createdAt = all.map((c) => c.createdAt).filter(Boolean).sort()[0] || target.createdAt;
+  const gone = new Set(others.map((c) => c.id));
+  const swap = (ids) => [...new Set((ids || []).map((id) => (gone.has(id) ? target.id : id)))];
+  saveAlbums(albums().map((a) => ({ ...a, cardIds: swap(a.cardIds) })));
+  const sc = showcaseMap();
+  prefs.profile = { ...prefs.profile, showcase: Object.fromEntries(Object.entries(sc).map(([g, ids]) => [g, swap(ids)])) };
+  if (!ownPhotos.has(target.id)) {
+    const withPhoto = others.find((c) => ownPhotos.has(c.id));
+    if (withPhoto) { const o = ownPhotos.get(withPhoto.id); await setOwnPhoto(target.id, o.full, o.thumb); }
+  }
+  await DB.putCard(target);
+  for (const c of others) {
+    await DB.deleteCard(c.id);
+    if (ownPhotos.has(c.id)) await removeOwnPhoto(c.id).catch(() => {});
+  }
+  await loadCards();
+  return byId(target.id);
+}
 const numberLabel = (c) => (gameOf(c) !== 'pokemon' ? c.localId || c.code || c.ai?.cardCode || '' : numberLabelPokemon(c));
 const numberLabelPokemon = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
 const priceShort = (c) => (c.price ? `<b>${esc(fmtPrice(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
@@ -247,7 +328,8 @@ function valueToggle(list) {
 }
 
 function tile(c) {
-  return `<a class="tile" href="#/karte/${esc(c.id)}">${cardImg(thumbSrc(c))}
+  const n = qtyOf(c);
+  return `<a class="tile" href="#/karte/${esc(c.id)}"><span class="tile-img">${cardImg(thumbSrc(c))}${n > 1 ? `<span class="tile-qty" aria-label="${n} Exemplare">×${n}</span>` : ''}</span>
     <span class="tile-name">${esc(c.name || 'Unbekannte Karte')}</span>
     <span class="tile-price">${priceShort(c)}${tileMove(c)}</span></a>`;
 }
@@ -282,8 +364,8 @@ window.addEventListener('hashchange', () => { navCount += 1; render(); });
 
 function renderTabbar(page) {
   const tabs = [
-    { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' },
-    { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album'].includes(page) },
+    { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' },
+    { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
     { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
@@ -305,6 +387,8 @@ function render() {
   else if (page === 'album') html = viewAlbum(arg);
   else if (page === 'vitrine') html = viewShowcaseEdit(arg);
   else if (page === 'scan') html = viewScan();
+  else if (page === 'wunsch') html = viewWish(arg);
+  else if (page === 'stapel') html = viewBatch();
   else html = viewStart();
   if (html === null) return; // Ansicht hat umgeleitet
   if (changed) {
@@ -364,7 +448,7 @@ function viewStart() {
     <header class="page-hero"><div>
       <p class="eyebrow">${esc(date)}</p>
       <h1 class="display">Scannen</h1>
-      <p class="hero-sub">${cards.length ? `${plural(cards.length, 'Karte', 'Karten')} in deiner Sammlung` : 'Fotografier eine Karte, den Rest macht die App.'}</p>
+      <p class="hero-sub">${cards.length ? `${plural(countOf(cards), 'Karte', 'Karten')} in deiner Sammlung` : 'Fotografier eine Karte, den Rest macht die App.'}</p>
     </div></header>
 
     <button class="scan-slot" type="button" data-act="camera">
@@ -376,12 +460,44 @@ function viewStart() {
       <button class="link-btn" type="button" data-act="pick">${icon.image}Foto auswählen</button>
       <button class="link-btn" type="button" data-act="search-new">${icon.search}Ohne Foto suchen</button>
     </div>
+    <a class="batch-link" href="#/stapel">${icon.stack}<span><b>Mehrere Karten scannen</b><span>${batch?.items.length ? `Stapel läuft · ${batch.items.filter((x) => x.status === 'done').length} von ${batch.items.length} fertig` : 'Einen ganzen Stapel nacheinander fotografieren'}</span></span>${icon.chevron}</a>
+    ${wishHitsNotice()}
+    ${backupNotice()}
 
-    ${AI.hasKey() ? '' : `<div class="notice">${icon.key}<div><p>Zum Erkennen brauchst du einen kostenlosen Gemini-Schlüssel, so wie bei Pflanzpate.</p>
+    ${AI.hasKey() ? '' : `<div class="notice">${icon.key}<div><p>Zum Erkennen brauchst du einen kostenlosen Gemini-Schlüssel, so wie bei Cultor Flora.</p>
       <button class="link-btn" type="button" data-act="key">Jetzt einrichten</button></div></div>`}
 
     ${recent.length ? `<h2 class="sub-title">Zuletzt gescannt <a href="#/sammlung">Alle</a></h2>
       <div class="recent-row">${recent.map(tile).join('')}</div>` : ''}`;
+}
+
+// Wünsche unter dem Zielpreis
+function wishHitsNotice() {
+  const hits = wishes().filter(wishHit);
+  if (!hits.length) return '';
+  const w = hits[0];
+  return `<div class="notice wish-notice">${icon.heart}<div><p>${hits.length === 1
+    ? `<b>${esc(w.name)}</b> ist unter deinem Zielpreis: ${esc(fmtMoney(value(w)))} statt höchstens ${esc(fmtMoney(wishTarget(w)))}.`
+    : `${hits.length} Karten auf deiner Wunschliste sind unter deinem Zielpreis.`}</p>
+    <a class="link-btn" href="${hits.length === 1 ? `#/wunsch/${esc(w.id)}` : '#/sammlung'}" ${hits.length === 1 ? '' : `data-act="open-wishes" data-game="${esc(gameOf(w))}"`}>Ansehen</a></div></div>`;
+}
+
+// Erinnerung an die Sicherung: Die Sammlung liegt nur auf diesem Gerät
+const DAY = 86400000;
+function backupDue() {
+  if (countOf(cards) < 3) return false;
+  const at = Date.parse(ls.get('karten.backupAt', '')) || 0;
+  const snooze = Date.parse(ls.get('karten.backupSnooze', '')) || 0;
+  if (Date.now() - snooze < 7 * DAY) return false;
+  const newest = cards.reduce((m, c) => (c.createdAt > m ? c.createdAt : m), '');
+  if (at && Date.parse(newest) <= at) return false; // seitdem nichts Neues
+  return !at || Date.now() - at > 14 * DAY;
+}
+function backupNotice() {
+  if (!backupDue()) return '';
+  const at = ls.get('karten.backupAt', '');
+  return `<div class="notice backup-notice">${icon.shield}<div><p>Deine ${plural(countOf(cards), 'Karte', 'Karten')} liegen nur auf diesem Gerät. ${at ? `Letzte Sicherung am ${esc(fmtDate(at))}.` : 'Du hast noch keine Sicherung.'} Entfernst du die App vom Home-Bildschirm, können die Daten weg sein.</p>
+    <div class="notice-btns"><button class="link-btn" type="button" data-act="export">Jetzt sichern</button><button class="link-btn quiet" type="button" data-act="backup-later">Später</button></div></div></div>`;
 }
 
 // ---------- Scannen
@@ -446,13 +562,22 @@ function assignDetail(card, d, finish) {
 
 // Erkannte (oder ausgewählte) Karte speichern. Beim Korrigieren wird dieselbe Karte überschrieben.
 async function saveScan(detail) {
-  const existing = scan.savedId ? byId(scan.savedId) : null;
-  const card = existing || { id: uuid(), createdAt: new Date().toISOString() };
-  card.ai = scan.ai ? { game: scan.ai.game, name: scan.ai.name, nameEn: scan.ai.nameEn, number: scan.ai.number, total: scan.ai.total, setCode: scan.ai.setCode, cardCode: scan.ai.cardCode, language: scan.ai.language } : null;
-  const game = detail?.game || scan.ai?.game || 'pokemon';
-  card.nameEn = scan.ai?.nameEn || card.nameEn || '';
+  const card = await storeScanResult(scan.ai, detail, scan.savedId);
+  scan.savedId = card.id;
+  scan.status = 'done';
+}
+
+// Gemeinsam für einzelnes Scannen und Stapel: aus KI-Ergebnis und Datenbank-Treffer eine Karte machen
+async function storeScanResult(ai, detail, existingId = null) {
+  const existing = existingId ? byId(existingId) : null;
+  const card = existing || { id: uuid(), createdAt: new Date().toISOString(), qty: 1 };
+  card.ai = ai ? { game: ai.game, name: ai.name, nameEn: ai.nameEn, number: ai.number, total: ai.total, setCode: ai.setCode, cardCode: ai.cardCode, language: ai.language } : null;
+  const game = detail?.game || ai?.game || 'pokemon';
+  card.nameEn = ai?.nameEn || card.nameEn || '';
+  // Zustand: Schätzung der KI, solange man ihn nicht selbst festgelegt hat
+  if (card.conditionBy !== 'user' && ai?.condition) Object.assign(card, { condition: ai.condition, conditionBy: 'ai', conditionNote: ai.conditionNote || '' });
   // Die Sprache, die die KI auf der Karte erkannt hat, wird mit der Karte gespeichert
-  const aiLang = TCG.LANGS.includes(scan.ai?.language) ? scan.ai.language : '';
+  const aiLang = TCG.LANGS.includes(ai?.language) ? ai.language : '';
   card.language = aiLang || card.language || detail?.lang || '';
   // Gefunden auf Englisch, die Karte ist aber z. B. deutsch: Namen und Set in ihrer Sprache holen
   if (detail && game === 'pokemon' && aiLang && detail.lang !== aiLang) {
@@ -460,18 +585,17 @@ async function saveScan(detail) {
     if (own) detail = own;
   }
   if (detail) {
-    assignDetail(card, detail, scan.ai?.finish);
+    assignDetail(card, detail, ai?.finish);
     applyPrice(card, { resetHistory: true });
   } else {
     Object.assign(card, {
-      game, tcgId: '', name: scan.ai?.name || 'Unbekannte Karte', setName: scan.ai?.setName || '', localId: '', setTotal: 0,
+      game, tcgId: '', name: ai?.name || 'Unbekannte Karte', setName: ai?.setName || '', localId: '', setTotal: 0,
       image: '', pricing: null, variantsDetailed: [], variants: {}, variant: 'normal', price: null, history: [], matched: false,
     });
   }
   await DB.putCard(card);
   await loadCards();
-  scan.savedId = card.id;
-  scan.status = 'done';
+  return byId(card.id) || card;
 }
 
 function viewScan() {
@@ -507,17 +631,21 @@ function viewScan() {
         <h1>${esc(c.name)}</h1>
         <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
         ${langOf(c) ? `<p class="set-line">Sprache: ${esc(langName(langOf(c)))} <button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}">Ändern</button></p>` : ''}
-        <span class="saved-chip">${icon.check}In der Sammlung gespeichert</span>
+        ${c.condition ? `<p class="set-line">Zustand${c.conditionBy === 'ai' ? ' (geschätzt)' : ''}: ${esc(conditionName(c.condition))} <button class="link-btn inline" type="button" data-act="condition" data-id="${esc(c.id)}">Ändern</button></p>` : ''}
+        <span class="saved-chip">${icon.check}${s.merged ? `Als weiteres Exemplar gezählt · jetzt ×${qtyOf(c)}` : 'In der Sammlung gespeichert'}</span>
       </div></div>
+      ${!s.merged && dupsOf(c).length ? `<div class="notice dup-notice">${icon.stack}<div><p>Diese Karte hast du schon${qtyOf(dupsOf(c)[0]) > 1 ? ` (×${qtyOf(dupsOf(c)[0])})` : ''}.</p>
+        <button class="link-btn" type="button" data-act="scan-merge">Als weiteres Exemplar zählen</button></div></div>` : ''}
       ${priceBlock(c)}
-      ${variantPills(c, 'scan-variant')}
+      ${s.merged ? '' : variantPills(c, 'scan-variant')}
       <div class="btn-col">
         <button class="btn primary block" type="button" data-act="camera">${icon.scan}Nächste Karte scannen</button>
         <div class="btn-row">
           <a class="btn outline" href="#/karte/${esc(c.id)}">Karte ansehen</a>
-          <button class="btn outline" type="button" data-act="scan-wrong">Falsche Karte?</button>
+          ${s.merged ? '' : '<button class="btn outline" type="button" data-act="scan-wrong">Falsche Karte?</button>'}
         </div>
-        <button class="link-btn danger" type="button" data-act="scan-remove">Doch nicht speichern</button>
+        ${!s.merged && c.matched ? `<button class="link-btn quiet" type="button" data-act="scan-wish">${icon.heart}Lieber auf die Wunschliste</button>` : ''}
+        <button class="link-btn danger" type="button" data-act="scan-remove">${s.merged ? 'Doch nicht mitzählen' : 'Doch nicht speichern'}</button>
       </div>`;
   }
 
@@ -534,7 +662,7 @@ function viewScan() {
 
   // notcard, nomatch, error
   const texts = {
-    notcard: ['Keine Karte erkannt', s.ai?.problem || 'Auf dem Foto war keine Pokémon-Karte zu erkennen. Leg die Karte flach hin und fotografier sie von oben.'],
+    notcard: ['Keine Karte erkannt', s.ai?.problem || 'Auf dem Foto war keine Pokémon-, One-Piece- oder Yu-Gi-Oh!-Karte zu erkennen. Leg die Karte flach hin und fotografier sie von oben.'],
     nomatch: ['Karte nicht gefunden', `${read ? `Gelesen: ${read}. ` : ''}${s.ai?.problem ? `${s.ai.problem} ` : ''}In der Kartendatenbank gibt es dazu keinen Treffer. Such sie selbst oder fotografier sie noch einmal.`],
     error: ['Das hat nicht geklappt', s.error || ''],
   }[s.status] || ['Das hat nicht geklappt', ''];
@@ -623,7 +751,7 @@ let query = '';
 // Ansicht der Sammlung: alle Karten, Sets oder Alben (früher war „Set“ eine Sortierung)
 function collView() {
   const v = ls.get('karten.view', '');
-  if (v === 'all' || v === 'sets' || v === 'albums' || v === 'kurse') return v;
+  if (v === 'all' || v === 'sets' || v === 'albums' || v === 'kurse' || v === 'wishes') return v;
   return prefs.sort === 'set' ? 'sets' : 'all';
 }
 function setCollView(v) {
@@ -654,9 +782,30 @@ function filterCards(list, q) {
 const gameCards = (game = prefs.game) => cards.filter((c) => gameOf(c) === game);
 
 function gridHtml() {
+  if (prefs.sort === 'dups') return dupsHtml();
   const list = sortCards(filterCards(gameCards(), query), prefs.sort);
   if (!list.length) return `<p class="muted">Keine Karte passt zu „${esc(query)}“.</p>`;
   return `<div class="card-grid">${list.map(tile).join('')}</div>`;
+}
+
+// Doppelte zum Tauschen: Karten mit mehr als einem Exemplar, dazu einzeln doppelt Eingetragene
+function dupsHtml() {
+  const multi = filterCards(gameCards(), query).filter((c) => qtyOf(c) > 1).sort((a, b) => qtyOf(b) - qtyOf(a) || (value(b) ?? -1) - (value(a) ?? -1));
+  const groups = dupGroups();
+  const spare = multi.reduce((n, c) => n + qtyOf(c) - 1, 0);
+  const spareValue = multi.reduce((v, c) => v + (value(c) || 0) * (qtyOf(c) - 1), 0);
+  let out = '';
+  if (groups.length) {
+    out += `<div class="notice dup-notice">${icon.stack}<div><p>${plural(groups.length, 'Karte ist', 'Karten sind')} mehrmals einzeln eingetragen. Zusammengeführt zählen sie als Exemplare einer Karte.</p>
+      <button class="link-btn" type="button" data-act="merge-all">Alle zusammenführen</button></div></div>
+      <div class="card-grid dup-grid">${groups.map((g) => tile(g[0]).replace('</a>', `<span class="tile-dup">${g.length}× eingetragen</span></a>`)).join('')}</div>`;
+  }
+  if (multi.length) {
+    out += `<p class="muted small dup-sum">${plural(spare, 'Karte', 'Karten')} übrig zum Tauschen${prefs.hideValue || !spareValue ? '' : ` · ${esc(fmtMoney(spareValue))}`}</p>
+      <div class="card-grid">${multi.map(tile).join('')}</div>`;
+  }
+  if (!out) out = '<div class="empty album-empty"><p>Keine doppelten Karten. Hast du eine Karte mehrmals, stell auf ihrer Seite unter „Meine Karte“ die Anzahl ein.</p></div>';
+  return out;
 }
 
 // Sets aus den Karten bilden: Schlüssel, Name, Karten, wie viele verschiedene Nummern
@@ -697,7 +846,7 @@ function setsHtml() {
     `#/set/${encodeURIComponent(g.key)}`,
     g.name,
     [...g.cards].sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1)),
-    `${plural(g.cards.length, 'Karte', 'Karten')}${g.total ? ` · ${g.unique} von ${g.total}` : ''}${valuePart(g.cards)}`,
+    `${plural(countOf(g.cards), 'Karte', 'Karten')}${g.total ? ` · ${g.unique} von ${g.total}` : ''}${valuePart(g.cards)}`,
   )).join('')}</div>`;
 }
 
@@ -727,7 +876,7 @@ function albumsHtml() {
   return `<button class="btn outline block" type="button" data-act="album-new">${icon.plus}Neues Album</button>
     ${list.length ? `<div class="group-list">${list.map((a) => {
       const items = albumCards(a);
-      return groupRow(`#/album/${encodeURIComponent(a.id)}`, a.name, items, `${plural(items.length, 'Karte', 'Karten')}${items.length ? valuePart(items) : ''}`);
+      return groupRow(`#/album/${encodeURIComponent(a.id)}`, a.name, items, `${plural(countOf(items), 'Karte', 'Karten')}${items.length ? valuePart(items) : ''}`);
     }).join('')}</div>`
     : `<div class="empty album-empty"><p>Leg eigene Alben an, z. B. „Tauschordner“, „Lieblings-Holos“ oder „Für Max“. Eine Karte kann in mehreren Alben stecken.</p></div>`}`;
 }
@@ -738,27 +887,30 @@ function viewCollection() {
   const gname = Games.gameName(prefs.game);
   const hero = `<header class="page-hero"><div>
       <h1 class="display">Sammlung</h1>
-      <p class="hero-sub">${own.length ? `${plural(own.length, 'Karte', 'Karten')} · ${valueToggle(own)}` : cards.length ? `Noch keine ${esc(gname)}-Karten` : 'Hier landen deine gescannten Karten.'}</p>
+      <p class="hero-sub">${own.length ? `${plural(countOf(own), 'Karte', 'Karten')} · ${valueToggle(own)}` : cards.length ? `Noch keine ${esc(gname)}-Karten` : 'Hier landen deine gescannten Karten.'}</p>
     </div>
     ${cards.length ? `<div class="hero-actions"><button class="round-btn ${refreshing ? 'spin' : ''}" type="button" data-act="refresh" aria-label="Preise aktualisieren">${icon.refresh}</button></div>` : ''}
   </header>
   <div class="game-tabs" role="group" aria-label="Spiel">${Games.GAMES.map((g) => {
-    const n = gameCards(g.id).length;
+    const n = countOf(gameCards(g.id));
     return `<button class="game-tab" type="button" data-act="set-game" data-game="${g.id}" aria-pressed="${g.id === prefs.game}"><span>${esc(g.name)}</span><span class="n">${n}</span></button>`;
   }).join('')}</div>`;
-  if (!own.length) {
+  const view = own.length ? collView() : collView() === 'wishes' ? 'wishes' : '';
+  const nWish = gameWishes().length;
+  if (!view) {
     return `${hero}<div class="empty"><div class="ghost-card">${icon.plus}</div>
       <h2>Noch keine ${esc(gname)}-Karten</h2><p>Scann eine ${esc(gname)}-Karte, die App erkennt das Spiel selbst. Oder trag eine ohne Foto ein.</p>
       <button class="btn primary" type="button" data-act="camera">${icon.scan}Karte scannen</button>
-      <button class="link-btn" type="button" data-act="search-new">${icon.search}Ohne Foto suchen</button></div>`;
+      <button class="link-btn" type="button" data-act="search-new">${icon.search}Ohne Foto suchen</button>
+      <button class="link-btn" type="button" data-act="coll-view" data-view="wishes">${icon.heart}Wunschliste${nWish ? ` (${nWish})` : ''}</button></div>`;
   }
-  const view = collView();
-  const views = [['all', 'Alle Karten'], ['sets', 'Sets'], ['albums', 'Alben'], ['kurse', 'Kurse']];
-  const sorts = [['new', 'Neueste'], ['value', 'Wert'], ['name', 'Name']];
+  const views = [['all', 'Alle'], ['sets', 'Sets'], ['albums', 'Alben'], ['kurse', 'Kurse'], ['wishes', `Wünsche${nWish ? ` <span class="n">${nWish}</span>` : ''}`]];
+  const sorts = [['new', 'Neueste'], ['value', 'Wert'], ['name', 'Name'], ['dups', 'Doppelte']];
   let body;
   if (view === 'sets') body = setsHtml();
   else if (view === 'albums') body = albumsHtml();
   else if (view === 'kurse') body = moversHtml();
+  else if (view === 'wishes') body = wishesHtml();
   else {
     body = `${cards.length > 5 ? `<label class="search"><span class="visually-hidden">In der Sammlung suchen</span>${icon.search}<input id="coll-search" type="search" placeholder="Name, Set oder Nummer" value="${esc(query)}" autocomplete="off"></label>` : ''}
       <div class="pills sort-pills" role="group" aria-label="Sortieren">${sorts.map(([k, l]) => `<button class="pill" type="button" data-act="sort" data-sort="${k}" aria-pressed="${prefs.sort === k}">${l}</button>`).join('')}</div>
@@ -767,7 +919,7 @@ function viewCollection() {
   return `${hero}
     <div class="utabs" role="group" aria-label="Ansicht">${views.map(([k, l]) => `<button type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</div>
     ${body}
-    ${view === 'kurse' ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
+    ${view === 'kurse' || (view === 'wishes' && !nWish) ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
       <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`}`;
 }
 
@@ -783,7 +935,7 @@ function viewSet(key) {
     <header class="page-hero"><div>
       <p class="eyebrow">Set</p>
       <h1 class="display">${esc(g.name)}</h1>
-      <p class="hero-sub">${plural(g.cards.length, 'Karte', 'Karten')}${valuePart(g.cards)}</p>
+      <p class="hero-sub">${plural(countOf(g.cards), 'Karte', 'Karten')}${valuePart(g.cards)}</p>
     </div></header>
     ${g.total ? `<div class="progress"><div class="progress-text"><b>${g.unique} von ${g.total}</b> Karten des Sets gesammelt</div>
       <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${g.total}" aria-valuenow="${g.unique}" aria-label="Fortschritt im Set"><span style="width:${pct}%"></span></div></div>` : ''}
@@ -801,7 +953,7 @@ function viewAlbum(id) {
     <header class="page-hero"><div>
       <p class="eyebrow">Album</p>
       <h1 class="display">${esc(a.name)}</h1>
-      <p class="hero-sub">${plural(items.length, 'Karte', 'Karten')}${items.length ? valuePart(items) : ''}</p>
+      <p class="hero-sub">${plural(countOf(items), 'Karte', 'Karten')}${items.length ? valuePart(items) : ''}</p>
     </div></header>
     <button class="btn ghost block" type="button" data-act="album-pick" data-id="${esc(a.id)}">${icon.plus}Karten auswählen</button>
     ${items.length ? `<div class="card-grid album-grid">${items.map(tile).join('')}</div>`
@@ -911,6 +1063,294 @@ function openCardAlbumsSheet(cardId) {
   document.getElementById('sheet').addEventListener('close', () => render(), { once: true });
 }
 
+// ---------- Wunschliste (Karten, die man noch sucht; Preise werden mit aktualisiert)
+
+function wishes() {
+  try {
+    const list = JSON.parse(ls.get('karten.wishlist', '[]'));
+    return Array.isArray(list) ? list.filter((w) => w && w.id) : [];
+  } catch { return []; }
+}
+function saveWishes(list) { ls.set('karten.wishlist', list.length ? JSON.stringify(list) : ''); }
+const wishById = (id) => wishes().find((w) => w.id === id);
+function updateWish(id, fn) {
+  const list = wishes();
+  const w = list.find((x) => x.id === id);
+  if (!w) return null;
+  fn(w);
+  saveWishes(list);
+  return w;
+}
+const wishTarget = (w) => (Number.isFinite(w?.target) && w.target > 0 ? w.target : null);
+const wishHit = (w) => { const v = value(w); const t = wishTarget(w); return v != null && t != null && v <= t + 0.004; };
+const gameWishes = (game = prefs.game) => wishes().filter((w) => gameOf(w) === game);
+
+function wishTile(w) {
+  const m = priceChange(w, 'scan');
+  const dir = m && Math.abs(m.pct) >= 0.0005 ? (m.pct > 0 ? 'up' : 'down') : '';
+  return `<a class="tile" href="#/wunsch/${esc(w.id)}"><span class="tile-img">${cardImg(thumbSrc(w))}${wishHit(w) ? '<span class="tile-qty hit">Ziel erreicht</span>' : ''}</span>
+    <span class="tile-name">${esc(w.name || 'Unbekannte Karte')}</span>
+    <span class="tile-price">${priceShort(w)}${dir ? ` <span class="tile-move ${dir}" title="Seit du sie dir wünschst"><span aria-hidden="true">${dir === 'up' ? '▲' : '▼'}</span>${esc(fmtPct(Math.abs(m.pct)).replace('+', ''))}<span class="visually-hidden"> ${dir === 'up' ? 'teurer' : 'günstiger'} seit du sie dir wünschst</span></span>` : ''}</span></a>`;
+}
+
+function wishesHtml() {
+  const list = gameWishes();
+  const hits = list.filter(wishHit);
+  return `<button class="btn outline block" type="button" data-act="wish-add">${icon.plus}Karte auf die Wunschliste</button>
+    ${list.length ? `${hits.length ? `<p class="muted small wish-hits">${icon.heart}${plural(hits.length, 'Karte ist', 'Karten sind')} unter deinem Zielpreis.</p>` : ''}
+      <div class="card-grid wish-grid">${list.map(wishTile).join('')}</div>
+      <p class="muted small" style="margin-top:16px">Die Preise werden zusammen mit deiner Sammlung aktualisiert. Leg auf der Karte einen Zielpreis fest, dann sagt dir die App, wenn sie darunter fällt.</p>`
+    : `<div class="empty album-empty"><p>Hier sammelst du Karten, die du noch suchst. Die App beobachtet ihren Preis und sagt dir, wenn eine günstiger wird.</p></div>`}`;
+}
+
+async function addWish(d) {
+  const w = { id: `w-${uuid()}`, wish: true, createdAt: new Date().toISOString(), language: d.lang || '', target: null };
+  assignDetail(w, d);
+  applyPrice(w, { resetHistory: true });
+  const dup = wishes().find((x) => dupKey(x) && dupKey(x) === dupKey(w));
+  if (dup) { location.hash = `#/wunsch/${dup.id}`; toast('Die Karte steht schon auf deiner Wunschliste'); return; }
+  saveWishes([...wishes(), w]);
+  prefs.game = gameOf(w);
+  location.hash = `#/wunsch/${w.id}`;
+  toast('Auf der Wunschliste');
+}
+
+function viewWish(id) {
+  const w = wishById(id);
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button></div>`;
+  if (!w) return `${top}<div class="empty"><h2>Nicht mehr auf der Wunschliste</h2><p>Vielleicht hast du sie schon in die Sammlung übernommen.</p></div>`;
+  document.title = `${w.name} · Wunschliste · Cultor TCG`;
+  const src = photoSrc(w);
+  const t = wishTarget(w);
+  const v = value(w);
+  const owned = cards.filter((c) => dupKey(c) && dupKey(c) === dupKey(w));
+  return `${top}
+    <div class="detail-photo">${src.length ? `<button type="button" data-act="zoom" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, w.name)}</button>` : cardImg('', w.name)}</div>
+    <p class="eyebrow wish-eyebrow">${icon.heart}Wunschliste</p>
+    <h1 class="detail-title">${esc(w.name)}</h1>
+    <p class="detail-sub">${esc([w.setName, numberLabel(w), w.rarity].filter(Boolean).join(' · '))}</p>
+    ${owned.length ? `<p class="muted small">Davon hast du schon ${plural(countOf(owned), 'Exemplar', 'Exemplare')} in der Sammlung.</p>` : ''}
+    ${priceBlock(w)}
+    ${variantPills(w, 'wish-variant')}
+    <div class="set-list mine">
+      <button class="set-row" type="button" data-act="wish-target"><span class="k">${icon.tag}Zielpreis</span>
+        <span class="v">${t != null ? `${esc(fmtMoney(t))}${wishHit(w) ? '<span class="ai-chip hit">erreicht</span>' : v != null ? ` · noch ${esc(fmtMoney(v - t))} drüber` : ''}` : 'Festlegen'}${icon.chevron}</span></button>
+    </div>
+    ${priceHistoryBlock(w, { since: 'Seit du sie dir wünschst', start: 'Der Verlauf beginnt am' })}
+    <div class="btn-col">
+      <button class="btn primary block" type="button" data-act="wish-own">${icon.check}Hab ich jetzt · in die Sammlung</button>
+      ${w.tcgId ? `<button class="btn outline block" type="button" data-act="wish-refresh">${icon.refresh}Preis aktualisieren</button>` : ''}
+      <a class="btn outline block" href="${esc(gameOf(w) === 'pokemon' ? TCG.cardmarketUrl(w) : Games.cardmarketSearch(gameOf(w), w.nameEn || w.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      <button class="link-btn danger" type="button" data-act="wish-remove">${icon.trash}Von der Wunschliste nehmen</button>
+    </div>`;
+}
+
+function openWishTargetSheet(id) {
+  const w = wishById(id);
+  if (!w) return;
+  const t = wishTarget(w);
+  const v = value(w);
+  openSheet(`
+    <h2 class="sheet-title">Zielpreis</h2>
+    <p class="sheet-sub">Fällt der Preis auf diesen Betrag oder darunter, zeigt dir die App das nach dem Aktualisieren an.${v != null ? ` Gerade: ${esc(fmtMoney(v))}.` : ''}</p>
+    <label class="field"><span>Höchstens</span><input name="price" inputmode="decimal" autocomplete="off" placeholder="${v != null ? esc((Math.floor(v * 0.9 * 100) / 100).toLocaleString('de-DE', { minimumFractionDigits: 2 })) : 'z. B. 20,00'}" value="${t != null ? esc(t.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : ''}"></label>
+    <p class="form-error" data-err></p>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>
+    ${t != null ? '<button class="link-btn danger" type="button" data-remove>Zielpreis entfernen</button>' : ''}`, (form) => {
+    form.price.focus();
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const n = parseEuro(form.price.value);
+      if (!n) { form.querySelector('[data-err]').textContent = 'Gib einen Betrag ein, z. B. 20,00.'; return; }
+      updateWish(id, (x) => { x.target = n; x.hitAt = ''; });
+      closeSheet();
+      render();
+      if (wishHit(wishById(id))) toast('Der Preis liegt schon jetzt unter deinem Ziel');
+    });
+    form.querySelector('[data-remove]')?.addEventListener('click', () => { updateWish(id, (x) => { x.target = null; x.hitAt = ''; }); closeSheet(); render(); });
+  });
+}
+
+async function wishToCollection(id) {
+  const w = wishById(id);
+  if (!w) return;
+  const { wish, target, hitAt, ...rest } = w;
+  const card = { ...rest, id: uuid(), createdAt: new Date().toISOString(), qty: 1 };
+  applyPrice(card, { resetHistory: true });
+  await DB.putCard(card);
+  saveWishes(wishes().filter((x) => x.id !== id));
+  await loadCards();
+  location.hash = `#/karte/${card.id}`;
+  toast('In der Sammlung. Trag gern noch den Kaufpreis ein.');
+}
+
+// ---------- Stapel: mehrere Karten nacheinander scannen
+
+let batch = null; // { items: [...], running }
+function addToBatch(files) {
+  if (!AI.hasKey()) { openKeySheet(() => addToBatch(files)); return; }
+  if (!batch) batch = { items: [], running: false };
+  for (const file of files) batch.items.push({ id: uuid(), file, url: URL.createObjectURL(file), status: 'wait', ai: null, candidates: [], cardId: '', error: '' });
+  if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
+  else render();
+  runBatch();
+}
+const batchAlive = (b) => batch === b;
+function renderBatch() { if (parseRoute().page === 'stapel') render(); }
+
+async function runBatch() {
+  const b = batch;
+  if (!b || b.running) return;
+  b.running = true;
+  let it;
+  while (batchAlive(b) && (it = b.items.find((x) => x.status === 'wait'))) {
+    await processBatchItem(b, it);
+    renderBatch();
+  }
+  b.running = false;
+  renderBatch();
+}
+
+// Gefundene Karte speichern; gibt es sie schon, zählt sie als weiteres Exemplar
+async function saveBatchItem(it, detail) {
+  const card = await storeScanResult(it.ai, detail, null);
+  const dups = detail ? dupsOf(card) : [];
+  if (dups.length) {
+    const target = await mergeCards(dups[0], [card]);
+    Object.assign(it, { cardId: target.id, merged: true });
+  } else Object.assign(it, { cardId: card.id, merged: false });
+  it.status = 'done';
+}
+
+async function processBatchItem(b, it) {
+  try {
+    it.status = 'reading';
+    renderBatch();
+    if (!it.aiBlob) it.aiBlob = await Img.prepareForAi(it.file);
+    if (!it.ai) {
+      const { card: ai } = await AI.identifyCard(it.aiBlob);
+      it.ai = ai;
+    }
+    if (!batchAlive(b)) return;
+    if (!it.ai.isCard) { it.status = 'notcard'; return; }
+    it.status = 'matching';
+    renderBatch();
+    const game = it.ai.game || 'pokemon';
+    const { best, candidates } = game === 'onepiece' ? await Games.findOnePiece(it.ai)
+      : game === 'yugioh' ? await Games.findYugioh(it.ai)
+        : await TCG.findCard(it.ai, prefs.lang);
+    if (!batchAlive(b)) return;
+    it.candidates = candidates;
+    if (best) await saveBatchItem(it, best);
+    else it.status = candidates.length ? 'choose' : 'nomatch';
+  } catch (ex) {
+    console.error(ex);
+    it.status = 'error';
+    it.error = ex.message || 'Unbekannter Fehler';
+  }
+}
+
+function batchRow(it) {
+  const c = it.cardId ? byId(it.cardId) : null;
+  const read = it.ai ? [it.ai.name, it.ai.cardCode || [it.ai.number, it.ai.total].filter(Boolean).join('/')].filter(Boolean).join(' · ') : '';
+  let title;
+  let sub;
+  let actions = '';
+  if (it.status === 'wait') { title = 'Wartet …'; sub = ''; }
+  else if (it.status === 'reading') { title = 'Wird erkannt …'; sub = ''; }
+  else if (it.status === 'matching') { title = it.ai?.name || 'Wird gesucht …'; sub = 'Preis wird gesucht …'; }
+  else if (it.status === 'done' && c) {
+    title = c.name;
+    sub = [c.setName, numberLabel(c)].filter(Boolean).join(' · ');
+    actions = `<span class="b-price">${c.price ? esc(fmtPrice(c.price.value, c.price.currency)) : 'Kein Preis'}</span>`;
+  } else if (it.status === 'done') { title = 'Entfernt'; sub = ''; }
+  else if (it.status === 'choose') {
+    title = it.ai?.name || 'Mehrere Treffer';
+    sub = it.ai?.game === 'onepiece' ? 'Welche Version? Bitte auswählen.' : 'Mehrere Karten passen.';
+    actions = `<button class="btn ghost small" type="button" data-act="b-choose" data-id="${esc(it.id)}">Auswählen</button>`;
+  } else {
+    title = { notcard: 'Keine Karte erkannt', nomatch: 'Nicht gefunden', error: 'Fehler' }[it.status] || 'Fehler';
+    sub = it.status === 'error' ? it.error : it.status === 'nomatch' ? `${read ? `Gelesen: ${read}` : ''}` : (it.ai?.problem || '');
+    actions = `${it.status === 'error' ? `<button class="btn ghost small" type="button" data-act="b-retry" data-id="${esc(it.id)}">Nochmal</button>` : ''}
+      ${it.status !== 'notcard' ? `<button class="btn ghost small" type="button" data-act="b-search" data-id="${esc(it.id)}">Suchen</button>` : ''}`;
+  }
+  const busy = it.status === 'reading' || it.status === 'matching';
+  const note = it.status === 'done' && c ? [it.merged ? `Weiteres Exemplar · jetzt ×${qtyOf(c)}` : '', c.condition ? `Zustand ${conditionName(c.condition)}${c.conditionBy === 'ai' ? ' (geschätzt)' : ''}` : ''].filter(Boolean).join(' · ') : '';
+  const inner = `<span class="b-thumb ${busy ? 'busy' : ''}">${cardImg(c ? thumbSrc(c) : it.url, '')}</span>
+    <span class="b-info"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}${note ? `<span class="b-note">${esc(note)}</span>` : ''}</span>`;
+  return `<li class="b-row b-${it.status}">
+    ${it.status === 'done' && c ? `<a class="b-main" href="#/karte/${esc(c.id)}">${inner}</a>` : `<span class="b-main">${inner}</span>`}
+    <span class="b-actions">${actions}${it.status !== 'reading' && it.status !== 'matching' && !(it.status === 'done' && !c) ? `<button class="icon-btn" type="button" data-act="b-remove" data-id="${esc(it.id)}" aria-label="${it.status === 'done' ? 'Wieder aus der Sammlung nehmen' : 'Foto verwerfen'}">${icon.close}</button>` : ''}</span>
+  </li>`;
+}
+
+function viewBatch() {
+  document.title = 'Stapel scannen · Cultor TCG';
+  const items = batch?.items || [];
+  const done = items.filter((x) => x.status === 'done' && x.cardId && byId(x.cardId));
+  const open = items.filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length;
+  const todo = items.filter((x) => ['choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length;
+  const sum = done.reduce((s2, x) => s2 + (value(byId(x.cardId)) || 0), 0);
+  const errors = items.filter((x) => x.status === 'error').length;
+  return `
+    <div class="top-bar"><button class="glass-btn" type="button" data-act="b-close" aria-label="Schließen">${icon.close}</button></div>
+    <header class="page-hero"><div>
+      <p class="eyebrow">Mehrere Karten</p>
+      <h1 class="display">Stapel</h1>
+      <p class="hero-sub">${items.length ? `${done.length} von ${items.length} gespeichert${open ? ` · ${open} in Arbeit` : ''}${done.length && !prefs.hideValue ? ` · ${esc(fmtMoney(sum))}` : ''}` : 'Fotografier die Karten nacheinander oder wähl mehrere Fotos auf einmal aus. Die App erkennt sie im Hintergrund.'}</p>
+    </div></header>
+    <div class="btn-row batch-add">
+      <button class="btn primary" type="button" data-act="camera">${icon.scan}Foto machen</button>
+      <button class="btn outline" type="button" data-act="batch-pick">${icon.image}Fotos wählen</button>
+    </div>
+    ${items.length ? `<ol class="b-list">${[...items].reverse().map(batchRow).join('')}</ol>` : `<div class="empty album-empty"><p>Tipp: Leg die Karten einzeln auf einen ruhigen Untergrund. Die Karten werden nacheinander erkannt, du kannst währenddessen schon das nächste Foto machen.</p></div>`}
+    ${todo ? `<p class="muted small" style="margin-top:12px">${plural(todo, 'Foto braucht', 'Fotos brauchen')} noch deine Hilfe.</p>` : ''}
+    ${errors > 1 ? `<button class="link-btn" type="button" data-act="b-retry-all">${icon.refresh}Alle Fehler nochmal versuchen</button>` : ''}
+    ${items.length ? `<div class="btn-col"><button class="btn ${open ? 'outline' : 'primary'} block" type="button" data-act="b-close">${open ? 'Beenden' : 'Fertig'}</button></div>` : ''}`;
+}
+
+function openBatchChoice(it) {
+  openSheet(`
+    <h2 class="sheet-title">${it.ai?.game === 'onepiece' ? 'Welche Version ist es?' : 'Welche ist es?'}</h2>
+    <p class="sheet-sub">${esc([it.ai?.name, it.ai?.cardCode || [it.ai?.number, it.ai?.total].filter(Boolean).join('/')].filter(Boolean).join(' · '))}</p>
+    <div class="choice-grid">${it.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'pick', k)).join('')}</div>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-search>${icon.search}Selbst suchen</button><button class="btn outline" type="button" data-plain>Ohne Preis speichern</button></div>`, (form) => {
+    form.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-act="pick"]');
+      if (b) {
+        e.preventDefault();
+        b.disabled = true;
+        try { await saveBatchItem(it, it.candidates[Number(b.dataset.idx)]); closeSheet(); renderBatch(); } catch (ex) { b.disabled = false; toast(ex.message); }
+        return;
+      }
+      if (e.target.closest('[data-search]')) { e.preventDefault(); closeSheet(); setTimeout(() => openBatchSearch(it), 60); }
+      if (e.target.closest('[data-plain]')) { e.preventDefault(); await saveBatchItem(it, null); closeSheet(); renderBatch(); }
+    });
+  });
+}
+function openBatchSearch(it) {
+  openSearchSheet({
+    title: 'Welche Karte ist es?',
+    game: it.ai?.game || prefs.game,
+    prefill: it.ai?.cardCode || [it.ai?.name, it.ai?.number && it.ai.total ? `${it.ai.number}/${it.ai.total}` : it.ai?.number].filter(Boolean).join(' '),
+    onPick: async (d) => { await saveBatchItem(it, d); renderBatch(); },
+  });
+}
+async function removeBatchItem(it) {
+  const c = it.cardId ? byId(it.cardId) : null;
+  if (c && it.merged && qtyOf(c) > 1) {
+    c.qty = qtyOf(c) - 1;
+    await DB.putCard(c);
+    await loadCards();
+  } else if (c) await removeCard(c.id, { undo: false });
+  if (it.url) URL.revokeObjectURL(it.url);
+  batch.items = batch.items.filter((x) => x !== it);
+}
+function closeBatch() {
+  for (const it of batch?.items || []) if (it.url) URL.revokeObjectURL(it.url);
+  batch = null;
+}
+
 // Alle Preise neu laden (höchstens 4 Anfragen gleichzeitig)
 let refreshing = false;
 // Neuen Preis einer Karte holen, je nach Spiel aus der passenden Datenbank
@@ -932,7 +1372,8 @@ async function fetchFresh(c) {
 async function refreshPrices({ silent = false } = {}) {
   if (refreshing) return;
   Games.refreshFx();
-  const list = cards.filter((c) => c.tcgId);
+  const wl = wishes().filter((w) => w.tcgId);
+  const list = [...cards.filter((c) => c.tcgId), ...wl];
   if (!list.length) return;
   refreshing = true;
   if (!silent) render();
@@ -943,12 +1384,22 @@ async function refreshPrices({ silent = false } = {}) {
     while (queue.length) {
       const c = queue.shift();
       try {
-        if (await fetchFresh(c)) await DB.putCard(c);
+        if (await fetchFresh(c) && !c.wish) await DB.putCard(c);
       } catch { failed += 1; }
       done += 1;
     }
   };
   await Promise.all([worker(), worker(), worker(), worker()]);
+  // Wunschliste: neue Preise übernehmen (ohne zwischendurch geänderte Zielpreise zu überschreiben)
+  const fresh = new Map(wl.map((w) => [w.id, w]));
+  const hitsNow = [];
+  saveWishes(wishes().map((w) => {
+    const f = fresh.get(w.id);
+    if (!f) return w;
+    const next = { ...w, pricing: f.pricing, variantsDetailed: f.variantsDetailed, priceData: f.priceData, price: f.price, priceAt: f.priceAt, history: f.history, prev: f.prev };
+    if (wishHit(next)) { if (!next.hitAt) { next.hitAt = new Date().toISOString(); hitsNow.push(next); } } else next.hitAt = '';
+    return next;
+  }));
   refreshing = false;
   if (failed < done) prefs.pricesAt = new Date().toISOString();
   await loadCards();
@@ -957,7 +1408,11 @@ async function refreshPrices({ silent = false } = {}) {
     const moves = cards.map((c) => priceChange(c, 'last')).filter(Boolean);
     const up = moves.filter((m) => m.diff >= 0.005).length;
     const down = moves.filter((m) => m.diff <= -0.005).length;
-    const msg = failed ? `${done - failed} von ${done} Preisen aktualisiert.` : `Alle Preise aktuell: ${up} gestiegen, ${down} gefallen.`;
+    let msg = failed ? `${done - failed} von ${done} Preisen aktualisiert.` : `Alle Preise aktuell: ${up} gestiegen, ${down} gefallen.`;
+    if (hitsNow.length) {
+      toast(hitsNow.length === 1 ? `Wunschliste: ${hitsNow[0].name} ist jetzt unter deinem Zielpreis.` : `Wunschliste: ${hitsNow.length} Karten sind jetzt unter deinem Zielpreis.`, { label: 'Ansehen', run: () => { location.hash = hitsNow.length === 1 ? `#/wunsch/${hitsNow[0].id}` : '#/sammlung'; if (hitsNow.length > 1) { prefs.game = gameOf(hitsNow[0]); setCollView('wishes'); render(); } } }, 8000);
+      return;
+    }
     toast(msg, collView() === 'kurse' && parseRoute().page === 'sammlung' ? null : { label: 'Kurse', run: () => { setCollView('kurse'); movePeriod = 'last'; location.hash = '#/sammlung'; render(); } }, 6000);
   }
 }
@@ -1023,8 +1478,8 @@ function moversHtml() {
   const down = rows.filter((x) => x.m.pct <= -0.0005).sort((a, b) => a.m.pct - b.m.pct);
   const flat = rows.length - up.length - down.length;
   const missing = own.length - rows.length;
-  const from = rows.reduce((s, x) => s + Games.toEur(x.m.from, x.m.currency), 0);
-  const to = rows.reduce((s, x) => s + Games.toEur(x.m.to, x.m.currency), 0);
+  const from = rows.reduce((s, x) => s + Games.toEur(x.m.from, x.m.currency) * qtyOf(x.c), 0);
+  const to = rows.reduce((s, x) => s + Games.toEur(x.m.to, x.m.currency) * qtyOf(x.c), 0);
   const total = from ? { from, to, diff: to - from, pct: (to - from) / from, currency: 'EUR' } : null;
   const stand = prefs.pricesAt ? new Date(prefs.pricesAt).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
   return `
@@ -1037,6 +1492,7 @@ function moversHtml() {
       <span class="muted small">Deine Sammlung</span>
       <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(total.diff, 'EUR'))}</span>`}${movePill(total)}</div>
     </div>` : ''}
+    ${buyTotalHtml(own)}
     <p class="muted small move-note">${esc(periodNote(movePeriod))}${prefs.game !== 'pokemon' && (movePeriod === '7' || movePeriod === '30') ? ' Für One Piece und Yu-Gi-Oh! gibt es keine Durchschnittspreise, dort klappen nur „Seit letztem Mal“ und „Seit Scan“.' : ''}</p>
     ${!rows.length ? `<div class="empty album-empty"><p>${movePeriod === 'last' ? 'Noch kein Vergleich möglich. Tipp auf „Kurse aktualisieren“, dann siehst du hier, was sich seitdem getan hat.' : movePeriod === 'scan' ? 'Noch kein Vergleich möglich. Ab dem nächsten Tag, an dem du aktualisierst, siehst du hier die Entwicklung seit dem Scan.' : 'Für deine Karten gibt es noch keine Cardmarket-Durchschnitte.'}</p></div>` : ''}
     ${up.length ? `<h2 class="sub-title">Gestiegen <span class="count">${up.length}</span></h2><div class="mover-list">${up.map((x) => moverRow(x.c, x.m)).join('')}</div>` : ''}
@@ -1044,9 +1500,106 @@ function moversHtml() {
     ${flat || missing ? `<p class="muted small" style="margin-top:14px">${[flat ? `${plural(flat, 'Karte', 'Karten')} unverändert` : '', missing ? `${plural(missing, 'Karte', 'Karten')} ohne Vergleichswert` : ''].filter(Boolean).join(', ')}.</p>` : ''}`;
 }
 
+// Gewinn oder Verlust seit dem Kauf, für alle Karten mit Kaufpreis
+function buyTotalHtml(list) {
+  const g = list.map(gainOf).filter(Boolean);
+  if (!g.length) return '';
+  const invest = g.reduce((s2, x) => s2 + x.invest, 0);
+  const now = g.reduce((s2, x) => s2 + x.now, 0);
+  const m = { pct: invest > 0 ? (now - invest) / invest : 0 };
+  return `<div class="move-total buy-total">
+    <span class="muted small">Seit dem Kauf · ${plural(g.length, 'Karte', 'Karten')} mit Kaufpreis</span>
+    <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(now - invest, 'EUR'))}</span>`}${invest > 0 ? movePill(m) : ''}</div>
+    ${prefs.hideValue ? '' : `<span class="muted small">Gekauft für ${esc(fmtMoney(invest))}, heute ${esc(fmtMoney(now))} wert</span>`}
+  </div>`;
+}
+
+// ---------- Meine Karte: Anzahl, Zustand, Kaufpreis, Gewinn
+
+function mineBlock(c) {
+  const n = qtyOf(c);
+  const g = gainOf(c);
+  const cond = conditionName(c.condition);
+  const b = buyOf(c);
+  const unit = value(c);
+  return `<h2 class="sub-title">Meine Karte</h2>
+    <div class="set-list mine">
+      <div class="set-row static"><span class="k">${icon.stack}Anzahl</span>
+        <span class="stepper" role="group" aria-label="Anzahl">
+          <button class="icon-btn" type="button" data-act="qty" data-d="-1" data-id="${esc(c.id)}" aria-label="Ein Exemplar weniger" ${n <= 1 ? 'disabled' : ''}>${icon.minus}</button>
+          <output aria-live="polite">${n}</output>
+          <button class="icon-btn" type="button" data-act="qty" data-d="1" data-id="${esc(c.id)}" aria-label="Ein Exemplar mehr">${icon.plus}</button>
+        </span></div>
+      ${n > 1 && unit != null && !prefs.hideValue ? `<div class="set-row static"><span class="k">${icon.tag}Wert zusammen</span><span class="v">${n} × ${esc(fmtMoney(unit))} = <b>${esc(fmtMoney(unit * n))}</b></span></div>` : ''}
+      <button class="set-row" type="button" data-act="condition" data-id="${esc(c.id)}"><span class="k">${icon.sparkle}Zustand</span>
+        <span class="v">${cond ? `${esc(cond)}${c.conditionBy === 'ai' ? '<span class="ai-chip">geschätzt</span>' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="buy" data-id="${esc(c.id)}"><span class="k">${icon.tag}Kaufpreis</span>
+        <span class="v">${b != null ? `${esc(fmtMoney(b))}${n > 1 ? ' pro Stück' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
+      ${g ? `<div class="set-row static"><span class="k">${icon.up}${g.diff >= 0 ? 'Gewinn' : 'Verlust'}</span><span class="v gain ${g.diff > 0.004 ? 'up' : g.diff < -0.004 ? 'down' : ''}">${esc(signMoney(g.diff, 'EUR'))}${g.pct != null ? ` (${esc(fmtPct(g.pct))})` : ''}</span></div>` : ''}
+    </div>
+    ${c.conditionBy === 'ai' && cond ? `<p class="muted small mine-note">Zustand von der KI nach dem Foto geschätzt${c.conditionNote ? `: ${esc(c.conditionNote)}` : '.'} Rückseite und feine Kratzer sieht sie nicht.</p>` : ''}`;
+}
+
+function openConditionSheet(id) {
+  const c = byId(id);
+  if (!c) return;
+  openSheet(`
+    <h2 class="sheet-title">Zustand</h2>
+    <p class="sheet-sub">Nach der Skala von Cardmarket.${c.conditionBy === 'ai' && c.condition ? ` Die KI hat ${esc(conditionName(c.condition))} geschätzt${c.conditionNote ? ` (${esc(c.conditionNote)})` : ''}.` : ''}</p>
+    <div class="set-list">${CONDITIONS.map(([k, name, desc]) => `<button class="set-row" type="button" data-v="${k}" aria-pressed="${c.condition === k}">
+      <span class="k cond-k"><b>${esc(name)}</b><small>${esc(desc)}</small></span><span class="v">${c.condition === k ? icon.check : ''}</span></button>`).join('')}
+      <button class="set-row" type="button" data-v="" aria-pressed="${!c.condition}"><span class="k">Weiß ich nicht</span><span class="v">${!c.condition ? icon.check : ''}</span></button>
+    </div>
+    <div class="sheet-actions single"><button class="btn outline" type="button" data-close>Abbrechen</button></div>`, (form) => {
+    form.addEventListener('click', async (e) => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      e.preventDefault();
+      Object.assign(c, { condition: b.dataset.v, conditionBy: b.dataset.v ? 'user' : '', conditionNote: '' });
+      await DB.putCard(c);
+      closeSheet();
+      render();
+    });
+  });
+}
+
+function openBuySheet(id) {
+  const c = byId(id);
+  if (!c) return;
+  const n = qtyOf(c);
+  const cur = buyOf(c);
+  openSheet(`
+    <h2 class="sheet-title">Kaufpreis</h2>
+    <p class="sheet-sub">Was hast du für ${n > 1 ? 'ein Exemplar' : 'die Karte'} bezahlt? Daraus rechnet die App deinen Gewinn oder Verlust.</p>
+    <div class="two">
+      <label class="field"><span>Preis${n > 1 ? ' pro Stück' : ''}</span><input name="price" inputmode="decimal" autocomplete="off" placeholder="z. B. 12,50" value="${cur != null ? esc(cur.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : ''}"></label>
+      <label class="field"><span>Gekauft am</span><input name="date" type="date" value="${esc(c.buy?.date || String(c.createdAt || '').slice(0, 10) || todayISO())}"></label>
+    </div>
+    <p class="form-error" data-err></p>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>
+    ${cur != null ? '<button class="link-btn danger" type="button" data-remove>Kaufpreis entfernen</button>' : ''}`, (form) => {
+    form.price.focus();
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const v = parseEuro(form.price.value);
+      if (v == null) { form.querySelector('[data-err]').textContent = 'Gib einen Betrag ein, z. B. 12,50.'; return; }
+      c.buy = { price: v, date: form.date.value || '' };
+      await DB.putCard(c);
+      closeSheet();
+      render();
+    });
+    form.querySelector('[data-remove]')?.addEventListener('click', async () => {
+      delete c.buy;
+      await DB.putCard(c);
+      closeSheet();
+      render();
+    });
+  });
+}
+
 // ---------- Preisentwicklung auf der Kartenseite
 
-function priceHistoryBlock(c) {
+function priceHistoryBlock(c, { since = 'Seit du die Karte hast', start = 'Dein eigener Verlauf beginnt am' } = {}) {
   const p = c.price;
   if (!p) return '';
   const cur = p.currency;
@@ -1074,12 +1627,12 @@ function priceHistoryBlock(c) {
     });
     const m = priceChange(c, 'scan');
     out += `<div class="hist-block">
-      <div class="hist-head"><span>Seit du die Karte hast</span>${m ? movePill(m) : ''}</div>
+      <div class="hist-head"><span>${esc(since)}</span>${m ? movePill(m) : ''}</div>
       ${lineChart(pts, { currency: 'EUR', aria: `Dein Preisverlauf vom ${pts[0].label} bis ${pts[pts.length - 1].label}` })}
       ${m ? `<p class="muted small">${esc(signMoney(Games.toEur(m.diff, cur), 'EUR'))} seit ${esc(fmtDate(hist[0].d))}${cur === 'USD' ? ' (umgerechnet aus Dollar)' : ''}</p>` : ''}
     </div>`;
   } else {
-    out += `<p class="muted small hist-empty">Dein eigener Verlauf beginnt am ${esc(fmtDate(hist[0]?.d || c.createdAt))}. Jedes Mal, wenn du die Preise aktualisierst, kommt ein Punkt dazu (einer pro Tag).</p>`;
+    out += `<p class="muted small hist-empty">${esc(start)} ${esc(fmtDate(hist[0]?.d || c.createdAt))}. Jedes Mal, wenn du die Preise aktualisierst, kommt ein Punkt dazu (einer pro Tag).</p>`;
   }
   return out;
 }
@@ -1147,6 +1700,9 @@ function viewCard(id) {
     <p class="detail-sub">${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</p>
     ${priceBlock(c)}
     ${variantPills(c, 'variant')}
+    ${mineBlock(c)}
+    ${dupsOf(c).length ? `<div class="notice dup-notice">${icon.stack}<div><p>Diese Karte ist noch ${dupsOf(c).length === 1 ? 'ein weiteres Mal' : `${dupsOf(c).length} weitere Male`} einzeln eingetragen.</p>
+      <button class="link-btn" type="button" data-act="merge-card" data-id="${esc(c.id)}">Zu einem Eintrag zusammenführen</button></div></div>` : ''}
     ${priceHistoryBlock(c)}
     <h2 class="sub-title">Angaben</h2>
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
@@ -1478,7 +2034,7 @@ function viewProfile() {
       ${name && p.avatar ? '' : `<button class="link-btn" type="button" data-act="profile-edit">${name ? 'Profilbild hinzufügen' : 'Namen und Profilbild eintragen'}</button>`}
     </div>
     <div class="stats">
-      <a class="stat" href="#/sammlung" data-act="open-collection" data-view="all"><span class="n">${cards.length.toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
+      <a class="stat" href="#/sammlung" data-act="open-collection" data-view="all"><span class="n">${countOf(cards).toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
@@ -1531,7 +2087,7 @@ function viewSettings() {
 
     <h2 class="sub-title">Daten</h2>
     <div class="set-list">
-      <button class="set-row" type="button" data-act="export"><span class="k">${icon.download}Sicherung erstellen</span><span class="v">${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="export"><span class="k">${icon.download}Sicherung erstellen</span><span class="v">${ls.get('karten.backupAt', '') ? `Zuletzt ${esc(fmtDate(ls.get('karten.backupAt', ''), { day: 'numeric', month: 'numeric' }))}` : 'Noch nie'}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="import"><span class="k">${icon.upload}Sicherung laden</span><span class="v">${icon.chevron}</span></button>
       <button class="set-row danger" type="button" data-act="wipe"><span class="k">${icon.trash}Alle Karten löschen</span></button>
       <div class="set-row static"><span class="k">${icon.info}Version</span><span class="v">${APP_VERSION}</span></div>
@@ -1549,7 +2105,7 @@ function openKeySheet(afterSave) {
       <li>Tipp auf „API-Schlüssel erstellen“ und kopier ihn.</li>
       <li>Füg ihn hier ein.</li>
     </ol>
-    ${fromPflanzpate ? '<button class="btn ghost block" type="button" data-pp>Schlüssel von Pflanzpate übernehmen</button>' : ''}
+    ${fromPflanzpate ? '<button class="btn ghost block" type="button" data-pp>Schlüssel von Cultor Flora übernehmen</button>' : ''}
     <label class="field"><span>Schlüssel</span>
       <input name="key" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${AI.hasKey() ? 'Gespeichert – zum Ändern neu einfügen' : 'AIza…'}"></label>
     <p class="form-error" data-err></p>
@@ -1657,7 +2213,11 @@ async function exportData() {
   try {
     const file = await Backup.createBackup(APP_VERSION);
     const how = await Backup.shareOrDownload(file);
-    if (how !== 'aborted') toast(how === 'shared' ? 'Sicherung erstellt' : 'Sicherung heruntergeladen');
+    if (how !== 'aborted') {
+      ls.set('karten.backupAt', new Date().toISOString());
+      toast(how === 'shared' ? 'Sicherung erstellt' : 'Sicherung heruntergeladen');
+      render();
+    }
   } catch (ex) {
     toast(`Die Sicherung hat nicht geklappt: ${ex.message}`);
   }
@@ -1732,12 +2292,145 @@ app.addEventListener('click', async (e) => {
       render();
       break;
     case 'scan-remove':
-      if (scan?.savedId) {
+      if (scan?.savedId && scan.merged) {
+        // Nur das hinzugezählte Exemplar wieder abziehen
+        const c = byId(scan.savedId);
+        if (c) { c.qty = Math.max(1, qtyOf(c) - 1); await DB.putCard(c); await loadCards(); }
+        scan = null;
+        location.hash = '#/';
+        toast('Nicht mitgezählt');
+      } else if (scan?.savedId) {
         await removeCard(scan.savedId, { undo: false });
         scan = null;
         location.hash = '#/';
         toast('Nicht gespeichert');
       }
+      break;
+    case 'scan-merge': {
+      const c = scan?.savedId ? byId(scan.savedId) : null;
+      const target = c ? dupsOf(c)[0] : null;
+      if (!target) break;
+      const merged = await mergeCards(target, [c]);
+      scan.savedId = merged.id;
+      scan.merged = true;
+      render();
+      break;
+    }
+    case 'scan-wish': {
+      const c = scan?.savedId ? byId(scan.savedId) : null;
+      if (!c) break;
+      const { qty, buy, condition, conditionBy, conditionNote, ...rest } = c;
+      const w = { ...rest, id: `w-${uuid()}`, wish: true, createdAt: new Date().toISOString(), target: null };
+      saveWishes([...wishes(), w]);
+      await removeCard(c.id, { undo: false });
+      scan = null;
+      location.hash = `#/wunsch/${w.id}`;
+      toast('Auf der Wunschliste statt in der Sammlung');
+      break;
+    }
+    case 'qty': {
+      const c = byId(el.dataset.id || arg);
+      if (!c) break;
+      c.qty = Math.max(1, qtyOf(c) + Number(el.dataset.d || 0));
+      await DB.putCard(c);
+      await loadCards();
+      render();
+      app.querySelector(`[data-act="qty"][data-d="${el.dataset.d}"]:not([disabled])`)?.focus();
+      break;
+    }
+    case 'condition': openConditionSheet(el.dataset.id || arg); break;
+    case 'buy': openBuySheet(el.dataset.id || arg); break;
+    case 'merge-card': {
+      const c = byId(el.dataset.id || arg);
+      if (!c) break;
+      const all = [c, ...dupsOf(c)].sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+      const merged = await mergeCards(all[0], all.slice(1));
+      if (merged.id !== c.id) location.replace(`#/karte/${merged.id}`); else render();
+      toast(`Zusammengeführt · jetzt ×${qtyOf(merged)}`);
+      break;
+    }
+    case 'merge-all': {
+      const groups = dupGroups();
+      if (!groups.length) break;
+      if (!(await confirmDialog(`${plural(groups.length, 'Karte', 'Karten')} zusammenführen? Mehrfach eingetragene Karten werden zu einem Eintrag mit passender Anzahl. Alben und Vitrine bleiben erhalten.`, { ok: 'Zusammenführen' }))) break;
+      for (const g of groups) await mergeCards(g[0], g.slice(1));
+      render();
+      toast(`${plural(groups.length, 'Karte', 'Karten')} zusammengeführt`);
+      break;
+    }
+
+    case 'wish-add': openSearchSheet({ title: 'Karte auf die Wunschliste', onPick: addWish }); break;
+    case 'open-wishes':
+      e.preventDefault();
+      if (el.dataset.game) prefs.game = el.dataset.game;
+      setCollView('wishes');
+      if (location.hash !== '#/sammlung') location.hash = '#/sammlung'; else render();
+      break;
+    case 'wish-variant': {
+      const w = updateWish(arg, (x) => { x.variant = el.dataset.v; applyPrice(x, { resetHistory: true }); });
+      if (w) render();
+      break;
+    }
+    case 'wish-target': openWishTargetSheet(arg); break;
+    case 'wish-own': await wishToCollection(arg); break;
+    case 'wish-refresh': {
+      const w = wishById(arg);
+      if (!w) break;
+      el.disabled = true;
+      try {
+        if (!(await fetchFresh(w))) throw new Error('Für diese Karte gibt es gerade keinen neuen Preis.');
+        updateWish(arg, (x) => Object.assign(x, { pricing: w.pricing, variantsDetailed: w.variantsDetailed, priceData: w.priceData, price: w.price, priceAt: w.priceAt, history: w.history, prev: w.prev }));
+        render();
+        toast(w.price ? `Aktueller Preis: ${fmtPrice(w.price.value, w.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
+      } catch (ex) { el.disabled = false; toast(ex.message); }
+      break;
+    }
+    case 'wish-remove': {
+      const before = wishes();
+      saveWishes(before.filter((x) => x.id !== arg));
+      goBack('#/sammlung');
+      toast('Von der Wunschliste genommen', { label: 'Rückgängig', run: () => { saveWishes(before); render(); } }, 6000);
+      break;
+    }
+
+    case 'batch-pick': batchInput.click(); break;
+    case 'b-choose': {
+      const it = batch?.items.find((x) => x.id === el.dataset.id);
+      if (it) openBatchChoice(it);
+      break;
+    }
+    case 'b-search': {
+      const it = batch?.items.find((x) => x.id === el.dataset.id);
+      if (it) openBatchSearch(it);
+      break;
+    }
+    case 'b-retry':
+    case 'b-retry-all':
+      for (const it of batch?.items || []) {
+        if (it.status === 'error' && (act === 'b-retry-all' || it.id === el.dataset.id)) Object.assign(it, { status: 'wait', error: '' });
+      }
+      render();
+      runBatch();
+      break;
+    case 'b-remove': {
+      const it = batch?.items.find((x) => x.id === el.dataset.id);
+      if (!it) break;
+      await removeBatchItem(it);
+      render();
+      break;
+    }
+    case 'b-close': {
+      const open = (batch?.items || []).filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length;
+      if (open && !(await confirmDialog(`Noch ${plural(open, 'Foto ist', 'Fotos sind')} in Arbeit. Trotzdem beenden? Schon gespeicherte Karten bleiben in der Sammlung.`, { ok: 'Beenden' }))) break;
+      const saved = (batch?.items || []).filter((x) => x.status === 'done' && x.cardId).length;
+      closeBatch();
+      location.hash = saved ? '#/sammlung' : '#/';
+      if (saved) toast(`${plural(saved, 'Karte', 'Karten')} aus dem Stapel gespeichert`);
+      break;
+    }
+    case 'backup-later':
+      ls.set('karten.backupSnooze', new Date().toISOString());
+      render();
       break;
     case 'scan-variant':
       if (scan?.savedId) await setVariant(scan.savedId, el.dataset.v);
@@ -1939,12 +2632,16 @@ function afterRender() {
 }
 
 const takeFile = (input) => () => {
-  const file = input.files?.[0];
+  const files = [...(input.files || [])];
   input.value = '';
-  if (file) startScan(file);
+  if (!files.length) return;
+  // Im Stapel landen neue Fotos in der Warteschlange, sonst wie bisher einzeln
+  if (parseRoute().page === 'stapel' || input === batchInput) addToBatch(files);
+  else startScan(files[0]);
 };
 camInput.addEventListener('change', takeFile(camInput));
 pickInput.addEventListener('change', takeFile(pickInput));
+batchInput.addEventListener('change', takeFile(batchInput));
 importInput.addEventListener('change', () => {
   const file = importInput.files?.[0];
   importInput.value = '';
@@ -1957,6 +2654,7 @@ const updateBanner = document.getElementById('update-banner');
 async function checkUpdate() {
   try {
     const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
+    if (res.status === 404) { await checkMoved(); return; }
     if (!res.ok) return;
     const { version } = await res.json();
     if (version && version !== APP_VERSION) {
@@ -1971,7 +2669,30 @@ async function checkUpdate() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 
+// Falls die App eine neue Webadresse bekommt: Die alte startet dann noch aus dem Zwischenspeicher
+// und zeigt hier, wie man mit einer Sicherung umzieht.
+const NEW_HOME = '/cultor-tcg/';
+async function checkMoved() {
+  if (location.pathname.startsWith(NEW_HOME)) return;
+  const ok = await fetch(`${NEW_HOME}version.json?t=${Date.now()}`, { cache: 'no-store' }).then((r) => r.ok).catch(() => false);
+  if (!ok) return;
+  updateBanner.innerHTML = `<span>Cultor TCG hat eine neue Adresse. Erst sichern, dann dort die Sicherung laden.</span><button type="button" data-b="save">Sichern</button><button type="button" data-b="open">Öffnen</button>`;
+  updateBanner.hidden = false;
+  updateBanner.querySelector('[data-b="save"]').onclick = () => exportData();
+  updateBanner.querySelector('[data-b="open"]').onclick = () => { location.href = `${location.origin}${NEW_HOME}`; };
+}
+
 // ---------- Start
+
+function hideSplash() {
+  const el = document.getElementById('splash');
+  if (!el || el.classList.contains('out')) return;
+  // Einen Moment stehen lassen, damit der Übergang vom Startbild ruhig wirkt
+  setTimeout(() => {
+    el.classList.add('out');
+    setTimeout(() => el.remove(), 450);
+  }, 250);
+}
 
 async function start() {
   applyTheme();
@@ -1982,6 +2703,7 @@ async function start() {
     await loadOwnPhotos();
   } catch (ex) {
     app.innerHTML = `<div class="empty"><h2>Speicher nicht verfügbar</h2><p>${esc(ex.message || '')}</p></div>`;
+    hideSplash();
     return;
   }
   DB.askPersist();
@@ -1989,11 +2711,12 @@ async function start() {
   Games.refreshFx().then(() => { if (cards.some((c) => c.price?.currency === 'USD')) render(); });
   if (location.hash === '#/scan') location.replace('#/');
   render();
+  hideSplash();
   warmImages();
   checkUpdate();
   // Preise einmal am Tag still im Hintergrund auffrischen
   const last = Date.parse(prefs.pricesAt || '') || 0;
-  if (navigator.onLine && cards.some((c) => c.tcgId) && Date.now() - last > 20 * 3600000) refreshPrices({ silent: true });
+  if (navigator.onLine && (cards.some((c) => c.tcgId) || wishes().length) && Date.now() - last > 20 * 3600000) refreshPrices({ silent: true });
 }
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

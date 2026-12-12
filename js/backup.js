@@ -10,7 +10,10 @@ export async function createBackup(appVersion) {
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
   let albums = [];
   try { albums = JSON.parse(localStorage.getItem('karten.albums') || '[]') || []; } catch { /* leer */ }
-  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, cards: out });
+  let wishlist = [];
+  try { wishlist = JSON.parse(localStorage.getItem('karten.wishlist') || '[]') || []; } catch { /* leer */ }
+  // „app“ bleibt aus Kompatibilität „kartenpate“, damit ältere und neuere Versionen die Datei lesen können
+  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, wishlist, cards: out });
   const stamp = new Date().toISOString().slice(0, 10);
   return new File([json], `Cultor-TCG-Sicherung-${stamp}.json`, { type: 'application/json' });
 }
@@ -55,7 +58,9 @@ export async function importBackup(file) {
       const own = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {};
       const merged = { ...own };
       if (!own.name && data.profile.name) merged.name = data.profile.name;
-      if (!(own.showcase || []).length && Array.isArray(data.profile.showcase)) merged.showcase = data.profile.showcase;
+      // Vitrine: früher eine Liste, heute je Spiel eine Liste
+      const has = (sc) => (Array.isArray(sc) ? sc.length : sc && typeof sc === 'object' ? Object.values(sc).some((l) => Array.isArray(l) && l.length) : false);
+      if (!has(own.showcase) && has(data.profile.showcase)) merged.showcase = data.profile.showcase;
       if (!own.avatar && typeof data.profile.avatar === 'string' && data.profile.avatar.startsWith('data:image/')) merged.avatar = data.profile.avatar;
       localStorage.setItem('karten.profile', JSON.stringify(merged));
     } catch { /* egal */ }
@@ -66,6 +71,14 @@ export async function importBackup(file) {
       const own = JSON.parse(localStorage.getItem('karten.albums') || '[]') || [];
       const ids = new Set(own.map((a) => a.id));
       localStorage.setItem('karten.albums', JSON.stringify([...own, ...data.albums.filter((a) => a?.id && !ids.has(a.id))]));
+    } catch { /* egal */ }
+  }
+  // Wunschliste dazunehmen
+  if (Array.isArray(data.wishlist) && data.wishlist.length) {
+    try {
+      const own = JSON.parse(localStorage.getItem('karten.wishlist') || '[]') || [];
+      const ids = new Set(own.map((w) => w.id));
+      localStorage.setItem('karten.wishlist', JSON.stringify([...own, ...data.wishlist.filter((w) => w?.id && !ids.has(w.id))]));
     } catch { /* egal */ }
   }
   return { added, skipped: data.cards.length - added };

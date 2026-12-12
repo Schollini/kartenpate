@@ -23,7 +23,7 @@ export const setKey = (v) => store.set(KEY_STORE, (v || '').trim());
 export const hasKey = () => !!getKey();
 export const getModel = () => store.get(MODEL_STORE) || MODELS[0].id;
 export const setModel = (v) => store.set(MODEL_STORE, (v || '').trim());
-// Läuft Pflanzpate auf derselben Adresse (schollini.github.io), kann der Schlüssel übernommen werden
+// Läuft Cultor Flora (früher Pflanzpate) auf derselben Adresse (schollini.github.io), kann der Schlüssel übernommen werden
 export const pflanzpateKey = () => {
   const k = store.get(PFLANZPATE_KEY);
   return k && k !== getKey() ? k : '';
@@ -152,8 +152,10 @@ const SCHEMA = {
     box: { type: 'array', items: { type: 'integer' }, description: 'Umriss der Karte im Foto als [ymin, xmin, ymax, xmax], jeweils 0 bis 1000' },
     corners: { type: 'array', items: { type: 'integer' }, description: 'Die vier Ecken der Karte als 8 Zahlen [y, x, y, x, y, x, y, x] von 0 bis 1000: oben links, oben rechts, unten rechts, unten links der aufrecht gelesenen Karte (Name oben)' },
     problem: { type: 'string', description: 'Kurzer Hinweis auf Deutsch, falls etwas nicht lesbar ist, z. B. Die Nummer unten ist verdeckt. Sonst leer' },
+    condition: { type: 'string', enum: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO', 'unknown'], description: 'Geschätzter Zustand nach der Cardmarket-Skala, nur nach dem, was auf dem Foto zu sehen ist' },
+    conditionNote: { type: 'string', description: 'Ein kurzer Satz auf Deutsch, was am Zustand auffällt, z. B. Leicht weiße Kante oben rechts. Leer, wenn nichts auffällt oder nicht beurteilbar' },
   },
-  required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem'],
+  required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem', 'condition', 'conditionNote'],
 };
 
 const PROMPT = [
@@ -168,6 +170,7 @@ const PROMPT = [
   '- finish (nur Pokémon): Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, „holo“. Kein Glanz: „normal“. Unsicher oder anderes Spiel: „unknown“.',
   '- hp: Pokémon-KP, sonst 0.',
   '- box und corners: der Umriss und die vier Ecken der Karte möglichst genau auf der äußeren Kante, damit die App die Karte bei Bedarf ausschneiden und gerade ziehen kann. Liegt die Karte schräg oder gedreht, gib die Ecken so an, wie die Karte aufrecht gelesen wird: oben links ist die Ecke links neben dem Kartennamen.',
+  '- condition: Schätze den Zustand der Vorderseite nach der Cardmarket-Skala: MT (makellos), NM (höchstens winzige Spuren), EX (leichte Spuren an Kanten oder Ecken), GD (deutliche Spuren, kleine Kratzer), LP (sichtbar bespielt, weiße Kanten), PL (starke Gebrauchsspuren), PO (Knick, Riss, Wasserschaden). Achte auf weiße Stellen an Kanten und Ecken, Kratzer, Dellen und Knicke. Sei eher vorsichtig: Ohne sichtbare Mängel NM, nicht MT. Steckt die Karte in einer Hülle mit Spiegelungen, ist das Foto unscharf oder zu klein, dann „unknown“. conditionNote nennt kurz, was dir auffällt.',
   '- Rate keine Zahlen oder Codes. Ist etwas nicht lesbar, lass das Feld leer und schreib in problem, was fehlt.',
   '- Ist keine Sammelkarte dieser drei Spiele zu sehen, setze isCard auf false und lass die übrigen Felder leer bzw. 0.',
 ].join('\n');
@@ -197,6 +200,8 @@ function normalize(raw) {
     box: Array.isArray(raw?.box) && raw.box.length === 4 ? raw.box.map(Number) : null,
     corners: Array.isArray(raw?.corners) && raw.corners.length === 8 && raw.corners.every((v) => Number.isFinite(Number(v))) ? raw.corners.map(Number) : null,
     problem: s(raw?.problem),
+    condition: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].includes(raw?.condition) ? raw.condition : '',
+    conditionNote: s(raw?.conditionNote),
   };
 }
 
