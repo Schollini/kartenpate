@@ -9,7 +9,7 @@ import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirm
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 
-export const APP_VERSION = '2.1.1';
+export const APP_VERSION = '2.1.2';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -107,11 +107,88 @@ const photoSrc = (c) => imagesOf(c, 'high');
 // Bilder, die in dieser Sitzung nicht geladen werden konnten, nicht noch einmal versuchen
 const badImages = new Set();
 
+// Fertig geladene Bilder merken und beim Seitenwechsel wiederverwenden.
+// Ein neues <img> mit derselben Adresse müsste erst wieder laden und dekodieren, das ruckelt kurz;
+// das alte Element ist sofort da.
+const imgPool = new Map(); // erste Adresse (data-src0) → geladenes <img>
+const IMG_POOL_MAX = 260;
+const seenImages = new Set(); // Adressen, die in dieser Sitzung schon einmal geladen wurden
+function poolImage(el) {
+  const key = el.dataset.src0;
+  if (!key || !el.complete || !el.naturalWidth) return;
+  seenImages.add(key);
+  imgPool.delete(key);
+  imgPool.set(key, el);
+  if (imgPool.size > IMG_POOL_MAX) {
+    // Älteste, gerade nicht angezeigte Bilder zuerst vergessen
+    for (const [k, v] of imgPool) {
+      if (imgPool.size <= IMG_POOL_MAX) break;
+      if (!v.isConnected) imgPool.delete(k);
+    }
+  }
+}
+const KEEP_ATTRS = new Set(['src', 'data-fb', 'loading', 'decoding']);
+function reuseImage(img) {
+  const old = imgPool.get(img.dataset.src0);
+  if (!old || old === img || old.isConnected || !old.complete || !old.naturalWidth) return;
+  for (const { name } of [...old.attributes]) if (!KEEP_ATTRS.has(name) && !img.hasAttribute(name)) old.removeAttribute(name);
+  for (const { name, value } of [...img.attributes]) if (!KEEP_ATTRS.has(name)) old.setAttribute(name, value);
+  old.classList.remove('fresh');
+  img.replaceWith(old);
+}
+// Neue Kartenbilder sofort gegen schon geladene tauschen, noch bevor der Browser zeichnet
+new MutationObserver((records) => {
+  for (const r of records) {
+    for (const n of r.addedNodes) {
+      if (n.nodeType !== 1) continue;
+      if (n.matches('img.card-img[data-src0]')) reuseImage(n);
+      else n.querySelectorAll('img.card-img[data-src0]').forEach(reuseImage);
+    }
+  }
+}).observe(document.body, { childList: true, subtree: true });
+document.addEventListener('load', (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLImageElement) || !el.classList.contains('card-img')) return;
+  el.classList.add('on');
+  poolImage(el);
+}, true);
+
+// Bilder schon im Hintergrund laden, damit die Sammlung und die Vitrine sofort voll da sind
+function warmImage(list) {
+  const urls = list.filter((u) => u && !badImages.has(u));
+  if (!urls.length || imgPool.has(urls[0])) return;
+  const img = new Image();
+  img.className = 'card-img';
+  img.decoding = 'async';
+  img.dataset.src0 = urls[0];
+  let k = 0;
+  img.onload = () => { (img.decode ? img.decode() : Promise.resolve()).catch(() => {}).then(() => poolImage(img)); };
+  img.onerror = () => {
+    badImages.add(urls[k]);
+    k += 1;
+    if (k < urls.length) img.src = urls[k];
+  };
+  img.src = urls[0];
+}
+function warmImages() {
+  const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
+  const jobs = [];
+  for (const g of Games.GAMES) for (const id of showcaseIds(g.id)) jobs.push(photoSrc(byId(id)));
+  for (const c of cards.slice(0, 120)) jobs.push(thumbSrc(c));
+  const step = () => {
+    jobs.splice(0, 6).forEach(warmImage);
+    if (jobs.length) idle(step);
+  };
+  idle(step);
+}
+
 // src: eine Adresse oder eine Liste; schlägt eine fehl, kommt die nächste dran
 function cardImg(src, alt = '', extra = '') {
   const list = (Array.isArray(src) ? src : [src]).filter((u) => u && !badImages.has(u));
+  // Noch nie geladene Bilder blenden kurz ein, statt hart aufzuploppen
+  const fresh = list.length && !seenImages.has(list[0]) ? ' fresh' : '';
   return list.length
-    ? `<img class="card-img" src="${esc(list[0])}" data-src0="${esc(list[0])}" ${list.length > 1 ? `data-fb="${esc(list.slice(1).join(' '))}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async" ${extra}>`
+    ? `<img class="card-img${fresh}" src="${esc(list[0])}" data-src0="${esc(list[0])}" ${list.length > 1 ? `data-fb="${esc(list.slice(1).join(' '))}"` : ''} alt="${esc(alt)}"${fresh ? ' loading="lazy"' : ''} decoding="async" ${extra}>`
     : `<div class="card-img ph" ${alt ? `role="img" aria-label="${esc(alt)}"` : 'aria-hidden="true"'}>${icon.card}</div>`;
 }
 // Fehlt ein Bild, die nächste Quelle versuchen, zuletzt Platzhalter zeigen
@@ -1912,6 +1989,7 @@ async function start() {
   Games.refreshFx().then(() => { if (cards.some((c) => c.price?.currency === 'USD')) render(); });
   if (location.hash === '#/scan') location.replace('#/');
   render();
+  warmImages();
   checkUpdate();
   // Preise einmal am Tag still im Hintergrund auffrischen
   const last = Date.parse(prefs.pricesAt || '') || 0;
