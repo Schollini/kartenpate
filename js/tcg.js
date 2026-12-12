@@ -91,6 +91,8 @@ export async function setNames(lang) {
   try { return new Map((await setList(lang)).map((s) => [s.id, s.name])); } catch { return new Map(); }
 }
 export const setIdOf = (cardId) => String(cardId).slice(0, String(cardId).lastIndexOf('-'));
+// Karten aus Pokémon TCG Pocket (Sets A1, A2a, P-A …) gibt es nicht als echte Karten
+export const isDigital = (cardId) => /^([A-Z]\d|P-[A-Z])/.test(setIdOf(cardId));
 
 // ---------- Karte zum Foto finden
 
@@ -104,7 +106,7 @@ export async function findCard(ai, prefLang = 'de') {
   const langs = uniq([LANGS.includes(ai.language) ? ai.language : null, prefLang, 'en']);
   const found = new Map(); // id → { id, lang, localId, name, image }
 
-  const add = (c, lang, extra = {}) => { if (!found.has(c.id)) found.set(c.id, { ...c, lang, ...extra }); };
+  const add = (c, lang, extra = {}) => { if (!isDigital(c.id) && !found.has(c.id)) found.set(c.id, { ...c, lang, ...extra }); };
 
   for (const lang of langs) {
     const names = uniq([ai.name, lang === 'en' ? ai.nameEn : null, baseName(ai.name), lang === 'en' ? baseName(ai.nameEn) : null]);
@@ -117,7 +119,7 @@ export async function findCard(ai, prefLang = 'de') {
     }
     // Weg 2: Sets mit passender Kartenzahl durchsehen (hilft, wenn der Name falsch gelesen wurde)
     if (num && total && found.size !== 1) {
-      const sets = (await setList(lang)).filter((s) => s.cardCount?.official === total).slice(0, 10);
+      const sets = (await setList(lang)).filter((s) => s.cardCount?.official === total && !isDigital(`${s.id}-0`)).slice(0, 10);
       const details = await Promise.all(sets.map((s) => get(`/${lang}/sets/${enc(s.id)}`).catch(() => null)));
       for (const set of details) {
         for (const c of set?.cards || []) {
@@ -154,21 +156,34 @@ export async function loadCard(id, lang = 'en', { fresh = false } = {}) {
   const card = await get(`/${lang}/cards/${enc(id)}`, { fresh });
   if (!card) return null;
   const out = { ...card, lang };
-  if (!hasPricing(out) && lang !== 'en') {
+  // Fehlen Preise oder Bild (oft bei alten deutschen Karten), die englische Fassung dazunehmen
+  if ((!hasPricing(out) || !out.image) && lang !== 'en') {
     const en = await get(`/en/cards/${enc(id)}`, { fresh }).catch(() => null);
-    if (en && hasPricing(en)) {
+    if (en && !hasPricing(out) && hasPricing(en)) {
       out.pricing = en.pricing;
       out.variants_detailed = mergeVariantPricing(out.variants_detailed, en.variants_detailed);
     }
+    if (en?.image && !out.image) out.image = en.image;
   }
   return out;
+}
+
+// Die Datenbank liefert Variantennamen übersetzt („Holo“, „Revers“ …)
+export function variantType(t) {
+  const s = String(t || '').toLowerCase();
+  if (s.includes('rev')) return 'reverse';
+  if (s.includes('holo')) return 'holo';
+  return 'normal';
 }
 
 function mergeVariantPricing(own = [], en = []) {
   if (!Array.isArray(en) || !en.length) return own;
   if (!Array.isArray(own) || !own.length) return en;
-  return own.map((v) => (v.pricing ? v : { ...v, pricing: en.find((e) => e.type === v.type && e.pricing)?.pricing }));
+  return own.map((v, i) => (v.pricing ? v : { ...v, pricing: (en[i] && variantType(en[i].type) === variantType(v.type) ? en[i] : en.find((e) => variantType(e.type) === variantType(v.type) && !e.stamp?.length && e.pricing))?.pricing }));
 }
+
+// Varianten so, wie sie in der Sammlung gespeichert werden
+export const variantsInfo = (d) => (d.variants_detailed || []).map((v) => ({ type: variantType(v.type), stamp: v.stamp?.length ? v.stamp : null, pricing: v.pricing || null }));
 
 const hasPricing = (c) => !!(c?.pricing?.cardmarket || c?.pricing?.tcgplayer || (c?.variants_detailed || []).some((v) => v.pricing?.cardmarket || v.pricing?.tcgplayer));
 
@@ -183,7 +198,7 @@ export async function searchCards(query, lang = 'de') {
   const langs = uniq([lang, 'en']);
   for (const l of langs) {
     if (!name) break;
-    let list = (await get(`/${l}/cards?name=${enc(name)}`)) || [];
+    let list = ((await get(`/${l}/cards?name=${enc(name)}`)) || []).filter((c) => !isDigital(c.id));
     if (num) list = list.filter((c) => normNum(c.localId) === num);
     if (list.length) {
       list = list.slice(0, 60).map((c) => ({ ...c, lang: l }));
@@ -216,11 +231,14 @@ const num = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? v : n
 
 // Preis für eine Variante: zuerst Cardmarket (EUR), sonst TCGplayer (USD)
 export function priceFor(pricing, variantsDetailed, variant = 'normal') {
-  const own = (variantsDetailed || []).find((v) => v.type === variant && (v.pricing?.cardmarket || v.pricing?.tcgplayer))?.pricing;
-  const cm = own?.cardmarket || pricing?.cardmarket;
+  // Eigener Eintrag der Variante (ohne Sonderstempel wie 1. Edition)
+  const own = (variantsDetailed || []).find((v) => variantType(v.type) === variant && !v.stamp?.length && (v.pricing?.cardmarket || v.pricing?.tcgplayer))?.pricing;
+  // Reverse hat oft ein eigenes Produkt; sonst gilt der Grundpreis der Karte
+  const useOwn = variant === 'reverse' ? own?.cardmarket : !pricing?.cardmarket && own?.cardmarket;
+  const cm = useOwn ? own.cardmarket : pricing?.cardmarket;
   if (cm) {
-    // Hat die Variante keinen eigenen Eintrag, stehen Reverse-Preise im Preisführer unter „-holo“
-    const sfx = !own?.cardmarket && variant === 'reverse' && (num(cm['trend-holo']) || num(cm['avg30-holo'])) ? '-holo' : '';
+    // Ohne eigenes Reverse-Produkt stehen die Reverse-Preise im Preisführer unter „-holo“
+    const sfx = !useOwn && variant === 'reverse' && (num(cm['trend-holo']) || num(cm['avg30-holo'])) ? '-holo' : '';
     const f = (k) => num(cm[k + sfx]);
     const value = f('trend') ?? f('avg30') ?? f('avg7') ?? f('avg');
     if (value) {
@@ -231,7 +249,7 @@ export function priceFor(pricing, variantsDetailed, variant = 'normal') {
       };
     }
   }
-  const tp = own?.tcgplayer || pricing?.tcgplayer;
+  const tp = pricing?.tcgplayer || own?.tcgplayer;
   if (tp) {
     const keys = { normal: ['normal', 'unlimited', '1st-edition'], holo: ['holofoil', 'unlimited-holofoil', '1st-edition-holofoil', 'holo'], reverse: ['reverse-holofoil', 'reverse'] }[variant] || [];
     const entry = keys.map((k) => tp[k]).find((e) => e && typeof e === 'object')
@@ -260,7 +278,7 @@ export function cardFields(d) {
     image: d.image || '',
     variants: d.variants || {},
     pricing: d.pricing || null,
-    variantsDetailed: (d.variants_detailed || []).map((v) => ({ type: v.type, pricing: v.pricing || null })),
+    variantsDetailed: variantsInfo(d),
   };
 }
 

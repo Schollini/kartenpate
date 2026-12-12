@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.0.0';
+export const APP_VERSION = '1.0.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -474,7 +474,7 @@ async function refreshPrices({ silent = false } = {}) {
         const d = await TCG.loadCard(c.tcgId, c.lang || 'en', { fresh: true });
         if (d) {
           c.pricing = d.pricing || null;
-          c.variantsDetailed = (d.variants_detailed || []).map((v) => ({ type: v.type, pricing: v.pricing || null }));
+          c.variantsDetailed = TCG.variantsInfo(d);
           applyPrice(c);
           await DB.putCard(c);
         }
@@ -540,7 +540,7 @@ async function refreshOne(id) {
     const d = await TCG.loadCard(c.tcgId, c.lang || 'en', { fresh: true });
     if (!d) throw new Error('Die Karte gibt es in der Datenbank nicht mehr.');
     c.pricing = d.pricing || null;
-    c.variantsDetailed = (d.variants_detailed || []).map((v) => ({ type: v.type, pricing: v.pricing || null }));
+    c.variantsDetailed = TCG.variantsInfo(d);
     applyPrice(c);
     await DB.putCard(c);
     render();
