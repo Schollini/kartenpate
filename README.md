@@ -41,7 +41,7 @@ Wichtig: Die Daten gehören zu der App auf dem Home-Bildschirm. Was du im normal
 ## Technik
 
 - Reines HTML, CSS und JavaScript, ohne Build-Schritt, läuft auf GitHub Pages
-- Speicher: IndexedDB im Browser. Fotos liegen in einem eigenen Bereich (`photos`), getrennt von den Kartendaten (`cards`). Safari legt ein Foto bei jedem Speichern als neue Datei an; wären Foto und Karte zusammen, würde jede Preis-Aktualisierung das Foto neu schreiben und angezeigte Bilder gingen kaputt.
+- Speicher: IndexedDB im Browser. Fotos liegen in einem eigenen Bereich (`photos`), getrennt von den Kartendaten (`cards`), und zwar als reine Bytes (ArrayBuffer), nicht als Blob. Safari speichert Blobs als eigene Dateien; wird ein Blob aus dem Speicher erneut gespeichert (Preis-Aktualisierung, Umzug in einen anderen Bereich), kann die Datei dahinter verschwinden. Ältere Fotos werden beim Start in Bytes umgewandelt; nicht mehr lesbare Fotos zeigt die Kartenseite an, mit „Neues Foto aufnehmen“.
 - Offline-Nutzung über einen Service Worker
 - Kartenerkennung: Google Gemini (`js/ai.js`), Antwort als JSON nach festem Schema
 - Kartendaten und Preise: TCGdex API v2 (`js/tcg.js`), frei und ohne Schlüssel. Die Cardmarket-Preise stammen aus dem offiziellen Cardmarket-Preisführer.

@@ -18,9 +18,16 @@ async function dataUrlToBlob(url) {
 export async function createBackup(appVersion) {
   const cards = await DB.allCards();
   const out = [];
+  const asBlob = (v) => (v instanceof Blob ? v : v instanceof ArrayBuffer ? new Blob([v], { type: 'image/jpeg' }) : null);
   for (const c of cards) {
-    const p = await DB.getPhoto(c.id);
-    out.push({ ...c, photo: await blobToDataUrl(p?.full), thumb: await blobToDataUrl(p?.thumb) });
+    let photo = null;
+    let thumb = null;
+    try {
+      const p = await DB.getPhoto(c.id);
+      photo = await blobToDataUrl(asBlob(p?.full));
+      thumb = await blobToDataUrl(asBlob(p?.thumb));
+    } catch { /* Foto nicht lesbar: Karte trotzdem sichern */ }
+    out.push({ ...c, photo, thumb });
   }
   let profile = {};
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }

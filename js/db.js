@@ -1,9 +1,10 @@
 // Speicher im Browser (IndexedDB). Alle Karten und Fotos bleiben auf dem Gerät.
 //
-// Fotos liegen in einem eigenen Bereich („photos“), getrennt von den Kartendaten.
-// Grund: Safari auf dem iPhone legt jedes Foto beim Speichern als Datei neu an und löscht
-// die alte. Wurden Karte und Foto zusammen gespeichert, hat schon das Aktualisieren eines
-// Preises das Foto neu geschrieben, und schon angezeigte Bilder zeigten danach ins Leere.
+// Fotos liegen in einem eigenen Bereich („photos“), getrennt von den Kartendaten, und zwar als
+// reine Bytes (ArrayBuffer), nicht als Blob. Grund: Safari auf dem iPhone legt Blobs als eigene
+// Dateien ab. Wird so ein Blob, der aus dem Speicher kommt, erneut gespeichert (beim Aktualisieren
+// eines Preises oder beim Umziehen in einen anderen Bereich), kann Safari die Datei dahinter löschen,
+// und das Foto ist weg. Bytes liegen direkt in der Datenbank und haben dieses Problem nicht.
 const DB_NAME = 'kartenpate';
 const VERSION = 2;
 let dbPromise = null;
@@ -11,31 +12,15 @@ let dbPromise = null;
 function open() {
   dbPromise ??= new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, VERSION);
-    req.onupgradeneeded = (e) => {
+    req.onupgradeneeded = () => {
       const db = req.result;
-      const tx = req.transaction;
       if (!db.objectStoreNames.contains('cards')) {
         const store = db.createObjectStore('cards', { keyPath: 'id' });
         store.createIndex('createdAt', 'createdAt');
       }
       if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
-      // Ab Version 2: Fotos aus den Karten in den eigenen Bereich verschieben
-      if (e.oldVersion >= 1 && e.oldVersion < 2) {
-        const cards = tx.objectStore('cards');
-        const photos = tx.objectStore('photos');
-        cards.openCursor().onsuccess = (ev) => {
-          const cur = ev.target.result;
-          if (!cur) return;
-          const c = cur.value;
-          if (c.photo || c.thumb) {
-            photos.put({ id: c.id, full: c.photo || null, thumb: c.thumb || null });
-            delete c.photo;
-            delete c.thumb;
-            cur.update(c);
-          }
-          cur.continue();
-        };
-      }
+      // Fotos aus alten Karten werden nicht hier umgezogen, sondern nach dem Start (migratePhotos),
+      // nachdem ihre Bytes gelesen sind.
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -44,14 +29,24 @@ function open() {
   return dbPromise;
 }
 
-const asPromise = (req) => new Promise((resolve, reject) => {
-  req.onsuccess = () => resolve(req.result);
-  req.onerror = () => reject(req.error);
-});
-
-async function store(name, mode) {
+// Schreiben gilt erst als fertig, wenn der ganze Vorgang abgeschlossen ist
+async function write(names, fn) {
   const db = await open();
-  return db.transaction(name, mode).objectStore(name);
+  const tx = db.transaction(names, 'readwrite');
+  fn(tx);
+  return new Promise((resolve, reject) => {
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+    tx.onabort = () => reject(tx.error || new Error('Speichern abgebrochen'));
+  });
+}
+async function read(name, fn) {
+  const db = await open();
+  const req = fn(db.transaction(name, 'readonly').objectStore(name));
+  return new Promise((resolve, reject) => {
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
 }
 
 // Kartendaten nie mit Fotos speichern
@@ -61,35 +56,41 @@ const withoutPhotos = (card) => {
 };
 
 export async function allCards() {
-  const list = await asPromise((await store('cards', 'readonly')).getAll());
+  const list = await read('cards', (s) => s.getAll());
   return list.sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''));
 }
-export async function getCard(id) { return asPromise((await store('cards', 'readonly')).get(id)); }
-export async function putCard(card) { await asPromise((await store('cards', 'readwrite')).put(withoutPhotos(card))); return card; }
+export async function getCard(id) { return read('cards', (s) => s.get(id)); }
+export async function putCard(card) {
+  const data = withoutPhotos(card);
+  await write('cards', (tx) => tx.objectStore('cards').put(data));
+  return card;
+}
 
 export async function deleteCard(id) {
-  const db = await open();
-  const tx = db.transaction(['cards', 'photos'], 'readwrite');
-  tx.objectStore('cards').delete(id);
-  tx.objectStore('photos').delete(id);
-  return new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); });
+  return write(['cards', 'photos'], (tx) => {
+    tx.objectStore('cards').delete(id);
+    tx.objectStore('photos').delete(id);
+  });
 }
 
 export async function clearAll() {
-  const db = await open();
-  const tx = db.transaction(['cards', 'photos'], 'readwrite');
-  tx.objectStore('cards').clear();
-  tx.objectStore('photos').clear();
-  return new Promise((resolve, reject) => { tx.oncomplete = () => resolve(); tx.onerror = () => reject(tx.error); });
+  return write(['cards', 'photos'], (tx) => {
+    tx.objectStore('cards').clear();
+    tx.objectStore('photos').clear();
+  });
 }
 
-// ---------- Fotos: { id, full, thumb }
+// ---------- Fotos: { id, full, thumb, type } mit full/thumb als ArrayBuffer
 
-export async function allPhotos() { return asPromise((await store('photos', 'readonly')).getAll()); }
-export async function getPhoto(id) { return asPromise((await store('photos', 'readonly')).get(id)); }
+export async function allPhotos() { return read('photos', (s) => s.getAll()); }
+export async function getPhoto(id) { return read('photos', (s) => s.get(id)); }
+
+// Nimmt Blob oder ArrayBuffer. Die Bytes werden VOR dem Schreiben gelesen.
+const toBuffer = async (v) => (v instanceof ArrayBuffer ? v : v instanceof Blob ? v.arrayBuffer() : null);
 export async function putPhoto(id, full, thumb) {
-  const rec = { id, full: full || null, thumb: thumb || null };
-  await asPromise((await store('photos', 'readwrite')).put(rec));
+  const rec = { id, full: await toBuffer(full), thumb: await toBuffer(thumb), type: 'image/jpeg' };
+  if (!rec.full) throw new Error('Kein Foto zum Speichern.');
+  await write('photos', (tx) => tx.objectStore('photos').put(rec));
   return rec;
 }
 
