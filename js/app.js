@@ -8,8 +8,9 @@ import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
+import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.3.0';
+export const APP_VERSION = '2.4.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2461,6 +2462,7 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="welcome"><span class="k">${icon.info}Einführung ansehen</span><span class="v">${icon.chevron}</span></button>
     </div>
 
     <h2 class="sub-title">Daten</h2>
@@ -2995,6 +2997,7 @@ app.addEventListener('click', async (e) => {
       }, 'Die KI erkennt die Sprache beim Scannen selbst. Hier kannst du sie korrigieren.');
       break;
     }
+    case 'welcome': showWelcome({ onDone: () => render() }); break;
     case 'theme':
       openChoiceSheet('Darstellung', [['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']], prefs.theme, (v) => { prefs.theme = v; });
       break;
@@ -3113,6 +3116,8 @@ async function start() {
   if (location.hash === '#/scan') location.replace('#/');
   render();
   hideSplash();
+  // Beim ersten Öffnen: Einführung, zum Schluss der Gemini-Schlüssel
+  if (!welcomed() && (!cards.length || !AI.hasKey())) setTimeout(() => showWelcome({ onDone: () => render() }), 450);
   warmImages();
   checkUpdate();
   // Preise einmal am Tag still im Hintergrund auffrischen

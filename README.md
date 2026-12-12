@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.4.0: Willkommen
+
+Beim ersten Öffnen führt eine kurze Tour durch die App (zum Durchtippen oder Wischen): Willkommen mit optionalem Namen für die Begrüßung, Karte fotografieren (Scannen, Stapel, Suchen), Sammlung (Spiele, Ansichten, Sortieren, Filter), Preise und Kurse, Profil und Einstellungen (wo Profil und Zahnrad sitzen, Hinweis auf die Sicherung). Zum Schluss als Pflichtschritt der **Gemini-Schlüssel** mit Anleitung, Link zu AI Studio und Prüfung; läuft Cultor Flora im selben Browser, lässt sich dessen Schlüssel übernehmen. „Später einrichten“ geht nur mit zweitem Tipp und Warnung. Die Tour erscheint, solange noch keine Karten oder kein Schlüssel da sind, und lässt sich unter Einstellungen → „Einführung ansehen“ jederzeit wieder öffnen.
+
 ## Neu in 2.3.0 (Aussehen)
 
 - **Spielsymbole:** Jedes Spiel hat eine eigene Farbe und ein eigenes, selbst gezeichnetes Symbol (Pokémon: Blitz in Gelb, One Piece: Steuerrad in Rot, Yu-Gi-Oh!: Siegel in Lila). Offizielle Logos sind markenrechtlich geschützt und werden bewusst nicht verwendet.

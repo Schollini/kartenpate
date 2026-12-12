@@ -41,7 +41,7 @@ function blobToBase64(blob) {
 }
 
 async function call(body, signal, model = getModel(), key = getKey()) {
-  if (!key) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du findest die Einstellung im Profil.');
+  if (!key) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du findest die Einstellung im Profil unter dem Zahnrad.');
   let res;
   try {
     res = await fetch(`${ENDPOINT}${encodeURIComponent(model)}:generateContent`, {
@@ -68,9 +68,9 @@ async function call(body, signal, model = getModel(), key = getKey()) {
 
 function explainError(status, msg, model) {
   const m = msg.toLowerCase();
-  if (m.includes('api key not valid') || m.includes('api_key_invalid') || status === 401) return 'Der Gemini-Schlüssel ist ungültig. Prüf ihn im Profil.';
-  if (status === 429) return 'Das kostenlose Kontingent ist gerade aufgebraucht. Versuch es in ein paar Minuten wieder oder wähl im Profil ein anderes Modell.';
-  if (status === 404) return `Das Modell „${model}“ ist nicht verfügbar. Wähl im Profil ein anderes Modell.`;
+  if (m.includes('api key not valid') || m.includes('api_key_invalid') || status === 401) return 'Der Gemini-Schlüssel ist ungültig. Prüf ihn in den Einstellungen (Profil → Zahnrad).';
+  if (status === 429) return 'Das kostenlose Kontingent ist gerade aufgebraucht. Versuch es in ein paar Minuten wieder oder wähl in den Einstellungen ein anderes Modell.';
+  if (status === 404) return `Das Modell „${model}“ ist nicht verfügbar. Wähl in den Einstellungen ein anderes Modell.`;
   if (status === 403 && m.includes('location')) return 'Die KI ist von deinem Standort aus gerade nicht erreichbar.';
   if (status === 403) return 'Der Gemini-Schlüssel hat keine Berechtigung. Erstell unter aistudio.google.com einen neuen Schlüssel.';
   if (status >= 500) return 'Bei Google gibt es gerade eine Störung. Versuch es gleich noch einmal.';
