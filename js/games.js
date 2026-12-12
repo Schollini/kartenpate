@@ -118,11 +118,10 @@ export async function findOnePiece(ai) {
   let list = code ? await opVersions(code) : [];
   if (!list.length && ai.name) list = await searchOnePiece(ai.name);
   if (!list.length) return { best: null, candidates: [] };
-  // Hinweis der KI auf Parallel/Alternate Art nutzen
-  if (list.length > 1 && ai.altArt === false) {
-    const plain = list.filter((d) => !/parallel|alternate|manga|special|sp\b/i.test(d.name));
-    if (plain.length === 1) return { best: plain[0], candidates: list };
-  }
+  // Die Versionen unterscheiden sich im Preis teils um das Hundertfache (normal, Reprint, Parallel,
+  // Manga, SP): deshalb immer auswählen lassen. Passend zum Hinweis der KI zuerst normal oder zuerst Alt-Art.
+  const alt = (d) => /parallel|alternate|manga|\bsp\b|gold|wanted/i.test(d.name);
+  list.sort((a, b) => (ai.altArt ? alt(b) - alt(a) : alt(a) - alt(b)));
   return { best: list.length === 1 ? list[0] : null, candidates: list };
 }
 
