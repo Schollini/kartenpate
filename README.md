@@ -12,7 +12,7 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 **Sammlung:** Oben der Gesamtwert (lässt sich mit dem Auge daneben ausblenden), darunter drei Ansichten:
 
-- **Alle Karten:** Raster, sortierbar nach Neueste, Wert und Name, mit Suche nach Name, Set, Nummer oder Sprache.
+- **Alle Karten:** Raster, sortierbar nach Neueste, Wert und Name, mit Suche nach Name, Set, Nummer oder Sprache. Neben jedem Preis steht klein in Grün oder Rot, wie viel Prozent der heutige Trendpreis über oder unter dem 7-Tage-Schnitt auf Cardmarket liegt.
 - **Sets:** jedes Set als Zeile mit Kartenzahl, Fortschritt („4 von 165“) und Wert. Ein Tipp öffnet das Set mit allen Karten nach Nummer und einem Fortschrittsbalken.
 - **Kurse:** wie eine Aktienliste. „Kurse aktualisieren“ holt alle Preise, darunter Gestiegen und Gefallen mit Prozent und ▲/▼, oben die Veränderung der ganzen Sammlung. Zeiträume: seit der letzten Aktualisierung, 7 und 30 Tage (heutiger Trend gegenüber dem Cardmarket-Durchschnitt) und seit dem Scan.
 - **Alben:** eigene Zusammenstellungen wie „Tauschordner“. Neues Album anlegen, Karten auswählen (antippen legt sie hinein oder nimmt sie heraus), umbenennen oder löschen über den Stift oben rechts. Eine Karte kann in mehreren Alben stecken; auf der Kartenseite unter „Alben“ lässt sie sich zuordnen. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.

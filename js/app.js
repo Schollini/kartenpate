@@ -8,7 +8,7 @@ import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 import { lineChart, bindCharts } from './charts.js';
 
-export const APP_VERSION = '1.6.0';
+export const APP_VERSION = '1.6.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -98,6 +98,16 @@ const value = (c) => (c?.price?.currency === 'EUR' ? c.price.value : null);
 const totalValue = (list) => list.reduce((sum, c) => sum + (value(c) || 0), 0);
 const numberLabel = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
 const priceShort = (c) => (c.price ? `<b>${esc(fmtMoney(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
+// Kleine Prozentangabe neben dem Preis: heutiger Trend gegenüber dem 7-Tage-Schnitt auf Cardmarket
+function tileMove(c) {
+  const p = c.price;
+  if (!p?.value || !Number.isFinite(p.avg7) || p.avg7 <= 0) return '';
+  const pct = (p.value - p.avg7) / p.avg7;
+  const dir = Math.abs(pct) < 0.0005 ? 'flat' : pct > 0 ? 'up' : 'down';
+  const num = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(Math.abs(pct) * 100);
+  const word = dir === 'up' ? 'gestiegen' : dir === 'down' ? 'gefallen' : 'unverändert';
+  return ` <span class="tile-move ${dir}" title="Gegenüber dem 7-Tage-Schnitt"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span>${dir === 'flat' ? '0 %' : `${num} %`}<span class="visually-hidden"> ${word} gegenüber dem 7-Tage-Schnitt</span></span>`;
+}
 const plural = (n, one, many) => `${n.toLocaleString('de-DE')} ${n === 1 ? one : many}`;
 // Sprache der Karte selbst (von der KI erkannt), nicht die Sprache der Datenbank-Abfrage
 const langOf = (c) => c.language || c.ai?.language || c.lang || '';
@@ -119,7 +129,7 @@ function valueToggle(list) {
 function tile(c) {
   return `<a class="tile" href="#/karte/${esc(c.id)}">${cardImg(thumbSrc(c))}
     <span class="tile-name">${esc(c.name || 'Unbekannte Karte')}</span>
-    <span class="tile-price">${priceShort(c)}</span></a>`;
+    <span class="tile-price">${priceShort(c)}${tileMove(c)}</span></a>`;
 }
 
 // Preis zur gewählten Variante berechnen und in den Verlauf schreiben
@@ -1056,7 +1066,7 @@ const inShowcase = (id) => showcaseIds().includes(id);
 function showcaseTile(c, i) {
   return `<a class="tile sc-tile" href="#/karte/${esc(c.id)}"><span class="sc-rank" aria-hidden="true">${i + 1}</span>${cardImg(thumbSrc(c))}
     <span class="tile-name">${esc(c.name || 'Unbekannte Karte')}</span>
-    <span class="tile-price">${priceShort(c)}</span></a>`;
+    <span class="tile-price">${priceShort(c)}${tileMove(c)}</span></a>`;
 }
 
 function viewProfile() {
