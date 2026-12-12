@@ -63,7 +63,10 @@ export async function importBackup(file) {
   if (data.profile && typeof data.profile === 'object') {
     try {
       const own = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {};
-      if (!own.name && data.profile.name) localStorage.setItem('karten.profile', JSON.stringify({ ...data.profile, ...own, name: data.profile.name }));
+      const merged = { ...own };
+      if (!own.name && data.profile.name) merged.name = data.profile.name;
+      if (!(own.showcase || []).length && Array.isArray(data.profile.showcase)) merged.showcase = data.profile.showcase;
+      localStorage.setItem('karten.profile', JSON.stringify(merged));
     } catch { /* egal */ }
   }
   return { added, skipped: data.cards.length - added };

@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.1.0';
+export const APP_VERSION = '1.2.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -138,7 +138,7 @@ function renderTabbar(page) {
   const tabs = [
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' },
     { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: page === 'sammlung' || page === 'karte' },
-    { href: '#/profil', label: 'Profil', ic: icon.user, on: page === 'profil' },
+    { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
 }
@@ -154,6 +154,8 @@ function render() {
   if (page === 'sammlung') html = viewCollection();
   else if (page === 'karte') html = viewCard(arg);
   else if (page === 'profil') html = viewProfile();
+  else if (page === 'einstellungen') html = viewSettings();
+  else if (page === 'vitrine') html = viewShowcaseEdit();
   else if (page === 'scan') html = viewScan();
   else html = viewStart();
   if (html === null) return; // Ansicht hat umgeleitet
@@ -553,7 +555,8 @@ function viewCard(id) {
     <h2 class="sub-title">Angaben</h2>
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
-      ${c.tcgId ? `<button class="btn ghost block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
+      <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
+      ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       <a class="btn outline block" href="${esc(TCG.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
       <button class="btn outline block" type="button" data-act="reassign">${icon.edit}Andere Karte zuordnen</button>
       <button class="link-btn danger" type="button" data-act="delete">${icon.trash}Aus der Sammlung entfernen</button>
@@ -668,6 +671,24 @@ async function reassign(id, d) {
 
 // ---------- Profil und Einstellungen
 
+// ---------- Vitrine (Lieblingskarten in eigener Reihenfolge)
+
+const SHOWCASE_MAX = 12;
+function showcaseIds() {
+  const ids = Array.isArray(prefs.profile.showcase) ? prefs.profile.showcase : [];
+  return ids.filter((id) => byId(id));
+}
+function setShowcase(ids) {
+  prefs.profile = { ...prefs.profile, showcase: ids.slice(0, SHOWCASE_MAX) };
+}
+const inShowcase = (id) => showcaseIds().includes(id);
+
+function showcaseTile(c, i) {
+  return `<a class="tile sc-tile" href="#/karte/${esc(c.id)}"><span class="sc-rank" aria-hidden="true">${i + 1}</span>${cardImg(thumbSrc(c))}
+    <span class="tile-name">${esc(c.name || 'Unbekannte Karte')}</span>
+    <span class="tile-price">${priceShort(c)}</span></a>`;
+}
+
 function viewProfile() {
   document.title = 'Profil · Kartenpate';
   const p = prefs.profile;
@@ -675,9 +696,28 @@ function viewProfile() {
   const initial = name ? name.trim()[0].toUpperCase() : '';
   const first = cards.length ? cards[cards.length - 1].createdAt : '';
   const sets = new Set(cards.map((c) => c.setId || c.setName).filter(Boolean));
-  const top = [...cards].filter((c) => value(c)).sort((a, b) => value(b) - value(a)).slice(0, 8);
-  const themeName = { '': 'Wie das Gerät', light: 'Hell', dark: 'Dunkel' }[prefs.theme] || 'Wie das Gerät';
+  const show = showcaseIds().map(byId);
+  const [star, ...rest] = show;
+  let showcase;
+  if (!cards.length) {
+    showcase = `<div class="empty sc-empty"><div class="ghost-card">${icon.star}</div>
+      <p>Hier zeigst du später deine Lieblingskarten. Scann zuerst ein paar Karten.</p></div>`;
+  } else if (!show.length) {
+    showcase = `<div class="empty sc-empty"><div class="ghost-card">${icon.star}</div>
+      <p>Such dir deine Lieblingskarten aus und bring sie in deine Reihenfolge.</p>
+      <a class="btn primary" href="#/vitrine">${icon.plus}Vitrine einrichten</a></div>`;
+  } else {
+    showcase = `
+      <a class="sc-star" href="#/karte/${esc(star.id)}">
+        <span class="sc-star-img">${cardImg(photoSrc(star), '')}</span>
+        <span class="sc-star-name">${esc(star.name)}</span>
+        <span class="sc-star-meta">${esc([star.setName, numberLabel(star)].filter(Boolean).join(' · '))}${star.price ? ` · ${esc(fmtMoney(star.price.value, star.price.currency))}` : ''}</span>
+      </a>
+      ${rest.length ? `<div class="card-grid sc-grid">${rest.map((c, i) => showcaseTile(c, i + 1)).join('')}</div>` : ''}`;
+  }
   return `
+    <div class="top-bar profile-bar"><span></span>
+      <a class="round-btn" href="#/einstellungen" aria-label="Einstellungen">${icon.gear}</a></div>
     <div class="profile-head">
       <button class="avatar" type="button" data-act="name" aria-label="Namen ändern">${initial ? esc(initial) : icon.user}</button>
       <h1>${esc(name || 'Dein Profil')}</h1>
@@ -689,9 +729,45 @@ function viewProfile() {
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-sort="set"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
-    ${top.length ? `<h2 class="sub-title">Wertvollste Karten</h2><div class="recent-row">${top.map(tile).join('')}</div>` : ''}
+    <h2 class="sub-title">Meine Vitrine ${show.length ? '<a href="#/vitrine">Bearbeiten</a>' : ''}</h2>
+    ${showcase}`;
+}
 
-    <h2 class="sub-title">Einstellungen</h2>
+function viewShowcaseEdit() {
+  document.title = 'Vitrine bearbeiten · Kartenpate';
+  const ids = showcaseIds();
+  const chosen = ids.map(byId);
+  const others = [...cards].filter((c) => !ids.includes(c.id)).sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
+  const full = ids.length >= SHOWCASE_MAX;
+  return `
+    <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
+    <header class="page-hero"><div>
+      <h1 class="display">Vitrine</h1>
+      <p class="hero-sub">Bis zu ${SHOWCASE_MAX} Lieblingskarten, die erste steht groß oben.</p>
+    </div></header>
+    <h2 class="sub-title">In der Vitrine <span class="count">${ids.length} von ${SHOWCASE_MAX}</span></h2>
+    ${chosen.length ? `<ol class="sc-list">${chosen.map((c, i) => `<li>
+      <span class="sc-pos" aria-hidden="true">${i + 1}</span>
+      <span class="sc-thumb">${cardImg(thumbSrc(c))}</span>
+      <span class="sc-info"><b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span></span>
+      <span class="sc-btns">
+        <button class="icon-btn" type="button" data-act="sc-up" data-id="${esc(c.id)}" aria-label="${esc(c.name)} nach oben" ${i === 0 ? 'disabled' : ''}>${icon.up}</button>
+        <button class="icon-btn" type="button" data-act="sc-down" data-id="${esc(c.id)}" aria-label="${esc(c.name)} nach unten" ${i === chosen.length - 1 ? 'disabled' : ''}>${icon.down}</button>
+        <button class="icon-btn" type="button" data-act="sc-remove" data-id="${esc(c.id)}" aria-label="${esc(c.name)} aus der Vitrine nehmen">${icon.close}</button>
+      </span></li>`).join('')}</ol>` : '<p class="muted">Noch leer. Tipp unten auf eine Karte, um sie hineinzustellen.</p>'}
+    <h2 class="sub-title">Aus deiner Sammlung ${full ? '<span class="count">Vitrine ist voll</span>' : ''}</h2>
+    ${others.length ? `<div class="choice-grid">${others.map((c) => `<button class="choice" type="button" data-act="sc-add" data-id="${esc(c.id)}" ${full ? 'disabled' : ''} aria-label="${esc(c.name)} in die Vitrine">
+      ${cardImg(thumbSrc(c))}<span><b>${esc(c.name)}</b>${c.price ? esc(fmtMoney(c.price.value, c.price.currency)) : ''}</span></button>`).join('')}</div>`
+      : '<p class="muted">Alle Karten stehen schon in der Vitrine.</p>'}
+    <div class="btn-col"><button class="btn primary block" type="button" data-act="back-profile">Fertig</button></div>`;
+}
+
+function viewSettings() {
+  document.title = 'Einstellungen · Kartenpate';
+  const themeName = { '': 'Wie das Gerät', light: 'Hell', dark: 'Dunkel' }[prefs.theme] || 'Wie das Gerät';
+  return `
+    <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
+    <header class="page-hero"><div><h1 class="display">Einstellungen</h1></div></header>
     <div class="set-list">
       <button class="set-row" type="button" data-act="key"><span class="k">${icon.key}Gemini-Schlüssel</span><span class="v">${AI.hasKey() ? '<span class="ok-dot"></span>Eingetragen' : '<span class="warn-dot"></span>Fehlt'}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
@@ -895,6 +971,34 @@ app.addEventListener('click', async (e) => {
       render();
       toast(prefs.hideValue ? 'Gesamtwert ausgeblendet' : 'Gesamtwert wird angezeigt');
       break;
+
+    case 'back-profile': goBack('#/profil'); break;
+    case 'sc-add':
+    case 'sc-remove':
+    case 'sc-up':
+    case 'sc-down':
+    case 'sc-toggle': {
+      const id = el.dataset.id || arg;
+      const ids = showcaseIds();
+      const i = ids.indexOf(id);
+      if (act === 'sc-add' || (act === 'sc-toggle' && i < 0)) {
+        if (ids.length >= SHOWCASE_MAX) { toast(`In die Vitrine passen ${SHOWCASE_MAX} Karten. Nimm vorher eine heraus.`); break; }
+        if (i < 0) ids.push(id);
+        if (act === 'sc-toggle') toast('In die Vitrine gestellt', { label: 'Ansehen', run: () => { location.hash = '#/profil'; } });
+      } else if (act === 'sc-remove' || act === 'sc-toggle') {
+        if (i >= 0) ids.splice(i, 1);
+        if (act === 'sc-toggle') toast('Aus der Vitrine genommen');
+      } else if (act === 'sc-up' && i > 0) {
+        [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
+      } else if (act === 'sc-down' && i >= 0 && i < ids.length - 1) {
+        [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
+      }
+      setShowcase(ids);
+      render();
+      // Fokus beim verschobenen Knopf halten, damit man mehrmals tippen kann
+      if (act === 'sc-up' || act === 'sc-down') app.querySelector(`[data-act="${act}"][data-id="${CSS.escape(id)}"]:not([disabled])`)?.focus();
+      break;
+    }
     case 'refresh': refreshPrices(); break;
 
     case 'back': goBack('#/sammlung'); break;

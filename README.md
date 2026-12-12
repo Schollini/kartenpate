@@ -14,7 +14,9 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 **Kartenseite:** Dein Foto oder das Katalogbild, Preis mit Verlauf, Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
 
-**Profil:** Name, Anzahl Karten, Gesamtwert, Anzahl Sets, die wertvollsten Karten. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die Einstellungen: Gemini-Schlüssel, KI-Modell, Gesamtwert anzeigen, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden.
+**Profil:** Dein persönlicher Bereich mit Name, Anzahl Karten, Gesamtwert und Anzahl Sets. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die **Vitrine**: bis zu 12 Lieblingskarten in eigener Reihenfolge, die erste groß. Unter „Bearbeiten“ Karten hinzufügen, mit den Pfeilen sortieren und herausnehmen. Auf jeder Kartenseite gibt es außerdem „In die Vitrine stellen“.
+
+**Einstellungen:** über das Zahnrad oben rechts im Profil: Gemini-Schlüssel, KI-Modell, Gesamtwert anzeigen, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden, alle Karten löschen.
 
 **Sprache:** Die KI erkennt beim Scannen selbst, in welcher Sprache die Karte gedruckt ist (am Regeltext, nicht am Namen), und speichert sie mit der Karte. Name und Set stehen dann in dieser Sprache. Auf der Kartenseite lässt sich die Sprache korrigieren. Der Cardmarket-Preis aus dem Preisführer gilt für alle Sprachen zusammen.
 
