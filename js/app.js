@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.4.1';
+export const APP_VERSION = '1.5.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -50,76 +50,20 @@ async function loadCards() { cards = await DB.allCards(); return cards; }
 const byId = (id) => cards.find((c) => c.id === id);
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
-// Eigene Fotos: id → { full, thumb, fullUrl, thumbUrl } als Blobs im Arbeitsspeicher.
-// Gespeichert sind sie als Bytes (siehe db.js); hier werden daraus frische Blobs gemacht.
-const photos = new Map();
-const brokenPhotos = new Set(); // Karten, deren Foto nicht mehr lesbar ist
-const asBlob = (v, type = 'image/jpeg') => (v instanceof ArrayBuffer ? new Blob([v], { type }) : null);
-// Liest einen Blob aus dem Speicher; wirft, wenn Safari die Datei dahinter verloren hat
-const readBytes = async (b) => (b instanceof Blob ? b.arrayBuffer() : b instanceof ArrayBuffer ? b : null);
-
-async function loadPhotos() {
-  for (const p of photos.values()) dropPhotoUrls(p);
-  photos.clear();
-  brokenPhotos.clear();
-  // Ganz alte Karten (bis 1.3.0): Foto steckt noch in der Karte. Erst Bytes lesen, dann umziehen.
-  for (const c of cards) {
-    if (!(c.photo instanceof Blob) && !(c.thumb instanceof Blob)) continue;
-    try {
-      const full = await readBytes(c.photo || c.thumb);
-      const thumb = c.thumb ? await readBytes(c.thumb).catch(() => null) : null;
-      await DB.putPhoto(c.id, full, thumb);
-      await DB.putCard(c);
-    } catch { brokenPhotos.add(c.id); }
-    delete c.photo;
-    delete c.thumb;
-  }
-  for (const rec of await DB.allPhotos()) {
-    let { full, thumb } = rec;
-    // Fotos aus 1.4.0 liegen noch als Blob vor: in Bytes umwandeln, solange sie lesbar sind
-    if (full instanceof Blob || thumb instanceof Blob) {
-      try {
-        full = await readBytes(full);
-        thumb = thumb ? await readBytes(thumb).catch(() => null) : null;
-        await DB.putPhoto(rec.id, full, thumb);
-      } catch {
-        brokenPhotos.add(rec.id);
-        continue;
-      }
+// Bilder: immer das Katalogbild der Karte aus der Datenbank. Eigene Fotos dienen nur zum Erkennen
+// und werden nicht gespeichert. Fotos aus älteren Versionen werden beim Start einmal gelöscht.
+async function removeOldPhotos() {
+  if (ls.get('karten.photosRemoved', '') === '1') return;
+  try {
+    await DB.clearPhotos();
+    for (const c of cards) {
+      if ('photo' in c || 'thumb' in c) await DB.putCard(c);
     }
-    if (!(full instanceof ArrayBuffer) || !full.byteLength) { brokenPhotos.add(rec.id); continue; }
-    photos.set(rec.id, { full: asBlob(full, rec.type), thumb: asBlob(thumb, rec.type) });
-  }
+    ls.set('karten.photosRemoved', '1');
+  } catch { /* beim nächsten Start noch einmal */ }
 }
-function dropPhotoUrls(p) {
-  if (p?.fullUrl) URL.revokeObjectURL(p.fullUrl);
-  if (p?.thumbUrl) URL.revokeObjectURL(p.thumbUrl);
-}
-async function setPhoto(id, full, thumb) {
-  // Eigene Kopie im Arbeitsspeicher, unabhängig vom Speicher
-  const f = new Blob([await readBytes(full)], { type: 'image/jpeg' });
-  const t = thumb ? new Blob([await readBytes(thumb)], { type: 'image/jpeg' }) : null;
-  await DB.putPhoto(id, f, t);
-  dropPhotoUrls(photos.get(id));
-  photos.set(id, { full: f, thumb: t });
-  brokenPhotos.delete(id);
-}
-function blobUrl(card, kind) {
-  const p = photos.get(card?.id);
-  if (!p) return '';
-  const k = kind === 'photo' ? 'full' : 'thumb';
-  const b = p[k] instanceof Blob ? p[k] : (p.full instanceof Blob ? p.full : null);
-  if (!b) return '';
-  const urlKey = `${k}Url`;
-  p[urlKey] ||= URL.createObjectURL(b);
-  return p[urlKey];
-}
-function dropUrls(id) {
-  dropPhotoUrls(photos.get(id));
-  photos.delete(id);
-}
-const thumbSrc = (c) => blobUrl(c, 'thumb') || TCG.imageUrl(c.image, 'low');
-const photoSrc = (c) => blobUrl(c, 'photo') || TCG.imageUrl(c.image, 'high');
+const thumbSrc = (c) => TCG.imageUrl(c.image, 'low');
+const photoSrc = (c) => TCG.imageUrl(c.image, 'high');
 
 function cardImg(src, alt = '', extra = '') {
   return src
@@ -287,13 +231,6 @@ async function runScan(token) {
       if (!alive(token)) return;
       scan.ai = ai;
       if (!ai.isCard) { scan.status = 'notcard'; render(); return; }
-      // Foto auf die Karte zuschneiden und gerade ziehen (Ecken von der KI), sonst grob nach dem Umriss
-      const { full, thumb } = await Img.cardPhoto(scan.aiBlob, ai);
-      if (!alive(token)) return;
-      scan.photo = full;
-      scan.thumb = thumb;
-      URL.revokeObjectURL(scan.photoUrl);
-      scan.photoUrl = URL.createObjectURL(full);
     }
     scan.status = 'matching';
     render();
@@ -337,7 +274,6 @@ async function saveScan(detail) {
     });
   }
   await DB.putCard(card);
-  if (!existing && scan.photo) await setPhoto(card.id, scan.photo, scan.thumb);
   await loadCards();
   scan.savedId = card.id;
   scan.status = 'done';
@@ -368,10 +304,7 @@ function viewScan() {
     const c = byId(s.savedId);
     if (!c) { scan = null; location.replace('#/'); return null; }
     return `${top}
-      ${c.matched ? `<div class="compare">
-        <figure>${cardImg(s.photoUrl, 'Dein Foto')}<figcaption>Dein Foto</figcaption></figure>
-        <figure>${cardImg(TCG.imageUrl(c.image, 'low'), 'Katalogbild')}<figcaption>Im Katalog</figcaption></figure>
-      </div>` : `<div class="scan-stage">${cardImg(s.photoUrl, 'Dein Foto')}</div>`}
+      <div class="scan-stage">${cardImg(photoSrc(c), c.name)}</div>
       <div class="result-head"><div>
         <h1>${esc(c.name)}</h1>
         <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
@@ -802,8 +735,6 @@ async function refreshPrices({ silent = false } = {}) {
 
 // ---------- Kartenseite
 
-let detailView = 'own';
-
 function viewCard(id) {
   const c = byId(id);
   if (!c) {
@@ -811,10 +742,7 @@ function viewCard(id) {
       <div class="empty"><h2>Karte nicht gefunden</h2><p>Vielleicht wurde sie gelöscht.</p></div>`;
   }
   document.title = `${c.name} · Kartenpate`;
-  const own = blobUrl(c, 'photo');
-  const cat = TCG.imageUrl(c.image, 'high');
-  const showOwn = own && (detailView === 'own' || !cat);
-  const src = showOwn ? own : (cat || own);
+  const src = photoSrc(c);
   const rows = [
     ['Set', esc(c.setName)],
     ['Nummer', esc(numberLabel(c))],
@@ -830,11 +758,8 @@ function viewCard(id) {
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back" aria-label="Zurück">${icon.back}</button></div>
     <div class="detail-photo">
-      <button type="button" data-act="zoom" data-src="${esc(src)}" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, showOwn ? 'Dein Foto der Karte' : 'Katalogbild der Karte')}</button>
-      ${own && cat ? `<div class="utabs" role="group" aria-label="Bild"><button type="button" data-act="view" data-view="own" aria-pressed="${showOwn}">Dein Foto</button><button type="button" data-act="view" data-view="cat" aria-pressed="${!showOwn}">Katalog</button></div>` : ''}
+      ${src ? `<button type="button" data-act="zoom" data-src="${esc(src)}" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, c.name)}</button>` : cardImg('', c.name)}
     </div>
-    ${brokenPhotos.has(c.id) ? `<div class="notice">${icon.alert}<div><p>Dein Foto dieser Karte ist nicht mehr lesbar. Bis dahin siehst du das Katalogbild.</p>
-      <button class="link-btn" type="button" data-act="new-photo">Neues Foto aufnehmen</button></div></div>` : ''}
     <h1 class="detail-title">${esc(c.name)}</h1>
     <p class="detail-sub">${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</p>
     ${priceBlock(c)}
@@ -844,34 +769,10 @@ function viewCard(id) {
     <div class="btn-col">
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
-      <button class="btn outline block" type="button" data-act="new-photo" ${photoBusy === c.id ? 'disabled' : ''}>${icon.scan}${photoBusy === c.id ? 'Foto wird zugeschnitten …' : own ? 'Neues Foto aufnehmen' : 'Eigenes Foto aufnehmen'}</button>
-      ${own ? `<button class="btn outline block" type="button" data-act="recrop">${icon.crop}${recropping === c.id ? 'Wird zugeschnitten …' : 'Foto auf die Karte zuschneiden'}</button>` : ''}
       <a class="btn outline block" href="${esc(TCG.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
       <button class="btn outline block" type="button" data-act="reassign">${icon.edit}Andere Karte zuordnen</button>
       <button class="link-btn danger" type="button" data-act="delete">${icon.trash}Aus der Sammlung entfernen</button>
     </div>`;
-}
-
-// Vorhandenes Foto nachträglich auf die Karte zuschneiden (für Karten, die vorher gescannt wurden)
-let recropping = '';
-async function recrop(id) {
-  const c = byId(id);
-  const p = photos.get(id);
-  if (!c || !(p?.full instanceof Blob) || recropping) return;
-  if (!AI.hasKey()) { openKeySheet(() => recrop(id)); return; }
-  recropping = id;
-  render();
-  try {
-    const { card: ai } = await AI.identifyCard(p.full);
-    const out = await Img.cardPhoto(p.full, ai);
-    if (!out.straightened && !Img.boxToCrop(ai.box)) throw new Error('Die Kartenränder waren auf dem Foto nicht zu finden. Fotografier die Karte am besten neu, flach auf einem dunklen Untergrund.');
-    await setPhoto(id, out.full, out.thumb);
-    toast(out.straightened ? 'Foto zugeschnitten und gerade gezogen' : 'Foto zugeschnitten');
-  } catch (ex) {
-    toast(ex.message);
-  }
-  recropping = '';
-  render();
 }
 
 async function refreshOne(id) {
@@ -891,27 +792,13 @@ async function refreshOne(id) {
   }
 }
 
-// Blob vom Speicher in eine eigene Kopie im Arbeitsspeicher holen (die Datei dahinter verschwindet beim Löschen)
-const copyBlob = async (b) => (b instanceof Blob ? new Blob([await b.arrayBuffer()], { type: b.type || 'image/jpeg' }) : null);
-
 async function removeCard(id, { undo = true } = {}) {
   const c = byId(id);
   if (!c) return;
-  let keep = null;
-  if (undo) {
-    const p = photos.get(id);
-    try { keep = p ? { full: await copyBlob(p.full), thumb: await copyBlob(p.thumb) } : null; } catch { keep = null; }
-  }
   await DB.deleteCard(id);
-  dropUrls(id);
   await loadCards();
   if (undo) {
-    toast('Karte entfernt', { label: 'Rückgängig', run: async () => {
-      await DB.putCard(c);
-      if (keep) await setPhoto(id, keep.full, keep.thumb);
-      await loadCards();
-      render();
-    } }, 6000);
+    toast('Karte entfernt', { label: 'Rückgängig', run: async () => { await DB.putCard(c); await loadCards(); render(); } }, 6000);
   }
 }
 
@@ -1103,7 +990,6 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="export"><span class="k">${icon.download}Sicherung erstellen</span><span class="v">${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="import"><span class="k">${icon.upload}Sicherung laden</span><span class="v">${icon.chevron}</span></button>
       <button class="set-row danger" type="button" data-act="wipe"><span class="k">${icon.trash}Alle Karten löschen</span></button>
-      <div class="set-row static"><span class="k">${icon.image}Eigene Fotos</span><span class="v">${photos.size} gespeichert${brokenPhotos.size ? `, ${brokenPhotos.size} nicht lesbar` : ''}</span></div>
       <div class="set-row static"><span class="k">${icon.info}Version</span><span class="v">${APP_VERSION}</span></div>
     </div>
     <p class="muted small" style="margin-top:18px">Alle Karten und Fotos bleiben auf diesem Gerät. Zum Erkennen geht nur das eine Foto an Google Gemini. Die Preise kommen aus dem Cardmarket-Preisführer, über die freie Kartendatenbank TCGdex.</p>`;
@@ -1203,7 +1089,6 @@ async function importData(file) {
   try {
     const { added, skipped } = await Backup.importBackup(file);
     await loadCards();
-    await loadPhotos();
     render();
     toast(`${plural(added, 'Karte', 'Karten')} geladen${skipped ? `, ${skipped} schon vorhanden` : ''}.`);
   } catch (ex) {
@@ -1225,6 +1110,7 @@ app.addEventListener('click', async (e) => {
     case 'search-new': openSearchSheet({ onPick: addWithoutPhoto }); break;
 
     case 'scan-close':
+      if (scan?.photoUrl) URL.revokeObjectURL(scan.photoUrl);
       scan = null;
       location.hash = '#/';
       break;
@@ -1368,14 +1254,8 @@ app.addEventListener('click', async (e) => {
     case 'refresh': refreshPrices(); break;
 
     case 'back': goBack('#/sammlung'); break;
-    case 'view': detailView = el.dataset.view === 'cat' ? 'cat' : 'own'; render(); break;
     case 'zoom': viewImage(el.dataset.src, 'Karte'); break;
     case 'refresh-one': el.disabled = true; await refreshOne(arg); break;
-    case 'recrop': recrop(arg); break;
-    case 'new-photo':
-      photoFor = arg;
-      camInput.click();
-      break;
     case 'reassign': {
       const c = byId(arg);
       openSearchSheet({ title: 'Andere Karte zuordnen', prefill: c ? `${c.ai?.name || c.name} ${c.ai?.number || c.localId || ''}`.trim() : '', onPick: (d) => reassign(arg, d) });
@@ -1419,7 +1299,6 @@ app.addEventListener('click', async (e) => {
       if (!cards.length) { toast('Die Sammlung ist schon leer.'); break; }
       if (await confirmDialog(`Wirklich alle ${cards.length} Karten löschen? Das lässt sich nicht rückgängig machen. Erstell vorher am besten eine Sicherung.`, { ok: 'Alles löschen', danger: true })) {
         await DB.clearAll();
-        cards.forEach((c) => dropUrls(c.id));
         await loadCards();
         render();
         toast('Alle Karten gelöscht');
@@ -1438,36 +1317,10 @@ app.addEventListener('input', (e) => {
 
 function afterRender() { /* Platz für spätere Ergänzungen */ }
 
-// Neues Foto für eine vorhandene Karte statt eines neuen Scans
-let photoFor = '';
-let photoBusy = '';
-async function replacePhoto(id, file) {
-  photoBusy = id;
-  render();
-  try {
-    const aiBlob = await Img.prepareForAi(file);
-    let ai = null;
-    // Mit Schlüssel liefert die KI die Ecken zum Zuschneiden; ohne bleibt das Foto, wie es ist
-    if (AI.hasKey()) ai = (await AI.identifyCard(aiBlob).catch(() => ({ card: null }))).card;
-    const out = await Img.cardPhoto(aiBlob, ai);
-    await setPhoto(id, out.full, out.thumb);
-    detailView = 'own';
-    toast(out.straightened ? 'Neues Foto gespeichert, zugeschnitten und gerade gezogen' : 'Neues Foto gespeichert');
-  } catch (ex) {
-    toast(ex.message || 'Das Foto konnte nicht gespeichert werden.');
-  }
-  photoBusy = '';
-  render();
-}
-
 const takeFile = (input) => () => {
   const file = input.files?.[0];
   input.value = '';
-  const target = photoFor;
-  photoFor = '';
-  if (!file) return;
-  if (target && byId(target)) replacePhoto(target, file);
-  else startScan(file);
+  if (file) startScan(file);
 };
 camInput.addEventListener('change', takeFile(camInput));
 pickInput.addEventListener('change', takeFile(pickInput));
@@ -1504,7 +1357,7 @@ async function start() {
   if (location.search.includes('update=')) history.replaceState(null, '', location.pathname + location.hash);
   try {
     await loadCards();
-    await loadPhotos();
+    await removeOldPhotos();
   } catch (ex) {
     app.innerHTML = `<div class="empty"><h2>Speicher nicht verfügbar</h2><p>${esc(ex.message || '')}</p></div>`;
     return;

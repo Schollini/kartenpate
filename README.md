@@ -4,7 +4,7 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 ## Was die App kann
 
-**Scannen:** Auf der Startseite auf die Kartenfläche mit dem Plus tippen, Karte fotografieren. Google Gemini liest Name, Nummer und Set vom Foto ab, die App sucht die Karte in der freien Kartendatenbank TCGdex und holt den Preis. Die Karte landet sofort in der Sammlung, mit deinem Foto (die KI liefert die vier Ecken, die App schneidet alles außerhalb der Karte weg und zieht sie gerade, auch wenn sie schräg lag), Name, Set, Nummer und Preis. „Nächste Karte scannen“ öffnet gleich wieder die Kamera.
+**Scannen:** Auf der Startseite auf die Kartenfläche mit dem Plus tippen, Karte fotografieren. Google Gemini liest Name, Nummer und Set vom Foto ab, die App sucht die Karte in der freien Kartendatenbank TCGdex und holt den Preis. Die Karte landet sofort in der Sammlung, mit dem offiziellen Kartenbild aus der Datenbank, Name, Set, Nummer und Preis. Dein Foto dient nur zum Erkennen und wird nicht gespeichert. „Nächste Karte scannen“ öffnet gleich wieder die Kamera.
 
 **Wenn mehrere Karten passen:** Ist z. B. die Zahl nach dem Schrägstrich nicht lesbar, zeigt die App die passenden Karten mit Katalogbild zur Auswahl. Findet sie gar nichts, kann man selbst suchen („Glurak 4/102“) oder die Karte ohne Preis speichern.
 
@@ -16,7 +16,7 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 - **Sets:** jedes Set als Zeile mit Kartenzahl, Fortschritt („4 von 165“) und Wert. Ein Tipp öffnet das Set mit allen Karten nach Nummer und einem Fortschrittsbalken.
 - **Alben:** eigene Zusammenstellungen wie „Tauschordner“. Neues Album anlegen, Karten auswählen (antippen legt sie hinein oder nimmt sie heraus), umbenennen oder löschen über den Stift oben rechts. Eine Karte kann in mehreren Alben stecken; auf der Kartenseite unter „Alben“ lässt sie sich zuordnen. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
 
-**Kartenseite:** Dein Foto oder das Katalogbild, Preis mit Verlauf, Angaben zur Karte, „Foto auf die Karte zuschneiden“ (für ältere Fotos), Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
+**Kartenseite:** Das Kartenbild (antippen zum Vergrößern), Preis mit Verlauf, Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
 
 **Profil:** Dein persönlicher Bereich mit Name, Anzahl Karten, Gesamtwert und Anzahl Sets. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die **Vitrine**: bis zu 12 Lieblingskarten in eigener Reihenfolge, die erste groß. Unter „Bearbeiten“ Karten hinzufügen, mit den Pfeilen sortieren und herausnehmen. Auf jeder Kartenseite gibt es außerdem „In die Vitrine stellen“.
 
@@ -28,7 +28,7 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 Wie bei Pflanzpate trägt jeder seinen eigenen kostenlosen Schlüssel ein (aistudio.google.com/apikey). Er bleibt auf dem Gerät. Läuft Pflanzpate im selben Browser unter schollini.github.io, bietet die App an, den Schlüssel von dort zu übernehmen.
 
-Nur das eine Foto geht zum Erkennen an Google. Alles andere bleibt auf dem Gerät. Es gibt keinen eigenen Server und keine laufenden Kosten.
+Nur das eine Foto geht zum Erkennen an Google und wird danach verworfen. Alles andere bleibt auf dem Gerät. Es gibt keinen eigenen Server und keine laufenden Kosten.
 
 ## Aufs iPhone holen
 
@@ -41,7 +41,7 @@ Wichtig: Die Daten gehören zu der App auf dem Home-Bildschirm. Was du im normal
 ## Technik
 
 - Reines HTML, CSS und JavaScript, ohne Build-Schritt, läuft auf GitHub Pages
-- Speicher: IndexedDB im Browser. Fotos liegen in einem eigenen Bereich (`photos`), getrennt von den Kartendaten (`cards`), und zwar als reine Bytes (ArrayBuffer), nicht als Blob. Safari speichert Blobs als eigene Dateien; wird ein Blob aus dem Speicher erneut gespeichert (Preis-Aktualisierung, Umzug in einen anderen Bereich), kann die Datei dahinter verschwinden. Ältere Fotos werden beim Start in Bytes umgewandelt; nicht mehr lesbare Fotos zeigt die Kartenseite an, mit „Neues Foto aufnehmen“.
+- Speicher: IndexedDB im Browser, nur Kartendaten. Eigene Fotos werden nicht gespeichert (seit 1.5.0); Fotos aus älteren Versionen werden beim ersten Start gelöscht. Die Bilder kommen von TCGdex (`assets.tcgdex.net`); fehlt das Bild in der Kartensprache, nimmt die App das englische.
 - Offline-Nutzung über einen Service Worker
 - Kartenerkennung: Google Gemini (`js/ai.js`), Antwort als JSON nach festem Schema
 - Kartendaten und Preise: TCGdex API v2 (`js/tcg.js`), frei und ohne Schlüssel. Die Cardmarket-Preise stammen aus dem offiziellen Cardmarket-Preisführer.

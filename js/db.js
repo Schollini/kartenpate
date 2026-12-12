@@ -1,10 +1,6 @@
-// Speicher im Browser (IndexedDB). Alle Karten und Fotos bleiben auf dem Gerät.
-//
-// Fotos liegen in einem eigenen Bereich („photos“), getrennt von den Kartendaten, und zwar als
-// reine Bytes (ArrayBuffer), nicht als Blob. Grund: Safari auf dem iPhone legt Blobs als eigene
-// Dateien ab. Wird so ein Blob, der aus dem Speicher kommt, erneut gespeichert (beim Aktualisieren
-// eines Preises oder beim Umziehen in einen anderen Bereich), kann Safari die Datei dahinter löschen,
-// und das Foto ist weg. Bytes liegen direkt in der Datenbank und haben dieses Problem nicht.
+// Speicher im Browser (IndexedDB). Alle Karten bleiben auf dem Gerät.
+// Eigene Fotos werden nicht gespeichert: Die App zeigt immer das Katalogbild der Karte.
+// Den Bereich „photos“ gibt es nur noch, damit ältere Fotos aufgeräumt werden können.
 const DB_NAME = 'kartenpate';
 const VERSION = 2;
 let dbPromise = null;
@@ -19,8 +15,6 @@ function open() {
         store.createIndex('createdAt', 'createdAt');
       }
       if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
-      // Fotos aus alten Karten werden nicht hier umgezogen, sondern nach dem Start (migratePhotos),
-      // nachdem ihre Bytes gelesen sind.
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -80,18 +74,10 @@ export async function clearAll() {
   });
 }
 
-// ---------- Fotos: { id, full, thumb, type } mit full/thumb als ArrayBuffer
+// ---------- Fotos aus älteren Versionen (bis 1.4.1) aufräumen; neue werden nicht mehr gespeichert
 
-export async function allPhotos() { return read('photos', (s) => s.getAll()); }
-export async function getPhoto(id) { return read('photos', (s) => s.get(id)); }
-
-// Nimmt Blob oder ArrayBuffer. Die Bytes werden VOR dem Schreiben gelesen.
-const toBuffer = async (v) => (v instanceof ArrayBuffer ? v : v instanceof Blob ? v.arrayBuffer() : null);
-export async function putPhoto(id, full, thumb) {
-  const rec = { id, full: await toBuffer(full), thumb: await toBuffer(thumb), type: 'image/jpeg' };
-  if (!rec.full) throw new Error('Kein Foto zum Speichern.');
-  await write('photos', (tx) => tx.objectStore('photos').put(rec));
-  return rec;
+export async function clearPhotos() {
+  return write('photos', (tx) => tx.objectStore('photos').clear());
 }
 
 // Bitte an den Browser, die Daten nicht von selbst zu löschen

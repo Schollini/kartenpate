@@ -1,5 +1,4 @@
-// Fotos verkleinern, auf die Karte zuschneiden und gerade ziehen, damit der Speicher reicht
-// und in der Sammlung nur die Karte zu sehen ist.
+// Foto für die Erkennung vorbereiten. Gespeichert wird es nicht.
 
 function loadImage(blob) {
   return new Promise((resolve, reject) => {
@@ -14,171 +13,18 @@ function loadImage(blob) {
   });
 }
 
-function toBlob(canvas, quality) {
-  return new Promise((resolve, reject) => {
-    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Foto konnte nicht gespeichert werden.'))), 'image/jpeg', quality);
-  });
-}
-
-// crop: { x, y, w, h } als Anteile von 0 bis 1
-function drawCanvas(img, maxSide, crop = null) {
-  const sx = crop ? crop.x * img.naturalWidth : 0;
-  const sy = crop ? crop.y * img.naturalHeight : 0;
-  const sw = crop ? crop.w * img.naturalWidth : img.naturalWidth;
-  const sh = crop ? crop.h * img.naturalHeight : img.naturalHeight;
-  const scale = Math.min(1, maxSide / Math.max(sw, sh));
-  const canvas = document.createElement('canvas');
-  canvas.width = Math.max(1, Math.round(sw * scale));
-  canvas.height = Math.max(1, Math.round(sh * scale));
-  canvas.getContext('2d').drawImage(img, sx, sy, sw, sh, 0, 0, canvas.width, canvas.height);
-  return canvas;
-}
-const draw = (img, maxSide, quality, crop = null) => toBlob(drawCanvas(img, maxSide, crop), quality);
-
-// Foto für die KI: groß genug, damit die kleine Kartennummer lesbar bleibt
+// Groß genug, damit die kleine Kartennummer lesbar bleibt
 export async function prepareForAi(file) {
   const { img, url } = await loadImage(file);
   try {
-    return await draw(img, 1600, 0.86);
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
-
-// box: [ymin, xmin, ymax, xmax] von 0 bis 1000, wie Gemini sie liefert
-export function boxToCrop(box) {
-  if (!Array.isArray(box) || box.length !== 4) return null;
-  const [y0, x0, y1, x1] = box.map(Number);
-  if (![y0, x0, y1, x1].every(Number.isFinite)) return null;
-  const pad = 8; // etwas Rand, damit keine Ecke abgeschnitten wird
-  const top = Math.max(0, y0 - pad) / 1000;
-  const left = Math.max(0, x0 - pad) / 1000;
-  const bottom = Math.min(1000, y1 + pad) / 1000;
-  const right = Math.min(1000, x1 + pad) / 1000;
-  const w = right - left;
-  const h = bottom - top;
-  if (w <= 0.1 || h <= 0.1 || w * h < 0.04) return null;
-  if (w > 0.98 && h > 0.98) return null; // füllt schon das ganze Bild
-  return { x: left, y: top, w, h };
-}
-
-// ---------- Karte gerade ziehen
-
-// Ecken (oben links, oben rechts, unten rechts, unten links; je [y, x] von 0 bis 1000) in Pixel umrechnen und prüfen
-export function cornersToQuad(corners, width, height) {
-  if (!Array.isArray(corners) || corners.length !== 8) return null;
-  const n = corners.map(Number);
-  if (!n.every((v) => Number.isFinite(v) && v >= -30 && v <= 1030)) return null;
-  let q = [0, 1, 2, 3].map((i) => ({ x: (n[i * 2 + 1] / 1000) * width, y: (n[i * 2] / 1000) * height }));
-  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
-  // Muss ein echtes Viereck ohne Überkreuzung sein
-  const cross = (a, b, c) => (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
-  const turns = [0, 1, 2, 3].map((i) => Math.sign(cross(q[i], q[(i + 1) % 4], q[(i + 2) % 4])));
-  if (turns.some((t) => t === 0) || !turns.every((t) => t === turns[0])) return null;
-  // Fläche: mindestens 4 % des Fotos
-  const area = Math.abs(q.reduce((s, p, i) => { const r = q[(i + 1) % 4]; return s + p.x * r.y - r.x * p.y; }, 0)) / 2;
-  if (area < width * height * 0.04) return null;
-  // Seitenverhältnis wie eine Karte (63 × 88 mm, also etwa 1,4)
-  let w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2;
-  let h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
-  if (w > h) {
-    // Ecken waren quer angegeben: so drehen, dass die Karte hochkant herauskommt
-    q = [q[3], q[0], q[1], q[2]];
-    [w, h] = [h, w];
-  }
-  const ratio = h / w;
-  if (ratio < 1.15 || ratio > 1.75) return null;
-  // Ein kleines Stück nach außen, damit der Kartenrand sicher dabei ist
-  const cx = q.reduce((s, p) => s + p.x, 0) / 4;
-  const cy = q.reduce((s, p) => s + p.y, 0) / 4;
-  return q.map((p) => ({ x: cx + (p.x - cx) * 1.012, y: cy + (p.y - cy) * 1.012 }));
-}
-
-// Abbildung vom Einheitsquadrat auf das Viereck (nach Heckbert)
-function squareToQuad(q) {
-  const [p0, p1, p2, p3] = q;
-  const dx1 = p1.x - p2.x; const dx2 = p3.x - p2.x; const dx3 = p0.x - p1.x + p2.x - p3.x;
-  const dy1 = p1.y - p2.y; const dy2 = p3.y - p2.y; const dy3 = p0.y - p1.y + p2.y - p3.y;
-  let g = 0;
-  let h = 0;
-  if (Math.abs(dx3) > 1e-9 || Math.abs(dy3) > 1e-9) {
-    const den = dx1 * dy2 - dx2 * dy1;
-    g = (dx3 * dy2 - dx2 * dy3) / den;
-    h = (dx1 * dy3 - dx3 * dy1) / den;
-  }
-  return {
-    a: p1.x - p0.x + g * p1.x, b: p3.x - p0.x + h * p3.x, c: p0.x,
-    d: p1.y - p0.y + g * p1.y, e: p3.y - p0.y + h * p3.y, f: p0.y, g, h,
-  };
-}
-
-function warp(img, quad, W, H) {
-  const src = document.createElement('canvas');
-  src.width = img.naturalWidth;
-  src.height = img.naturalHeight;
-  const sctx = src.getContext('2d', { willReadFrequently: true });
-  sctx.drawImage(img, 0, 0);
-  const sw = src.width;
-  const sh = src.height;
-  const s = sctx.getImageData(0, 0, sw, sh).data;
-  const out = document.createElement('canvas');
-  out.width = W;
-  out.height = H;
-  const octx = out.getContext('2d');
-  const od = octx.createImageData(W, H);
-  const o = od.data;
-  const m = squareToQuad(quad);
-  for (let y = 0; y < H; y += 1) {
-    const v = (y + 0.5) / H;
-    for (let x = 0; x < W; x += 1) {
-      const u = (x + 0.5) / W;
-      const z = m.g * u + m.h * v + 1;
-      let fx = (m.a * u + m.b * v + m.c) / z - 0.5;
-      let fy = (m.d * u + m.e * v + m.f) / z - 0.5;
-      fx = Math.min(sw - 1.001, Math.max(0, fx));
-      fy = Math.min(sh - 1.001, Math.max(0, fy));
-      const x0 = fx | 0;
-      const y0 = fy | 0;
-      const ax = fx - x0;
-      const ay = fy - y0;
-      const i00 = (y0 * sw + x0) * 4;
-      const i10 = i00 + 4;
-      const i01 = i00 + sw * 4;
-      const i11 = i01 + 4;
-      const k = (y * W + x) * 4;
-      for (let ch = 0; ch < 3; ch += 1) {
-        const top = s[i00 + ch] + (s[i10 + ch] - s[i00 + ch]) * ax;
-        const bot = s[i01 + ch] + (s[i11 + ch] - s[i01 + ch]) * ax;
-        o[k + ch] = top + (bot - top) * ay;
-      }
-      o[k + 3] = 255;
-    }
-  }
-  octx.putImageData(od, 0, 0);
-  return out;
-}
-
-function scaled(canvas, w, h) {
-  const c = document.createElement('canvas');
-  c.width = w;
-  c.height = h;
-  const ctx = c.getContext('2d');
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(canvas, 0, 0, w, h);
-  return c;
-}
-
-// Gespeicherte Fassung: nur die Karte, gerade gezogen (wenn die Ecken passen), sonst grob nach dem Umriss
-export async function cardPhoto(blob, ai) {
-  const { img, url } = await loadImage(blob);
-  try {
-    const quad = cornersToQuad(ai?.corners, img.naturalWidth, img.naturalHeight);
-    if (quad) {
-      const canvas = warp(img, quad, 700, 978);
-      return { full: await toBlob(canvas, 0.86), thumb: await toBlob(scaled(canvas, 258, 360), 0.8), straightened: true };
-    }
-    const crop = boxToCrop(ai?.box);
-    return { full: await draw(img, 1200, 0.84, crop), thumb: await draw(img, 360, 0.8, crop), straightened: false };
+    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
+    canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));
+    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+    return await new Promise((resolve, reject) => {
+      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error('Das Foto konnte nicht verarbeitet werden.'))), 'image/jpeg', 0.86);
+    });
   } finally {
     URL.revokeObjectURL(url);
   }

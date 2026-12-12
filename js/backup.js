@@ -1,34 +1,10 @@
-// Datensicherung: alle Karten inklusive Fotos als eine Datei.
+// Datensicherung: alle Karten, Alben und das Profil als eine Datei (ohne Fotos, die Bilder kommen aus dem Katalog).
 import * as DB from './db.js';
-
-const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
-  if (!blob) { resolve(null); return; }
-  const r = new FileReader();
-  r.onload = () => resolve(r.result);
-  r.onerror = () => reject(r.error);
-  r.readAsDataURL(blob);
-});
-
-async function dataUrlToBlob(url) {
-  if (typeof url !== 'string' || !url.startsWith('data:')) return null;
-  const res = await fetch(url);
-  return res.blob();
-}
 
 export async function createBackup(appVersion) {
   const cards = await DB.allCards();
-  const out = [];
-  const asBlob = (v) => (v instanceof Blob ? v : v instanceof ArrayBuffer ? new Blob([v], { type: 'image/jpeg' }) : null);
-  for (const c of cards) {
-    let photo = null;
-    let thumb = null;
-    try {
-      const p = await DB.getPhoto(c.id);
-      photo = await blobToDataUrl(asBlob(p?.full));
-      thumb = await blobToDataUrl(asBlob(p?.thumb));
-    } catch { /* Foto nicht lesbar: Karte trotzdem sichern */ }
-    out.push({ ...c, photo, thumb });
-  }
+  // Ohne eigene Fotos: die Bilder kommen aus dem Katalog
+  const out = cards.map(({ photo, thumb, ...c }) => c);
   let profile = {};
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
   let albums = [];
@@ -67,10 +43,8 @@ export async function importBackup(file) {
   let added = 0;
   for (const c of data.cards) {
     if (!c?.id || existing.has(c.id)) continue;
-    const { photo, thumb, ...data } = c;
+    const { photo, thumb, ...data } = c; // Fotos aus alten Sicherungen weglassen
     await DB.putCard(data);
-    const full = await dataUrlToBlob(photo);
-    if (full) await DB.putPhoto(c.id, full, await dataUrlToBlob(thumb));
     added += 1;
   }
   if (data.profile && typeof data.profile === 'object') {
