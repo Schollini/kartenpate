@@ -1076,3 +1076,11 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
   .v { font-size: 10.5px; letter-spacing: -0.01em; }
   .v > span:not(.v-n) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
+
+/* Vorschau eines Suchtreffers vor dem Übernehmen (Wunschliste) */
+.pick-preview { display: grid; grid-template-columns: 112px minmax(0, 1fr); gap: 16px; align-items: center; margin: 6px 0 16px; }
+.pp-img .card-img { box-shadow: var(--card-shadow); }
+.pp-info { display: grid; gap: 4px; min-width: 0; }
+.pp-info b { font-family: var(--display); font-size: 22px; line-height: 1.1; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.pp-info span { color: var(--ink-2); font-size: 14px; }
+.pp-info .pp-price { color: var(--ink); font-size: 16px; }

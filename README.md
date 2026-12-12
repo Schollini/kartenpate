@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.6.1: Wunschliste erst per Knopf
+
+- Wer über „Karte auf die Wunschliste“ sucht und einen Treffer antippt, sieht die Karte zuerst als **Vorschau** (Bild, Set, Nummer, Preis). Auf die Wunschliste kommt sie erst mit **„Auf die Wunschliste“**; dort lässt sich gleich ein **Zielpreis** eintragen. „Zurück zu den Treffern“ führt ohne neue Suche zur Trefferliste zurück. Steht die Karte schon auf der Wunschliste, sagt die Vorschau das und bietet „Auf der Wunschliste ansehen“ an.
+
 ## Neu in 2.6.0: Sealed-Produkte
 
 - **Versiegelte Produkte sammeln** – für alle drei Spiele: Booster, Displays (Booster-Boxen), Elite-Trainer-Boxen, Tins, Blister, Kollektionen und Decks. In der Sammlung gibt es dafür die Ansicht **Sealed** neben Karten und Sets.

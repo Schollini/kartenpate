@@ -11,7 +11,7 @@ import * as Games from './games.js';
 import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.6.0';
+export const APP_VERSION = '2.6.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1518,11 +1518,19 @@ function wishesHtml() {
     : `<div class="empty album-empty"><p>Hier sammelst du Karten, die du noch suchst. Die App beobachtet ihren Preis und sagt dir, wenn eine günstiger wird.</p></div>`}`;
 }
 
-async function addWish(d) {
+// Wunsch aus einem Suchtreffer, noch nicht gespeichert (für die Vorschau vor dem Hinzufügen)
+function wishDraft(d) {
   const w = { id: `w-${uuid()}`, wish: true, createdAt: new Date().toISOString(), language: d.lang || '', target: null };
   assignDetail(w, d);
   applyPrice(w, { resetHistory: true });
-  const dup = wishes().find((x) => dupKey(x) && dupKey(x) === dupKey(w));
+  return w;
+}
+const wishDupOf = (w) => wishes().find((x) => dupKey(x) && dupKey(x) === dupKey(w));
+
+async function addWish(d, { target = null } = {}) {
+  const w = wishDraft(d);
+  if (target > 0) w.target = target;
+  const dup = wishDupOf(w);
   if (dup) { location.hash = `#/wunsch/${dup.id}`; toast('Die Karte steht schon auf deiner Wunschliste'); return; }
   saveWishes([...wishes(), w]);
   prefs.game = gameOf(w);
@@ -2569,7 +2577,8 @@ function openOwnValueSheet(id) {
 // ---------- Suche ohne Foto
 
 // Suche ohne Foto, für alle drei Spiele
-function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.game, onPick }) {
+// confirm: Treffer nicht sofort übernehmen, sondern erst als Vorschau mit Knopf zeigen (Wunschliste)
+function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.game, onPick, confirm = null }) {
   const langs = ['de', 'en', 'fr', 'it', 'es', 'ja'];
   const hints = {
     pokemon: ['Name, gern mit Nummer, z. B. „Glurak 4/102“.', 'Name und Nummer'],
@@ -2579,6 +2588,8 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.ga
   let cur = game;
   openSheet(`
     <h2 class="sheet-title">${esc(title)}</h2>
+    <div data-preview hidden></div>
+    <div data-searchpart>
     <div class="pills game-pills" role="group" aria-label="Spiel">${Games.GAMES.map((g) => `<button class="pill" type="button" data-game="${g.id}" aria-pressed="${g.id === cur}">${gameBadge(g.id, 'inline')}${esc(g.name)}</button>`).join('')}</div>
     <p class="sheet-sub" data-hint>${esc(hints[cur][0])}</p>
     <div class="two">
@@ -2587,10 +2598,53 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.ga
     </div>
     <button class="btn primary block" type="submit">${icon.search}Suchen</button>
     <p class="form-error" data-err></p>
-    <div data-results></div>`, (form) => {
+    <div data-results></div>
+    </div>`, (form) => {
     const out = form.querySelector('[data-results]');
     const err = form.querySelector('[data-err]');
+    const preview = form.querySelector('[data-preview]');
+    const searchPart = form.querySelector('[data-searchpart]');
     let results = [];
+    let picked = null;
+    let scrollY = 0;
+    const sheetBox = () => form.closest('.sheet') || form;
+    const backToResults = () => {
+      picked = null;
+      preview.hidden = true;
+      preview.innerHTML = '';
+      searchPart.hidden = false;
+      sheetBox().scrollTop = scrollY;
+    };
+    const take = async () => {
+      if (!picked) return;
+      const d = picked;
+      const raw = preview.querySelector('[name="target"]')?.value || '';
+      const target = raw.trim() ? parseEuro(raw) : null;
+      if (raw.trim() && !target) { preview.querySelector('[data-perr]').textContent = 'Gib einen Betrag ein, z. B. 25,00, oder lass das Feld leer.'; return; }
+      closeSheet();
+      await onPick(d, { target });
+    };
+    // Vorschau des gewählten Treffers: erst der Knopf übernimmt ihn
+    const showPreview = (d) => {
+      picked = d;
+      const draft = wishDraft(d);
+      const dup = confirm.existing ? confirm.existing(draft) : null;
+      scrollY = sheetBox().scrollTop;
+      searchPart.hidden = true;
+      preview.hidden = false;
+      preview.innerHTML = `<div class="pick-preview">
+          <div class="pp-img">${cardImg(photoSrc(draft), draft.name)}</div>
+          <div class="pp-info"><b>${esc(draft.name)}</b><span>${esc(detailLine(d))}</span><span class="pp-price">${priceShort(draft)}</span></div>
+        </div>
+        ${dup ? `<p class="muted small">${esc(confirm.dupText || 'Schon vorhanden.')}</p>`
+          : confirm.target ? `<label class="field"><span>Zielpreis (optional)</span><input name="target" inputmode="decimal" autocomplete="off" placeholder="z. B. 25,00"></label><p class="form-error" data-perr></p>` : ''}
+        <div class="btn-col">
+          <button class="btn primary block" type="button" data-confirm>${dup ? esc(confirm.dupButton || 'Ansehen') : `${icon.heart}${esc(confirm.button)}`}</button>
+          <button class="btn outline block" type="button" data-backtoresults>${icon.back}Zurück zu den Treffern</button>
+        </div>`;
+      sheetBox().scrollTop = 0;
+      preview.querySelector('[data-confirm]').focus();
+    };
     const run = async () => {
       const q = form.q.value.trim();
       if (!q) return;
@@ -2614,8 +2668,15 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.ga
         err.textContent = ex.message;
       }
     };
-    form.addEventListener('submit', (e) => { e.preventDefault(); form.q.blur(); run(); });
+    form.addEventListener('submit', (e) => {
+      e.preventDefault();
+      if (picked) { take(); return; } // Enter im Zielpreis-Feld
+      form.q.blur();
+      run();
+    });
     form.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-confirm]')) { e.preventDefault(); take(); return; }
+      if (e.target.closest('[data-backtoresults]')) { e.preventDefault(); backToResults(); return; }
       const g = e.target.closest('[data-game]');
       if (g) {
         e.preventDefault();
@@ -2638,6 +2699,7 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.ga
         // Pokémon-Treffer sind nur Kurzfassungen: ganze Karte mit Preisen nachladen
         if (d && (!d.game || d.game === 'pokemon')) d = await TCG.loadCard(d.id, d.lang || 'en');
         if (!d) throw new Error('Die Karte konnte nicht geladen werden.');
+        if (confirm) { b.disabled = false; showPreview(d); return; }
         closeSheet();
         await onPick(d);
       } catch (ex) {
@@ -3160,7 +3222,11 @@ app.addEventListener('click', async (e) => {
       break;
     }
 
-    case 'wish-add': openSearchSheet({ title: 'Karte auf die Wunschliste', onPick: addWish }); break;
+    case 'wish-add': openSearchSheet({
+      title: 'Karte auf die Wunschliste',
+      onPick: (d, opts) => addWish(d, opts),
+      confirm: { button: 'Auf die Wunschliste', target: true, existing: wishDupOf, dupText: 'Diese Karte steht schon auf deiner Wunschliste.', dupButton: 'Auf der Wunschliste ansehen' },
+    }); break;
     case 'open-wishes':
       e.preventDefault();
       if (el.dataset.game) prefs.game = el.dataset.game;
