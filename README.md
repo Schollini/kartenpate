@@ -14,9 +14,10 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 - **Alle Karten:** Raster, sortierbar nach Neueste, Wert und Name, mit Suche nach Name, Set, Nummer oder Sprache.
 - **Sets:** jedes Set als Zeile mit Kartenzahl, Fortschritt („4 von 165“) und Wert. Ein Tipp öffnet das Set mit allen Karten nach Nummer und einem Fortschrittsbalken.
+- **Kurse:** wie eine Aktienliste. „Kurse aktualisieren“ holt alle Preise, darunter Gestiegen und Gefallen mit Prozent und ▲/▼, oben die Veränderung der ganzen Sammlung. Zeiträume: seit der letzten Aktualisierung, 7 und 30 Tage (heutiger Trend gegenüber dem Cardmarket-Durchschnitt) und seit dem Scan.
 - **Alben:** eigene Zusammenstellungen wie „Tauschordner“. Neues Album anlegen, Karten auswählen (antippen legt sie hinein oder nimmt sie heraus), umbenennen oder löschen über den Stift oben rechts. Eine Karte kann in mehreren Alben stecken; auf der Kartenseite unter „Alben“ lässt sie sich zuordnen. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
 
-**Kartenseite:** Das Kartenbild (antippen zum Vergrößern), Preis mit Verlauf, Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
+**Kartenseite:** Das Kartenbild (antippen zum Vergrößern) mit dem Hinweis, dass es aus der Datenbank stammt und von der eigenen Karte abweichen kann (zeigt es eine andere Sprache als die Karte, steht das dabei), Preis, **Preisentwicklung** (sofort: Cardmarket-Durchschnitte 30 Tage, 7 Tage, gestern und heutiger Trend; dazu der eigene Verlauf, ein Punkt pro Tag mit Aktualisierung; Diagramm zum Antippen), Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
 
 **Profil:** Dein persönlicher Bereich mit Name, Anzahl Karten, Gesamtwert und Anzahl Sets. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die **Vitrine**: bis zu 12 Lieblingskarten in eigener Reihenfolge, die erste groß. Unter „Bearbeiten“ Karten hinzufügen, mit den Pfeilen sortieren und herausnehmen. Auf jeder Kartenseite gibt es außerdem „In die Vitrine stellen“.
 

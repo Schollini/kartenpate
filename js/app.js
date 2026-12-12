@@ -6,8 +6,9 @@ import * as Img from './images.js';
 import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
+import { lineChart, bindCharts } from './charts.js';
 
-export const APP_VERSION = '1.5.1';
+export const APP_VERSION = '1.6.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -122,7 +123,10 @@ function tile(c) {
 }
 
 // Preis zur gewählten Variante berechnen und in den Verlauf schreiben
-function applyPrice(card, { resetHistory = false } = {}) {
+function applyPrice(card, { resetHistory = false, track = false } = {}) {
+  // Beim Aktualisieren den bisherigen Preis merken, für „seit letztem Mal“ in den Kursen
+  if (track && card.price) card.prev = { v: card.price.value, c: card.price.currency, at: card.priceAt || '' };
+  if (resetHistory) card.prev = null;
   card.price = TCG.priceFor(card.pricing, card.variantsDetailed, card.variant);
   card.priceAt = new Date().toISOString();
   if (resetHistory) card.history = [];
@@ -316,6 +320,7 @@ function viewScan() {
     if (!c) { scan = null; location.replace('#/'); return null; }
     return `${top}
       <div class="scan-stage">${cardImg(photoSrc(c), c.name)}</div>
+      ${c.matched ? imageNote(c) : ''}
       <div class="result-head"><div>
         <h1>${esc(c.name)}</h1>
         <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
@@ -398,18 +403,8 @@ function priceBlock(c) {
     <div class="price-main"><span class="price-big">${esc(fmtMoney(p.value, cur))}</span>${change}</div>
     <div class="price-label">${label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
     <dl class="price-facts">${facts.map(([k, v]) => `<div><dt>${k}</dt><dd>${v ? esc(fmtMoney(v, cur)) : '–'}</dd></div>`).join('')}</dl>
-    ${hist.length > 2 ? spark(hist.map((h) => h.v)) : ''}
     <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${p.source === 'cardmarket' ? 'Cardmarket-Preisführer' : 'TCGplayer'}, über TCGdex</p>
   </div>`;
-}
-
-function spark(values) {
-  const min = Math.min(...values);
-  const max = Math.max(...values);
-  const span = max - min || 1;
-  const pts = values.map((v, i) => `${((i / (values.length - 1)) * 100).toFixed(2)},${(28 - ((v - min) / span) * 26).toFixed(2)}`).join(' ');
-  return `<svg class="spark" viewBox="0 0 100 30" preserveAspectRatio="none" role="img" aria-label="Preisverlauf, von ${esc(fmtMoney(values[0]))} auf ${esc(fmtMoney(values[values.length - 1]))}">
-    <polyline points="${pts}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
 }
 
 function variantPills(c, act) {
@@ -436,7 +431,7 @@ let query = '';
 // Ansicht der Sammlung: alle Karten, Sets oder Alben (früher war „Set“ eine Sortierung)
 function collView() {
   const v = ls.get('karten.view', '');
-  if (v === 'all' || v === 'sets' || v === 'albums') return v;
+  if (v === 'all' || v === 'sets' || v === 'albums' || v === 'kurse') return v;
   return prefs.sort === 'set' ? 'sets' : 'all';
 }
 function setCollView(v) {
@@ -555,11 +550,12 @@ function viewCollection() {
       <button class="btn primary" type="button" data-act="camera">${icon.scan}Erste Karte scannen</button></div>`;
   }
   const view = collView();
-  const views = [['all', 'Alle Karten'], ['sets', 'Sets'], ['albums', 'Alben']];
+  const views = [['all', 'Alle Karten'], ['sets', 'Sets'], ['albums', 'Alben'], ['kurse', 'Kurse']];
   const sorts = [['new', 'Neueste'], ['value', 'Wert'], ['name', 'Name']];
   let body;
   if (view === 'sets') body = setsHtml();
   else if (view === 'albums') body = albumsHtml();
+  else if (view === 'kurse') body = moversHtml();
   else {
     body = `${cards.length > 5 ? `<label class="search"><span class="visually-hidden">In der Sammlung suchen</span>${icon.search}<input id="coll-search" type="search" placeholder="Name, Set oder Nummer" value="${esc(query)}" autocomplete="off"></label>` : ''}
       <div class="pills sort-pills" role="group" aria-label="Sortieren">${sorts.map(([k, l]) => `<button class="pill" type="button" data-act="sort" data-sort="${k}" aria-pressed="${prefs.sort === k}">${l}</button>`).join('')}</div>
@@ -568,8 +564,8 @@ function viewCollection() {
   return `${hero}
     <div class="utabs" role="group" aria-label="Ansicht">${views.map(([k, l]) => `<button type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</div>
     ${body}
-    <p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
-      <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`;
+    ${view === 'kurse' ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
+      <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`}`;
 }
 
 // Ein Set mit allen Karten, nach Nummer sortiert
@@ -729,7 +725,7 @@ async function refreshPrices({ silent = false } = {}) {
         if (d) {
           c.pricing = d.pricing || null;
           c.variantsDetailed = TCG.variantsInfo(d);
-          applyPrice(c);
+          applyPrice(c, { track: true });
           await DB.putCard(c);
         }
       } catch { failed += 1; }
@@ -741,8 +737,159 @@ async function refreshPrices({ silent = false } = {}) {
   if (failed < done) prefs.pricesAt = new Date().toISOString();
   await loadCards();
   if (parseRoute().page !== 'scan') render();
-  if (!silent) toast(failed ? `${done - failed} von ${done} Preisen aktualisiert. Der Rest kommt beim nächsten Mal.` : 'Alle Preise sind aktuell.');
+  if (!silent) {
+    const moves = cards.map((c) => priceChange(c, 'last')).filter(Boolean);
+    const up = moves.filter((m) => m.diff >= 0.005).length;
+    const down = moves.filter((m) => m.diff <= -0.005).length;
+    const msg = failed ? `${done - failed} von ${done} Preisen aktualisiert.` : `Alle Preise aktuell: ${up} gestiegen, ${down} gefallen.`;
+    toast(msg, collView() === 'kurse' && parseRoute().page === 'sammlung' ? null : { label: 'Kurse', run: () => { setCollView('kurse'); movePeriod = 'last'; location.hash = '#/sammlung'; render(); } }, 6000);
+  }
 }
+
+// ---------- Kursbewegungen (wie bei Aktien)
+
+const pctFmt = new Intl.NumberFormat('de-DE', { style: 'percent', maximumFractionDigits: 1, minimumFractionDigits: 1, signDisplay: 'exceptZero' });
+const fmtPct = (v) => pctFmt.format(v).replace('-', '−');
+const signMoney = (v, cur) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${fmtMoney(Math.abs(v), cur)}`;
+
+// Vergleichszeiträume: eigene Aufzeichnung oder Cardmarket-Durchschnitte
+const PERIODS = [
+  ['last', 'Seit letztem Mal'],
+  ['7', '7 Tage'],
+  ['30', '30 Tage'],
+  ['scan', 'Seit Scan'],
+];
+let movePeriod = ls.get('karten.movePeriod', '') || '30';
+
+function priceChange(c, period) {
+  const p = c.price;
+  if (!p?.value) return null;
+  let from = null;
+  if (period === 'last') from = c.prev?.c === p.currency ? c.prev.v : null;
+  else if (period === 'scan') {
+    const h = (c.history || []).filter((x) => x.c === p.currency);
+    from = h.length > 1 ? h[0].v : null;
+  } else if (period === '7') from = p.avg7;
+  else if (period === '30') from = p.avg30;
+  if (!from || !Number.isFinite(from)) return null;
+  const diff = p.value - from;
+  return { from, to: p.value, diff, pct: diff / from, currency: p.currency };
+}
+
+// ▲/▼ mit Vorzeichen, damit es nicht nur an der Farbe hängt
+function movePill(m) {
+  if (!m) return '<span class="move flat">–</span>';
+  const dir = Math.abs(m.pct) < 0.0005 ? 'flat' : m.pct > 0 ? 'up' : 'down';
+  const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●';
+  return `<span class="move ${dir}"><span aria-hidden="true">${arrow}</span> ${esc(fmtPct(m.pct))}</span>`;
+}
+
+function periodNote(period) {
+  return {
+    last: 'Vergleich mit dem Preis vor deiner letzten Aktualisierung.',
+    7: 'Heutiger Trendpreis gegenüber dem Durchschnitt der letzten 7 Tage auf Cardmarket.',
+    30: 'Heutiger Trendpreis gegenüber dem Durchschnitt der letzten 30 Tage auf Cardmarket.',
+    scan: 'Vergleich mit dem Preis am Tag, an dem du die Karte gescannt hast.',
+  }[period];
+}
+
+function moverRow(c, m) {
+  return `<a class="mover" href="#/karte/${esc(c.id)}">
+    <span class="mover-img">${cardImg(thumbSrc(c))}</span>
+    <span class="mover-info"><b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span></span>
+    <span class="mover-num"><b>${esc(fmtMoney(m.to, m.currency))}</b>${movePill(m)}</span></a>`;
+}
+
+function moversHtml() {
+  const rows = cards.map((c) => ({ c, m: priceChange(c, movePeriod) })).filter((x) => x.m);
+  const up = rows.filter((x) => x.m.pct >= 0.0005).sort((a, b) => b.m.pct - a.m.pct);
+  const down = rows.filter((x) => x.m.pct <= -0.0005).sort((a, b) => a.m.pct - b.m.pct);
+  const flat = rows.length - up.length - down.length;
+  const missing = cards.length - rows.length;
+  const eur = rows.filter((x) => x.m.currency === 'EUR');
+  const from = eur.reduce((s, x) => s + x.m.from, 0);
+  const to = eur.reduce((s, x) => s + x.m.to, 0);
+  const total = from ? { from, to, diff: to - from, pct: (to - from) / from, currency: 'EUR' } : null;
+  const stand = prefs.pricesAt ? new Date(prefs.pricesAt).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  return `
+    <div class="move-head">
+      <button class="btn primary" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${icon.refresh}${refreshing ? 'Wird aktualisiert …' : 'Kurse aktualisieren'}</button>
+      <span class="muted small">${stand ? `Stand ${esc(stand)} Uhr` : 'Noch nicht aktualisiert'}</span>
+    </div>
+    <div class="pills sort-pills" role="group" aria-label="Zeitraum">${PERIODS.map(([k, l]) => `<button class="pill" type="button" data-act="move-period" data-period="${k}" aria-pressed="${movePeriod === k}">${l}</button>`).join('')}</div>
+    ${total ? `<div class="move-total">
+      <span class="muted small">Deine Sammlung</span>
+      <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(total.diff, 'EUR'))}</span>`}${movePill(total)}</div>
+    </div>` : ''}
+    <p class="muted small move-note">${esc(periodNote(movePeriod))}</p>
+    ${!rows.length ? `<div class="empty album-empty"><p>${movePeriod === 'last' ? 'Noch kein Vergleich möglich. Tipp auf „Kurse aktualisieren“, dann siehst du hier, was sich seitdem getan hat.' : movePeriod === 'scan' ? 'Noch kein Vergleich möglich. Ab dem nächsten Tag, an dem du aktualisierst, siehst du hier die Entwicklung seit dem Scan.' : 'Für deine Karten gibt es noch keine Cardmarket-Durchschnitte.'}</p></div>` : ''}
+    ${up.length ? `<h2 class="sub-title">Gestiegen <span class="count">${up.length}</span></h2><div class="mover-list">${up.map((x) => moverRow(x.c, x.m)).join('')}</div>` : ''}
+    ${down.length ? `<h2 class="sub-title">Gefallen <span class="count">${down.length}</span></h2><div class="mover-list">${down.map((x) => moverRow(x.c, x.m)).join('')}</div>` : ''}
+    ${flat || missing ? `<p class="muted small" style="margin-top:14px">${[flat ? `${plural(flat, 'Karte', 'Karten')} unverändert` : '', missing ? `${plural(missing, 'Karte', 'Karten')} ohne Vergleichswert` : ''].filter(Boolean).join(', ')}.</p>` : ''}`;
+}
+
+// ---------- Preisentwicklung auf der Kartenseite
+
+function priceHistoryBlock(c) {
+  const p = c.price;
+  if (!p) return '';
+  const cur = p.currency;
+  let out = '<h2 class="sub-title">Preisentwicklung</h2>';
+  // Aus Cardmarket sofort verfügbar: Durchschnitte über 30, 7 und 1 Tag und der heutige Trend
+  if (p.source === 'cardmarket' && [p.avg30, p.avg7, p.avg1, p.trend].filter(Number.isFinite).length >= 3) {
+    const m = priceChange(c, '30');
+    const pts = [['Ø 30 Tage', p.avg30], ['Ø 7 Tage', p.avg7], ['Gestern', p.avg1], ['Heute', p.trend ?? p.value]]
+      .filter(([, v]) => Number.isFinite(v)).map(([label, v]) => ({ label, short: label, v }));
+    out += `<div class="hist-block">
+      <div class="hist-head"><span>Laut Cardmarket</span>${m ? movePill(m) : ''}</div>
+      ${lineChart(pts, { currency: cur, axis: 'all', aria: `Preis laut Cardmarket: ${pts.map((x) => `${x.label} ${fmtMoney(x.v, cur)}`).join(', ')}` })}
+      <p class="muted small">${m ? `Heute ${esc(fmtPct(m.pct))} gegenüber dem 30-Tage-Schnitt.` : ''} Die ersten Punkte sind Durchschnitte, kein Tageskurs.</p>
+    </div>`;
+  }
+  // Eigene Aufzeichnung: ein Punkt pro Tag, an dem aktualisiert wurde
+  const hist = (c.history || []).filter((h) => h.c === cur && Number.isFinite(h.v));
+  if (hist.length >= 2) {
+    const t0 = Date.parse(hist[0].d);
+    const t1 = Date.parse(hist[hist.length - 1].d);
+    const span = Math.max(1, t1 - t0);
+    const pts = hist.map((h) => {
+      const label = fmtDate(h.d, { day: 'numeric', month: 'numeric', year: '2-digit' });
+      return { label, short: fmtDate(h.d, { day: 'numeric', month: 'numeric' }), v: h.v, x: (Date.parse(h.d) - t0) / span };
+    });
+    const m = priceChange(c, 'scan');
+    out += `<div class="hist-block">
+      <div class="hist-head"><span>Seit du die Karte hast</span>${m ? movePill(m) : ''}</div>
+      ${lineChart(pts, { currency: cur, aria: `Dein Preisverlauf vom ${pts[0].label} bis ${pts[pts.length - 1].label}` })}
+      ${m ? `<p class="muted small">${esc(signMoney(m.diff, cur))} seit ${esc(fmtDate(hist[0].d))}</p>` : ''}
+    </div>`;
+  } else {
+    out += `<p class="muted small hist-empty">Dein eigener Verlauf beginnt am ${esc(fmtDate(hist[0]?.d || c.createdAt))}. Jedes Mal, wenn du die Preise aktualisierst, kommt ein Punkt dazu (einer pro Tag).</p>`;
+  }
+  return out;
+}
+
+// Hinweis unter dem Kartenbild: Es ist das Bild aus der Datenbank, nicht dein Foto
+function imageNote(c) {
+  return `<p class="img-note" data-img-note data-lang="${esc(langOf(c))}">${icon.info}<span>Bild aus der Kartendatenbank. Deine Karte kann anders aussehen, z. B. in einer anderen Sprache.</span></p>`;
+}
+// Welche Sprache zeigt das tatsächlich geladene Bild?
+function imageLangOf(src) {
+  const m = String(src).match(/assets\.tcgdex\.net\/([a-z-]+)\//);
+  if (m) return m[1];
+  return /pokemontcg\.io/.test(src) ? 'en' : '';
+}
+document.addEventListener('load', (e) => {
+  const img = e.target;
+  if (!(img instanceof HTMLImageElement) || !img.classList.contains('card-img')) return;
+  const note = img.closest('.detail-photo, .scan-stage')?.parentElement?.querySelector('[data-img-note]');
+  if (!note) return;
+  const want = note.dataset.lang;
+  const have = imageLangOf(img.currentSrc || img.src);
+  if (want && have && want !== have && TCG.LANG_NAMES[want] && TCG.LANG_NAMES[have]) {
+    note.classList.add('warn');
+    note.querySelector('span').textContent = `Bild aus der Kartendatenbank in ${TCG.LANG_NAMES[have]}. Deine Karte ist auf ${TCG.LANG_NAMES[want]} und sieht deshalb etwas anders aus.`;
+  }
+}, true);
 
 // ---------- Kartenseite
 
@@ -771,10 +918,12 @@ function viewCard(id) {
     <div class="detail-photo">
       ${src.length ? `<button type="button" data-act="zoom" style="all:unset;display:block;cursor:zoom-in" aria-label="Bild groß ansehen">${cardImg(src, c.name)}</button>` : cardImg('', c.name)}
     </div>
+    ${src.length ? imageNote(c) : ''}
     <h1 class="detail-title">${esc(c.name)}</h1>
     <p class="detail-sub">${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</p>
     ${priceBlock(c)}
     ${variantPills(c, 'variant')}
+    ${priceHistoryBlock(c)}
     <h2 class="sub-title">Angaben</h2>
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
@@ -794,7 +943,7 @@ async function refreshOne(id) {
     if (!d) throw new Error('Die Karte gibt es in der Datenbank nicht mehr.');
     c.pricing = d.pricing || null;
     c.variantsDetailed = TCG.variantsInfo(d);
-    applyPrice(c);
+    applyPrice(c, { track: true });
     await DB.putCard(c);
     render();
     toast(c.price ? `Aktueller Preis: ${fmtMoney(c.price.value, c.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
@@ -1188,6 +1337,11 @@ app.addEventListener('click', async (e) => {
       query = '';
       location.hash = '#/sammlung';
       break;
+    case 'move-period':
+      movePeriod = el.dataset.period;
+      ls.set('karten.movePeriod', movePeriod);
+      render();
+      break;
     case 'coll-view':
       setCollView(el.dataset.view);
       render();
@@ -1379,6 +1533,7 @@ async function start() {
     return;
   }
   DB.askPersist();
+  bindCharts();
   if (location.hash === '#/scan') location.replace('#/');
   render();
   checkUpdate();
