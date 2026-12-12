@@ -490,6 +490,43 @@ button { font: inherit; color: inherit; }
 .pick b { color: var(--ink); }
 .sticky-actions { position: sticky; bottom: calc(-20px - var(--safe-bottom)); padding: 10px 0 calc(20px + var(--safe-bottom)); margin-bottom: calc(-20px - var(--safe-bottom)); background: var(--paper); }
 
+/* ---------- Profilbild */
+
+.avatar { position: relative; overflow: visible; padding: 0; }
+.avatar-img { width: 100%; height: 100%; border-radius: 50%; object-fit: cover; display: block; }
+.avatar-edit {
+  position: absolute; right: 2px; bottom: 2px; width: 32px; height: 32px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--surface); color: var(--ink); box-shadow: var(--shadow);
+}
+.avatar-edit svg { width: 16px; height: 16px; }
+.avatar-pick { display: flex; align-items: center; gap: 18px; }
+.avatar-pick .avatar { width: 88px; height: 88px; font-size: 36px; cursor: default; flex: none; overflow: hidden; }
+.avatar-pick .avatar svg { width: 40px; height: 40px; }
+.avatar-actions { display: grid; justify-items: start; gap: 4px; }
+.avatar-actions .btn { min-height: 44px; padding: 10px 16px; font-size: 15px; }
+
+/* ---------- Vitrine als Fächer */
+
+.fan-show { margin-top: 4px; }
+.fan-stage { position: relative; height: calc(min(56vw, 230px) * 88 / 63 + 24px); touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; margin: 0 calc(var(--pad) * -1); }
+.fan-card {
+  position: absolute; left: 50%; top: 12px; width: min(56vw, 230px);
+  transform-origin: 50% 100%;
+  transition: transform .35s cubic-bezier(.2, .8, .2, 1), filter .35s, opacity .35s;
+  -webkit-user-drag: none;
+}
+.fan-card .card-img { box-shadow: 0 12px 30px rgba(22, 27, 36, .3); pointer-events: none; }
+.fan-show.dragging .fan-card { transition: none; }
+.fan-caption { text-align: center; display: grid; gap: 2px; margin-top: 10px; min-height: 64px; }
+.fan-caption b { font-family: var(--display); font-size: 24px; letter-spacing: -0.02em; line-height: 1.1; }
+.fan-caption > span { color: var(--ink-2); font-size: 15px; }
+.fan-price { display: inline-flex; justify-content: center; align-items: baseline; gap: 6px; font-size: 15px; color: var(--ink-2); flex-wrap: wrap; }
+.fan-price b { font-family: var(--body); font-size: 15px; color: var(--ink); letter-spacing: 0; }
+.fan-nav { display: flex; align-items: center; justify-content: center; gap: 10px; margin-top: 6px; }
+.fan-dots { display: flex; gap: 6px; }
+.fan-dots span { width: 7px; height: 7px; border-radius: 50%; background: var(--dash); transition: background .2s, transform .2s; }
+.fan-dots span.on { background: var(--ink); transform: scale(1.25); }
+
 /* ---------- Vitrine */
 
 .sc-star { display: grid; justify-items: center; text-align: center; gap: 4px; text-decoration: none; color: inherit; position: relative; padding: 10px 0 6px; }

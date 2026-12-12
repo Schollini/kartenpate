@@ -29,3 +29,22 @@ export async function prepareForAi(file) {
     URL.revokeObjectURL(url);
   }
 }
+
+// Profilbild: mittig quadratisch zuschneiden und klein als Bild-Text (data:-Adresse) zurückgeben
+export async function squareDataUrl(file, size = 320) {
+  const { img, url } = await loadImage(file);
+  try {
+    const side = Math.min(img.naturalWidth, img.naturalHeight);
+    const sx = (img.naturalWidth - side) / 2;
+    const sy = (img.naturalHeight - side) / 2;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+    return canvas.toDataURL('image/jpeg', 0.85);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

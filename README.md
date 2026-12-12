@@ -19,7 +19,7 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 **Kartenseite:** Das Kartenbild (antippen zum Vergrößern) mit dem Hinweis, dass es aus der Datenbank stammt und von der eigenen Karte abweichen kann (zeigt es eine andere Sprache als die Karte, steht das dabei), Preis, **Preisentwicklung** (sofort: Cardmarket-Durchschnitte 30 Tage, 7 Tage, gestern und heutiger Trend; dazu der eigene Verlauf, ein Punkt pro Tag mit Aktualisierung; Diagramm zum Antippen), Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
 
-**Profil:** Dein persönlicher Bereich mit Name, Anzahl Karten, Gesamtwert und Anzahl Sets. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die **Vitrine**: bis zu 12 Lieblingskarten in eigener Reihenfolge, die erste groß. Unter „Bearbeiten“ Karten hinzufügen, mit den Pfeilen sortieren und herausnehmen. Auf jeder Kartenseite gibt es außerdem „In die Vitrine stellen“.
+**Profil:** Dein persönlicher Bereich mit Profilbild (antippen: Bild aus Fotos oder Kamera wählen, wird quadratisch zugeschnitten und klein gespeichert) und Name, Anzahl Karten, Gesamtwert und Anzahl Sets. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die **Vitrine**: bis zu 12 Lieblingskarten in eigener Reihenfolge als Fächer. Nach links und rechts wischen blättert durch, ein Tipp auf eine hintere Karte holt sie nach vorn, ein Tipp auf die vordere öffnet sie. Unter „Bearbeiten“ Karten hinzufügen, mit den Pfeilen sortieren und herausnehmen. Auf jeder Kartenseite gibt es außerdem „In die Vitrine stellen“.
 
 **Einstellungen:** über das Zahnrad oben rechts im Profil: Gemini-Schlüssel, KI-Modell, Gesamtwert anzeigen, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden, alle Karten löschen.
 
@@ -43,6 +43,7 @@ Wichtig: Die Daten gehören zu der App auf dem Home-Bildschirm. Was du im normal
 
 - Reines HTML, CSS und JavaScript, ohne Build-Schritt, läuft auf GitHub Pages
 - Speicher: IndexedDB im Browser, nur Kartendaten. Eigene Fotos werden nicht gespeichert (seit 1.5.0); Fotos aus älteren Versionen werden beim ersten Start gelöscht. Die Bilder kommen von TCGdex (`assets.tcgdex.net`); fehlt das Bild in der Kartensprache, nimmt die App das englische, und hat TCGdex gar keins (oft bei Shiny Vault, Trainer Gallery und Promos), das Bild der Pokémon TCG API (`images.pokemontcg.io`, Set-Kennung umgerechnet in `ptcgSetId`).
+- Neu zeichnen: Bleibt man auf derselben Seite (z. B. Gesamtwert ein- oder ausblenden), gleicht `morph` in `js/app.js` nur die geänderten Stellen ab. Kartenbilder werden nicht neu geladen und flackern nicht.
 - Offline-Nutzung über einen Service Worker
 - Kartenerkennung: Google Gemini (`js/ai.js`), Antwort als JSON nach festem Schema
 - Kartendaten und Preise: TCGdex API v2 (`js/tcg.js`), frei und ohne Schlüssel. Die Cardmarket-Preise stammen aus dem offiziellen Cardmarket-Preisführer.

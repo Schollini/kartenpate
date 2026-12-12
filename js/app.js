@@ -8,13 +8,14 @@ import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 import { lineChart, bindCharts } from './charts.js';
 
-export const APP_VERSION = '1.6.1';
+export const APP_VERSION = '1.7.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
 const camInput = document.getElementById('cam-input');
 const pickInput = document.getElementById('pick-input');
 const importInput = document.getElementById('import-input');
+const avatarInput = document.getElementById('avatar-input');
 
 // ---------- Einstellungen
 
@@ -73,7 +74,7 @@ const badImages = new Set();
 function cardImg(src, alt = '', extra = '') {
   const list = (Array.isArray(src) ? src : [src]).filter((u) => u && !badImages.has(u));
   return list.length
-    ? `<img class="card-img" src="${esc(list[0])}" ${list.length > 1 ? `data-fb="${esc(list.slice(1).join(' '))}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async" ${extra}>`
+    ? `<img class="card-img" src="${esc(list[0])}" data-src0="${esc(list[0])}" ${list.length > 1 ? `data-fb="${esc(list.slice(1).join(' '))}"` : ''} alt="${esc(alt)}" loading="lazy" decoding="async" ${extra}>`
     : `<div class="card-img ph" ${alt ? `role="img" aria-label="${esc(alt)}"` : 'aria-hidden="true"'}>${icon.card}</div>`;
 }
 // Fehlt ein Bild, die nächste Quelle versuchen, zuletzt Platzhalter zeigen
@@ -187,9 +188,46 @@ function render() {
   else if (page === 'scan') html = viewScan();
   else html = viewStart();
   if (html === null) return; // Ansicht hat umgeleitet
-  app.innerHTML = html;
+  if (changed) {
+    app.innerHTML = html;
+  } else {
+    // Gleiche Seite: nur ändern, was sich geändert hat, damit Bilder nicht neu laden und flackern
+    const tpl = document.createElement('template');
+    tpl.innerHTML = html;
+    morphChildren(app, tpl.content);
+  }
   afterRender(page);
   if (changed) window.scrollTo(0, 0);
+}
+
+// Kleiner DOM-Abgleich: gleiche Knoten bleiben stehen, nur Text und Attribute werden angepasst
+function morph(a, b) {
+  if (a.nodeType !== b.nodeType || a.nodeName !== b.nodeName) { a.replaceWith(b); return; }
+  if (a.nodeType === Node.TEXT_NODE || a.nodeType === Node.COMMENT_NODE) {
+    if (a.nodeValue !== b.nodeValue) a.nodeValue = b.nodeValue;
+    return;
+  }
+  if (a.nodeType !== Node.ELEMENT_NODE) return;
+  // Kartenbilder: gleiche Quelle → stehen lassen (auch wenn schon auf eine Ersatzquelle gewechselt)
+  if (a.nodeName === 'IMG' && a.dataset.src0 && a.dataset.src0 === b.dataset.src0) return;
+  if (a.isEqualNode(b)) return;
+  for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
+  for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);
+  if (a === document.activeElement && (a.nodeName === 'INPUT' || a.nodeName === 'TEXTAREA')) return;
+  morphChildren(a, b);
+}
+function morphChildren(a, b) {
+  const ac = [...a.childNodes];
+  const bc = [...b.childNodes];
+  if (ac.length !== bc.length) {
+    // Unterschiedlich viele Kinder: so viele wie möglich abgleichen, Rest anhängen oder entfernen
+    const n = Math.min(ac.length, bc.length);
+    for (let i = 0; i < n; i += 1) morph(ac[i], bc[i]);
+    for (let i = n; i < bc.length; i += 1) a.appendChild(bc[i]);
+    for (let i = n; i < ac.length; i += 1) ac[i].remove();
+    return;
+  }
+  for (let i = 0; i < ac.length; i += 1) morph(ac[i], bc[i]);
 }
 
 function goBack(fallback) {
@@ -1063,11 +1101,87 @@ function setShowcase(ids) {
 }
 const inShowcase = (id) => showcaseIds().includes(id);
 
-function showcaseTile(c, i) {
-  return `<a class="tile sc-tile" href="#/karte/${esc(c.id)}"><span class="sc-rank" aria-hidden="true">${i + 1}</span>${cardImg(thumbSrc(c))}
-    <span class="tile-name">${esc(c.name || 'Unbekannte Karte')}</span>
-    <span class="tile-price">${priceShort(c)}${tileMove(c)}</span></a>`;
+// ---------- Vitrine als Fächer zum Wischen
+
+let fanIndex = 0;
+function fanCaption(c, i, n) {
+  return `<b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span>
+    <span class="fan-price">${priceShort(c)}${tileMove(c)}<span class="muted"> · ${i + 1} von ${n}</span></span>`;
 }
+
+// Karten fächerartig anordnen: die gewählte vorn, die anderen versetzt dahinter
+function layoutFan(root, drag = 0) {
+  const cardsEl = [...root.querySelectorAll('.fan-card')];
+  const n = cardsEl.length;
+  const i = Number(root.dataset.index) || 0;
+  const w = root.querySelector('.fan-stage').clientWidth || 300;
+  const off = drag / (w * 0.45);
+  cardsEl.forEach((el, k) => {
+    const d = k - i + off;
+    const ad = Math.abs(d);
+    const x = Math.sign(d) * Math.min(ad, 3.2) * 34;
+    const rot = Math.max(-3, Math.min(3, d)) * 7;
+    const scale = 1 - Math.min(ad, 3) * 0.09;
+    el.style.transform = `translateX(calc(-50% + ${x}%)) rotate(${rot}deg) scale(${scale})`;
+    el.style.zIndex = String(100 - Math.round(ad * 10));
+    el.style.opacity = ad > 3.4 ? '0' : '1';
+    el.style.filter = ad > 0.5 ? `brightness(${1 - Math.min(ad, 3) * 0.12})` : '';
+    el.style.pointerEvents = ad > 3.4 ? 'none' : '';
+  });
+  root.classList.toggle('dragging', drag !== 0);
+  if (n && !drag) {
+    const show = showcaseIds().map(byId);
+    const cap = root.querySelector('.fan-caption');
+    if (cap && show[i]) cap.innerHTML = fanCaption(show[i], i, n);
+    root.querySelectorAll('.fan-dots span').forEach((d, k) => d.classList.toggle('on', k === i));
+    cardsEl.forEach((el, k) => {
+      if (k === i) { el.removeAttribute('tabindex'); el.removeAttribute('aria-hidden'); } else { el.setAttribute('tabindex', '-1'); el.setAttribute('aria-hidden', 'true'); }
+    });
+  }
+}
+function fanGo(root, step, to = null) {
+  const n = root.querySelectorAll('.fan-card').length;
+  const cur = Number(root.dataset.index) || 0;
+  const next = to ?? Math.max(0, Math.min(n - 1, cur + step));
+  fanIndex = next;
+  root.dataset.index = String(next);
+  layoutFan(root);
+}
+// Wischen nach links und rechts; ein Tipp auf die vordere Karte öffnet sie, auf eine hintere holt sie nach vorn
+let fanDrag = null;
+document.addEventListener('pointerdown', (e) => {
+  const stage = e.target.closest?.('.fan-stage');
+  if (!stage) return;
+  fanDrag = { root: stage.closest('[data-fan]'), x: e.clientX, y: e.clientY, dx: 0, moved: false, id: e.pointerId };
+});
+document.addEventListener('pointermove', (e) => {
+  if (!fanDrag || e.pointerId !== fanDrag.id) return;
+  const dx = e.clientX - fanDrag.x;
+  const dy = e.clientY - fanDrag.y;
+  if (!fanDrag.moved && Math.abs(dx) > 8 && Math.abs(dx) > Math.abs(dy)) fanDrag.moved = true;
+  if (fanDrag.moved) { fanDrag.dx = dx; layoutFan(fanDrag.root, dx); }
+});
+const endFan = (e) => {
+  if (!fanDrag || (e.pointerId !== undefined && e.pointerId !== fanDrag.id)) return;
+  const { root, dx, moved } = fanDrag;
+  if (moved) {
+    root.dataset.justDragged = '1';
+    setTimeout(() => { delete root.dataset.justDragged; }, 50);
+    fanGo(root, dx < -40 ? 1 : dx > 40 ? -1 : 0);
+  }
+  fanDrag = null;
+};
+document.addEventListener('pointerup', endFan);
+document.addEventListener('pointercancel', endFan);
+document.addEventListener('click', (e) => {
+  const card = e.target.closest?.('.fan-card');
+  if (!card) return;
+  const root = card.closest('[data-fan]');
+  if (root.dataset.justDragged) { e.preventDefault(); return; }
+  const k = Number(card.dataset.k);
+  if (k !== Number(root.dataset.index)) { e.preventDefault(); fanGo(root, 0, k); }
+}, true);
+
 
 function viewProfile() {
   document.title = 'Profil · Kartenpate';
@@ -1087,22 +1201,25 @@ function viewProfile() {
       <p>Such dir deine Lieblingskarten aus und bring sie in deine Reihenfolge.</p>
       <a class="btn primary" href="#/vitrine">${icon.plus}Vitrine einrichten</a></div>`;
   } else {
-    showcase = `
-      <a class="sc-star" href="#/karte/${esc(star.id)}">
-        <span class="sc-star-img">${cardImg(photoSrc(star), '')}</span>
-        <span class="sc-star-name">${esc(star.name)}</span>
-        <span class="sc-star-meta">${esc([star.setName, numberLabel(star)].filter(Boolean).join(' · '))}${star.price ? ` · ${esc(fmtMoney(star.price.value, star.price.currency))}` : ''}</span>
-      </a>
-      ${rest.length ? `<div class="card-grid sc-grid">${rest.map((c, i) => showcaseTile(c, i + 1)).join('')}</div>` : ''}`;
+    const i = Math.min(fanIndex, show.length - 1);
+    showcase = `<div class="fan-show" data-fan data-index="${i}" role="group" aria-roledescription="Karussell" aria-label="Meine Vitrine, ${show.length} Karten">
+      <div class="fan-stage">${show.map((c, k) => `<a class="fan-card" href="#/karte/${esc(c.id)}" data-k="${k}" aria-label="${esc(`${k + 1}. ${c.name}`)}" ${k === i ? '' : 'tabindex="-1" aria-hidden="true"'}>${cardImg(photoSrc(c), '')}</a>`).join('')}</div>
+      <div class="fan-caption" aria-live="polite">${fanCaption(show[i], i, show.length)}</div>
+      ${show.length > 1 ? `<div class="fan-nav">
+        <button class="icon-btn" type="button" data-act="fan-prev" aria-label="Vorige Karte">${icon.back}</button>
+        <span class="fan-dots" aria-hidden="true">${show.map((_, k) => `<span class="${k === i ? 'on' : ''}"></span>`).join('')}</span>
+        <button class="icon-btn" type="button" data-act="fan-next" aria-label="Nächste Karte">${icon.chevron}</button>
+      </div>` : ''}
+    </div>`;
   }
   return `
     <div class="top-bar profile-bar"><span></span>
       <a class="round-btn" href="#/einstellungen" aria-label="Einstellungen">${icon.gear}</a></div>
     <div class="profile-head">
-      <button class="avatar" type="button" data-act="name" aria-label="Namen ändern">${initial ? esc(initial) : icon.user}</button>
+      <button class="avatar" type="button" data-act="profile-edit" aria-label="Profil bearbeiten">${p.avatar ? `<img class="avatar-img" src="${esc(p.avatar)}" alt="">` : initial ? esc(initial) : icon.user}<span class="avatar-edit" aria-hidden="true">${icon.edit}</span></button>
       <h1>${esc(name || 'Dein Profil')}</h1>
       <p>${first ? `Sammelt seit ${esc(fmtDate(first, { month: 'long', year: 'numeric' }))}` : 'Noch keine Karten gescannt'}</p>
-      ${name ? '' : '<button class="link-btn" type="button" data-act="name">Namen eintragen</button>'}
+      ${name && p.avatar ? '' : `<button class="link-btn" type="button" data-act="profile-edit">${name ? 'Profilbild hinzufügen' : 'Namen und Profilbild eintragen'}</button>`}
     </div>
     <div class="stats">
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="all"><span class="n">${cards.length.toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
@@ -1228,15 +1345,49 @@ function openChoiceSheet(title, options, current, onPick, sub = '') {
   });
 }
 
-function openNameSheet() {
+// Profil bearbeiten: Name und Profilbild (klein als Bild-Text gespeichert, nicht als Datei)
+function openProfileSheet() {
+  let avatar = prefs.profile.avatar || '';
+  const preview = () => (avatar ? `<img class="avatar-img" src="${esc(avatar)}" alt="Dein Profilbild">` : icon.user);
   openSheet(`
-    <h2 class="sheet-title">Dein Name</h2>
-    <label class="field"><span class="visually-hidden">Name</span><input name="name" value="${esc(prefs.profile.name || '')}" placeholder="Name" autocomplete="nickname" maxlength="40"></label>
+    <h2 class="sheet-title">Profil</h2>
+    <div class="avatar-pick">
+      <span class="avatar" data-preview>${preview()}</span>
+      <div class="avatar-actions">
+        <button class="btn ghost" type="button" data-pick>${icon.image}Profilbild wählen</button>
+        <button class="link-btn danger" type="button" data-remove ${avatar ? '' : 'hidden'}>Profilbild entfernen</button>
+      </div>
+    </div>
+    <label class="field"><span>Name</span><input name="name" value="${esc(prefs.profile.name || '')}" placeholder="Name" autocomplete="nickname" maxlength="40"></label>
+    <p class="form-error" data-err></p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>`, (form) => {
-    form.name.focus();
+    const prev = form.querySelector('[data-preview]');
+    const rm = form.querySelector('[data-remove]');
+    const err = form.querySelector('[data-err]');
+    form.querySelector('[data-pick]').addEventListener('click', () => {
+      avatarInput.onchange = async () => {
+        const file = avatarInput.files?.[0];
+        avatarInput.value = '';
+        if (!file) return;
+        try {
+          avatar = await Img.squareDataUrl(file, 320);
+          prev.innerHTML = preview();
+          rm.hidden = false;
+          err.textContent = '';
+        } catch (ex) { err.textContent = ex.message; }
+      };
+      avatarInput.click();
+    });
+    rm.addEventListener('click', () => { avatar = ''; prev.innerHTML = preview(); rm.hidden = true; });
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      prefs.profile = { ...prefs.profile, name: form.name.value.trim() };
+      const next = { ...prefs.profile, name: form.name.value.trim(), avatar };
+      try {
+        localStorage.setItem('karten.profile', JSON.stringify(next));
+      } catch {
+        err.textContent = 'Das Bild ist zu groß für den Speicher. Wähl ein anderes.';
+        return;
+      }
       closeSheet();
       render();
     });
@@ -1448,7 +1599,10 @@ app.addEventListener('click', async (e) => {
       }
       break;
 
-    case 'name': openNameSheet(); break;
+    case 'name':
+    case 'profile-edit': openProfileSheet(); break;
+    case 'fan-prev': fanGo(el.closest('[data-fan]'), -1); break;
+    case 'fan-next': fanGo(el.closest('[data-fan]'), 1); break;
     case 'model':
       openChoiceSheet('KI-Modell', AI.MODELS.map((m) => [m.id, m.label]), AI.getModel(), (v) => AI.setModel(v), 'Antwortet ein Modell nicht, probiert die App automatisch die anderen.');
       break;
@@ -1495,7 +1649,9 @@ app.addEventListener('input', (e) => {
   if (grid) grid.innerHTML = gridHtml();
 });
 
-function afterRender() { /* Platz für spätere Ergänzungen */ }
+function afterRender() {
+  app.querySelectorAll('[data-fan]').forEach((root) => layoutFan(root));
+}
 
 const takeFile = (input) => () => {
   const file = input.files?.[0];

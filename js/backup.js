@@ -53,6 +53,7 @@ export async function importBackup(file) {
       const merged = { ...own };
       if (!own.name && data.profile.name) merged.name = data.profile.name;
       if (!(own.showcase || []).length && Array.isArray(data.profile.showcase)) merged.showcase = data.profile.showcase;
+      if (!own.avatar && typeof data.profile.avatar === 'string' && data.profile.avatar.startsWith('data:image/')) merged.avatar = data.profile.avatar;
       localStorage.setItem('karten.profile', JSON.stringify(merged));
     } catch { /* egal */ }
   }
