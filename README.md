@@ -10,11 +10,13 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 
 **Preise:** Trendpreis aus dem Cardmarket-Preisführer, dazu „Ab“, Durchschnitt 7 und 30 Tage. Normal, Holo und Reverse Holo lassen sich umschalten. Hat Cardmarket keinen Preis, zeigt die App den TCGplayer-Marktpreis in Dollar. Die Preise kommen nie von der KI.
 
-**Sammlung:** Alle Karten als Raster mit Gesamtwert, sortierbar nach Neueste, Wert, Name und Set (mit Wert pro Set), Suche nach Name, Set oder Nummer. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
+**Sammlung:** Alle Karten als Raster mit Gesamtwert (lässt sich mit dem Auge daneben ausblenden), sortierbar nach Neueste, Wert, Name und Set (mit Wert pro Set), Suche nach Name, Set oder Nummer. Die Preise werden einmal am Tag beim Öffnen still aktualisiert, oder sofort über den Knopf oben rechts. Jede Karte merkt sich ihren Preisverlauf.
 
 **Kartenseite:** Dein Foto oder das Katalogbild, Preis mit Verlauf, Angaben zur Karte, Link zu Cardmarket, „Andere Karte zuordnen“ und Entfernen.
 
-**Profil:** Name, Anzahl Karten, Gesamtwert, Anzahl Sets, die wertvollsten Karten. Darunter die Einstellungen: Gemini-Schlüssel, KI-Modell, Sprache deiner Karten, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden.
+**Profil:** Name, Anzahl Karten, Gesamtwert, Anzahl Sets, die wertvollsten Karten. Ein Tipp auf „Karten“ öffnet die Sammlung, auf „Sets“ die Sammlung nach Sets sortiert, auf „Wert“ blendet den Gesamtwert aus oder ein. Darunter die Einstellungen: Gemini-Schlüssel, KI-Modell, Gesamtwert anzeigen, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden.
+
+**Sprache:** Die KI erkennt beim Scannen selbst, in welcher Sprache die Karte gedruckt ist (am Regeltext, nicht am Namen), und speichert sie mit der Karte. Name und Set stehen dann in dieser Sprache. Auf der Kartenseite lässt sich die Sprache korrigieren. Der Cardmarket-Preis aus dem Preisführer gilt für alle Sprachen zusammen.
 
 ## Gemini-Schlüssel
 

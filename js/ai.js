@@ -156,6 +156,7 @@ const PROMPT = [
   'Du siehst ein Foto einer Pokémon-Sammelkarte (Pokémon TCG). Lies die Angaben genau so ab, wie sie gedruckt sind.',
   '- name: der Kartenname oben auf der Karte, in der Sprache der Karte, mit Zusätzen wie „ex“, „V“, „VMAX“, „VSTAR“, „GX“ oder „Mega“. Bei Trainer- und Energiekarten der Titel der Karte.',
   '- nameEn: derselbe Name auf Englisch. Übersetze Pokémon-Namen in ihre offiziellen englischen Namen (z. B. Glurak → Charizard, Pikachu → Pikachu).',
+  '- language: die Sprache, in der die Karte gedruckt ist. Entscheide nach dem Fließtext (Attacken, Fähigkeiten, Regeltext, „KP“ oder „HP“), nicht nach dem Namen, denn viele Namen wie „Pikachu“ sind in allen Sprachen gleich. Deutsch erkennst du z. B. an „KP“ und „Schwäche“, Englisch an „HP“ und „Weakness“.',
   '- number und total: die Sammlernummer steht meist unten links oder unten rechts, z. B. „025/165“. number ist der Teil vor dem Schrägstrich, total der Teil danach. Bei Promokarten ohne Schrägstrich ist total leer.',
   '- setCode: das kleine Kürzel aus drei Buchstaben neben der Nummer (z. B. „PAL“, „SVI“, „TEF“). Ältere Karten haben nur ein Symbol, dann leer lassen.',
   '- finish: Schau auf den Glanz. Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, ist es „holo“. Kein Glanz: „normal“. Unsicher: „unknown“.',

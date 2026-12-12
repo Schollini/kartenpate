@@ -7,7 +7,7 @@ import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
 
-export const APP_VERSION = '1.0.2';
+export const APP_VERSION = '1.1.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -22,8 +22,11 @@ const ls = {
   set(k, v) { try { if (v === null || v === undefined || v === '') localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* voll */ } },
 };
 const prefs = {
+  // Zuletzt bei der Suche gewählte Sprache. Beim Scannen erkennt die KI die Sprache selbst.
   get lang() { return ls.get('karten.lang', 'de') || 'de'; },
   set lang(v) { ls.set('karten.lang', v); },
+  get hideValue() { return ls.get('karten.hideValue', '') === '1'; },
+  set hideValue(v) { ls.set('karten.hideValue', v ? '1' : ''); },
   get sort() { return ls.get('karten.sort', 'new') || 'new'; },
   set sort(v) { ls.set('karten.sort', v); },
   get theme() { return ls.get('karten.theme', ''); },
@@ -83,6 +86,22 @@ const totalValue = (list) => list.reduce((sum, c) => sum + (value(c) || 0), 0);
 const numberLabel = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
 const priceShort = (c) => (c.price ? `<b>${esc(fmtMoney(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
 const plural = (n, one, many) => `${n.toLocaleString('de-DE')} ${n === 1 ? one : many}`;
+// Sprache der Karte selbst (von der KI erkannt), nicht die Sprache der Datenbank-Abfrage
+const langOf = (c) => c.language || c.ai?.language || c.lang || '';
+const langName = (l) => TCG.LANG_NAMES[l] || '';
+
+// Gesamtwert, auf Wunsch ausgeblendet
+const HIDDEN = '•••';
+const totalText = (list, { round = false } = {}) => {
+  if (prefs.hideValue) return `${HIDDEN} €`;
+  const t = fmtMoney(totalValue(list));
+  return round ? t.replace(/,\d\d(?=\s)/, '') : t;
+};
+function valueToggle(list) {
+  const hidden = prefs.hideValue;
+  return `<button class="value-btn" type="button" data-act="toggle-value" aria-pressed="${hidden}" aria-label="${hidden ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(list))}. Ausblenden`}">
+    <span>${esc(totalText(list))}</span>${hidden ? icon.eyeOff : icon.eye}</button>`;
+}
 
 function tile(c) {
   return `<a class="tile" href="#/karte/${esc(c.id)}">${cardImg(thumbSrc(c))}
@@ -241,6 +260,14 @@ async function saveScan(detail) {
   };
   card.ai = scan.ai ? { name: scan.ai.name, nameEn: scan.ai.nameEn, number: scan.ai.number, total: scan.ai.total, setCode: scan.ai.setCode, language: scan.ai.language } : null;
   card.nameEn = scan.ai?.nameEn || card.nameEn || '';
+  // Die Sprache, die die KI auf der Karte erkannt hat, wird mit der Karte gespeichert
+  const aiLang = TCG.LANGS.includes(scan.ai?.language) ? scan.ai.language : '';
+  card.language = aiLang || card.language || detail?.lang || '';
+  // Gefunden auf Englisch, die Karte ist aber z. B. deutsch: Namen und Set in ihrer Sprache holen
+  if (detail && aiLang && detail.lang !== aiLang) {
+    const own = await TCG.loadCard(detail.id, aiLang).catch(() => null);
+    if (own) detail = own;
+  }
   if (detail) {
     Object.assign(card, TCG.cardFields(detail));
     card.variant = TCG.defaultVariant(detail, scan.ai?.finish);
@@ -290,6 +317,7 @@ function viewScan() {
       <div class="result-head"><div>
         <h1>${esc(c.name)}</h1>
         <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
+        ${langOf(c) ? `<p class="set-line">Sprache: ${esc(langName(langOf(c)))} <button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}">Ändern</button></p>` : ''}
         <span class="saved-chip">${icon.check}In der Sammlung gespeichert</span>
       </div></div>
       ${priceBlock(c)}
@@ -414,7 +442,7 @@ function sortCards(list, sort) {
 function filterCards(list, q) {
   const t = q.trim().toLowerCase();
   if (!t) return list;
-  return list.filter((c) => [c.name, c.nameEn, c.setName, numberLabel(c)].some((v) => String(v || '').toLowerCase().includes(t)));
+  return list.filter((c) => [c.name, c.nameEn, c.setName, numberLabel(c), langName(langOf(c))].some((v) => String(v || '').toLowerCase().includes(t)));
 }
 
 function gridHtml() {
@@ -429,16 +457,15 @@ function gridHtml() {
     groups.get(k).push(c);
   }
   return [...groups].map(([name, items]) => `<section class="set-group">
-    <h2 class="sub-title">${esc(name)} <span class="count">${plural(items.length, 'Karte', 'Karten')} · ${esc(fmtMoney(totalValue(items)))}</span></h2>
+    <h2 class="sub-title">${esc(name)} <span class="count">${plural(items.length, 'Karte', 'Karten')}${prefs.hideValue ? '' : ` · ${esc(fmtMoney(totalValue(items)))}`}</span></h2>
     <div class="card-grid">${items.map(tile).join('')}</div></section>`).join('');
 }
 
 function viewCollection() {
   document.title = 'Sammlung · Kartenpate';
-  const total = totalValue(cards);
   const hero = `<header class="page-hero"><div>
       <h1 class="display">Sammlung</h1>
-      <p class="hero-sub">${cards.length ? `${plural(cards.length, 'Karte', 'Karten')} · ${esc(fmtMoney(total))}` : 'Hier landen deine gescannten Karten.'}</p>
+      <p class="hero-sub">${cards.length ? `${plural(cards.length, 'Karte', 'Karten')} · ${valueToggle(cards)}` : 'Hier landen deine gescannten Karten.'}</p>
     </div>
     ${cards.length ? `<div class="hero-actions"><button class="round-btn ${refreshing ? 'spin' : ''}" type="button" data-act="refresh" aria-label="Preise aktualisieren">${icon.refresh}</button></div>` : ''}
   </header>`;
@@ -506,12 +533,12 @@ function viewCard(id) {
   const showOwn = own && (detailView === 'own' || !cat);
   const src = showOwn ? own : (cat || own);
   const rows = [
-    ['Set', c.setName],
-    ['Nummer', numberLabel(c)],
-    ['Seltenheit', c.rarity],
-    ['Sprache', TCG.LANG_NAMES[c.ai?.language] || TCG.LANG_NAMES[c.lang] || ''],
-    ['Illustration', c.illustrator],
-    ['Gescannt am', fmtDate(c.createdAt)],
+    ['Set', esc(c.setName)],
+    ['Nummer', esc(numberLabel(c))],
+    ['Seltenheit', esc(c.rarity)],
+    ['Sprache', `<button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}" aria-label="Sprache ändern, jetzt ${esc(langName(langOf(c)) || 'unbekannt')}">${esc(langName(langOf(c)) || 'Unbekannt')}${icon.edit}</button>`],
+    ['Illustration', esc(c.illustrator)],
+    ['Gescannt am', esc(fmtDate(c.createdAt))],
   ].filter(([, v]) => v);
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back" aria-label="Zurück">${icon.back}</button></div>
@@ -524,7 +551,7 @@ function viewCard(id) {
     ${priceBlock(c)}
     ${variantPills(c, 'variant')}
     <h2 class="sub-title">Angaben</h2>
-    <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${esc(v)}</dd></div>`).join('')}</dl>
+    <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
       ${c.tcgId ? `<button class="btn ghost block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       <a class="btn outline block" href="${esc(TCG.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
@@ -618,7 +645,7 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', onPick }) {
 }
 
 async function addWithoutPhoto(d) {
-  const card = { id: uuid(), createdAt: new Date().toISOString(), photo: null, thumb: null, ai: null, ...TCG.cardFields(d), matched: true };
+  const card = { id: uuid(), createdAt: new Date().toISOString(), photo: null, thumb: null, ai: null, ...TCG.cardFields(d), language: d.lang || '', matched: true };
   card.variant = TCG.defaultVariant(d);
   applyPrice(card);
   await DB.putCard(card);
@@ -657,18 +684,18 @@ function viewProfile() {
       <p>${first ? `Sammelt seit ${esc(fmtDate(first, { month: 'long', year: 'numeric' }))}` : 'Noch keine Karten gescannt'}</p>
       ${name ? '' : '<button class="link-btn" type="button" data-act="name">Namen eintragen</button>'}
     </div>
-    <dl class="stats">
-      <div><dt>Karten</dt><dd>${cards.length.toLocaleString('de-DE')}</dd></div>
-      <div><dt>Wert</dt><dd>${esc(fmtMoney(totalValue(cards)).replace(/,\d\d\s/, ' '))}</dd></div>
-      <div><dt>Sets</dt><dd>${sets.size}</dd></div>
-    </dl>
+    <div class="stats">
+      <a class="stat" href="#/sammlung" data-act="open-collection" data-sort="new"><span class="n">${cards.length.toLocaleString('de-DE')}</span><span class="l">Karten</span></a>
+      <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
+      <a class="stat" href="#/sammlung" data-act="open-collection" data-sort="set"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
+    </div>
     ${top.length ? `<h2 class="sub-title">Wertvollste Karten</h2><div class="recent-row">${top.map(tile).join('')}</div>` : ''}
 
     <h2 class="sub-title">Einstellungen</h2>
     <div class="set-list">
       <button class="set-row" type="button" data-act="key"><span class="k">${icon.key}Gemini-Schlüssel</span><span class="v">${AI.hasKey() ? '<span class="ok-dot"></span>Eingetragen' : '<span class="warn-dot"></span>Fehlt'}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
-      <button class="set-row" type="button" data-act="lang"><span class="k">${icon.globe}Sprache deiner Karten</span><span class="v">${esc(TCG.LANG_NAMES[prefs.lang] || prefs.lang)}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
     </div>
 
@@ -856,6 +883,18 @@ app.addEventListener('click', async (e) => {
       prefs.sort = el.dataset.sort;
       render();
       break;
+    case 'open-collection':
+      // Von „Karten“ bzw. „Sets“ im Profil in die Sammlung, passend sortiert
+      e.preventDefault();
+      prefs.sort = el.dataset.sort || prefs.sort;
+      query = '';
+      location.hash = '#/sammlung';
+      break;
+    case 'toggle-value':
+      prefs.hideValue = !prefs.hideValue;
+      render();
+      toast(prefs.hideValue ? 'Gesamtwert ausgeblendet' : 'Gesamtwert wird angezeigt');
+      break;
     case 'refresh': refreshPrices(); break;
 
     case 'back': goBack('#/sammlung'); break;
@@ -878,9 +917,24 @@ app.addEventListener('click', async (e) => {
     case 'model':
       openChoiceSheet('KI-Modell', AI.MODELS.map((m) => [m.id, m.label]), AI.getModel(), (v) => AI.setModel(v), 'Antwortet ein Modell nicht, probiert die App automatisch die anderen.');
       break;
-    case 'lang':
-      openChoiceSheet('Sprache deiner Karten', ['de', 'en', 'fr', 'it', 'es', 'ja'].map((l) => [l, TCG.LANG_NAMES[l]]), prefs.lang, (v) => { prefs.lang = v; }, 'In dieser Sprache sucht die App zuerst, wenn sie die Sprache auf dem Foto nicht sicher erkennt. Die Preise gelten für alle Sprachen.');
+    case 'set-language': {
+      const c = byId(el.dataset.id);
+      if (!c) break;
+      openChoiceSheet('Sprache der Karte', TCG.LANGS.map((l) => [l, TCG.LANG_NAMES[l]]), langOf(c), async (v) => {
+        c.language = v;
+        await DB.putCard(c);
+        // Name, Set und Seltenheit in der neuen Sprache nachladen, falls es die Karte darin gibt
+        if (c.tcgId && c.lang !== v) {
+          const d = await TCG.loadCard(c.tcgId, v).catch(() => null);
+          if (d) {
+            Object.assign(c, { lang: v, name: d.name || c.name, setName: d.set?.name || c.setName, rarity: d.rarity || c.rarity, image: d.image || c.image });
+            await DB.putCard(c);
+          }
+        }
+        render();
+      }, 'Die KI erkennt die Sprache beim Scannen selbst. Hier kannst du sie korrigieren.');
       break;
+    }
     case 'theme':
       openChoiceSheet('Darstellung', [['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']], prefs.theme, (v) => { prefs.theme = v; });
       break;

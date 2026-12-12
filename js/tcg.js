@@ -5,7 +5,7 @@ const API = 'https://api.tcgdex.net/v2';
 export const LANGS = ['de', 'en', 'fr', 'it', 'es', 'pt', 'nl', 'pl', 'ja', 'ko', 'zh-tw', 'zh-cn', 'id', 'th', 'ru'];
 export const LANG_NAMES = {
   de: 'Deutsch', en: 'Englisch', fr: 'Französisch', it: 'Italienisch', es: 'Spanisch', pt: 'Portugiesisch', nl: 'Niederländisch',
-  pl: 'Polnisch', ja: 'Japanisch', ko: 'Koreanisch', 'zh-tw': 'Chinesisch', 'zh-cn': 'Chinesisch', id: 'Indonesisch', th: 'Thailändisch', ru: 'Russisch',
+  pl: 'Polnisch', ja: 'Japanisch', ko: 'Koreanisch', 'zh-tw': 'Chinesisch (traditionell)', 'zh-cn': 'Chinesisch (vereinfacht)', id: 'Indonesisch', th: 'Thailändisch', ru: 'Russisch',
 };
 export const VARIANT_NAMES = { normal: 'Normal', holo: 'Holo', reverse: 'Reverse Holo' };
 

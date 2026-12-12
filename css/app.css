@@ -368,11 +368,24 @@ button { font: inherit; color: inherit; }
 .profile-head h1 { margin: 14px 0 0; font-family: var(--display); font-size: 34px; letter-spacing: -0.03em; line-height: 1.05; }
 .profile-head p { margin: 4px 0 0; color: var(--ink-2); }
 .profile-head .link-btn { margin-top: 2px; }
-.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 26px 0 0; padding: 16px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: center; }
-.stats div + div { border-left: 1px solid var(--line); }
-.stats dt { font-size: 13px; color: var(--ink-2); order: 2; }
-.stats div { display: flex; flex-direction: column; gap: 2px; }
-.stats dd { margin: 0; font-family: var(--display); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); margin: 26px 0 0; padding: 8px 0; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); text-align: center; }
+.stat {
+  appearance: none; border: 0; background: none; cursor: pointer; color: var(--ink); text-decoration: none;
+  display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; min-height: 64px; border-radius: 12px; min-width: 0;
+}
+.stat + .stat { border-left: 1px solid var(--line); border-radius: 0; }
+.stat:active { background: var(--accent-soft); }
+.stat .n { font-family: var(--display); font-size: 24px; font-weight: 700; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.stat .l { font-size: 13px; color: var(--ink-2); display: inline-flex; align-items: center; gap: 4px; }
+.stat .l svg { width: 14px; height: 14px; }
+
+.value-btn {
+  appearance: none; border: 0; background: none; padding: 4px 0; margin: -4px 0; cursor: pointer;
+  font: inherit; color: inherit; display: inline-flex; align-items: center; gap: 6px; font-variant-numeric: tabular-nums;
+}
+.value-btn svg { width: 17px; height: 17px; }
+.link-btn.inline { padding: 0 2px; min-height: 0; font-size: inherit; gap: 4px; }
+.link-btn.inline svg { width: 15px; height: 15px; }
 
 .set-list { margin: 0; padding: 0; list-style: none; }
 .set-row {
