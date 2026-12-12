@@ -136,8 +136,11 @@ const LANG_CODES = ['de', 'en', 'fr', 'it', 'es', 'pt', 'nl', 'pl', 'ja', 'ko', 
 const SCHEMA = {
   type: 'object',
   properties: {
-    isCard: { type: 'boolean', description: 'true, wenn eine Pokémon-Sammelkarte zu sehen ist' },
-    name: { type: 'string', description: 'Kartenname genau wie aufgedruckt, mit Zusatz wie ex, V, VMAX, VSTAR, GX' },
+    isCard: { type: 'boolean', description: 'true, wenn eine Sammelkarte aus Pokémon, One Piece oder Yu-Gi-Oh! zu sehen ist' },
+    game: { type: 'string', enum: ['pokemon', 'onepiece', 'yugioh', 'other'], description: 'Welches Sammelkartenspiel' },
+    cardCode: { type: 'string', description: 'One Piece: Kartennummer wie OP01-120, ST01-001, EB01-001 oder P-001. Yu-Gi-Oh!: Set-Code wie LOB-DE001 oder RA01-EN054. Bei Pokémon leer' },
+    altArt: { type: 'boolean', description: 'One Piece und Yu-Gi-Oh!: true bei Parallel-, Alternate- oder Manga-Art, also wenn die Karte anders gestaltet ist als die normale Version' },
+    name: { type: 'string', description: 'Kartenname genau wie aufgedruckt; bei Pokémon mit Zusatz wie ex, V, VMAX, VSTAR, GX' },
     nameEn: { type: 'string', description: 'Der englische Name derselben Karte, z. B. Charizard ex für Glurak-ex' },
     language: { type: 'string', enum: LANG_CODES, description: 'Sprache des Kartentexts' },
     number: { type: 'string', description: 'Sammlernummer vor dem Schrägstrich, genau wie aufgedruckt, z. B. 025, TG05, GG12, SWSH050' },
@@ -150,20 +153,23 @@ const SCHEMA = {
     corners: { type: 'array', items: { type: 'integer' }, description: 'Die vier Ecken der Karte als 8 Zahlen [y, x, y, x, y, x, y, x] von 0 bis 1000: oben links, oben rechts, unten rechts, unten links der aufrecht gelesenen Karte (Name oben)' },
     problem: { type: 'string', description: 'Kurzer Hinweis auf Deutsch, falls etwas nicht lesbar ist, z. B. Die Nummer unten ist verdeckt. Sonst leer' },
   },
-  required: ['isCard', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem'],
+  required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem'],
 };
 
 const PROMPT = [
-  'Du siehst ein Foto einer Pokémon-Sammelkarte (Pokémon TCG). Lies die Angaben genau so ab, wie sie gedruckt sind.',
-  '- name: der Kartenname oben auf der Karte, in der Sprache der Karte, mit Zusätzen wie „ex“, „V“, „VMAX“, „VSTAR“, „GX“ oder „Mega“. Bei Trainer- und Energiekarten der Titel der Karte.',
-  '- nameEn: derselbe Name auf Englisch. Übersetze Pokémon-Namen in ihre offiziellen englischen Namen (z. B. Glurak → Charizard, Pikachu → Pikachu).',
-  '- language: die Sprache, in der die Karte gedruckt ist. Entscheide nach dem Fließtext (Attacken, Fähigkeiten, Regeltext, „KP“ oder „HP“), nicht nach dem Namen, denn viele Namen wie „Pikachu“ sind in allen Sprachen gleich. Deutsch erkennst du z. B. an „KP“ und „Schwäche“, Englisch an „HP“ und „Weakness“.',
-  '- number und total: die Sammlernummer steht meist unten links oder unten rechts, z. B. „025/165“. number ist der Teil vor dem Schrägstrich, total der Teil danach. Bei Promokarten ohne Schrägstrich ist total leer.',
-  '- setCode: das kleine Kürzel aus drei Buchstaben neben der Nummer (z. B. „PAL“, „SVI“, „TEF“). Ältere Karten haben nur ein Symbol, dann leer lassen.',
-  '- finish: Schau auf den Glanz. Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, ist es „holo“. Kein Glanz: „normal“. Unsicher: „unknown“.',
+  'Du siehst ein Foto einer Sammelkarte. Erkenne das Spiel (Pokémon, One Piece Card Game oder Yu-Gi-Oh!) und lies die Angaben genau so ab, wie sie gedruckt sind.',
+  '- game: „pokemon“, „onepiece“ oder „yugioh“. Eine andere Karte: „other“ und isCard false.',
+  '- name: der Kartenname in der Sprache der Karte. Pokémon mit Zusätzen wie „ex“, „V“, „VMAX“, „VSTAR“, „GX“ oder „Mega“. Bei Trainer-, Energie-, Zauber- und Fallenkarten der Titel.',
+  '- nameEn: derselbe Name auf Englisch (z. B. Glurak → Charizard, „Blauäugiger w. Drache“ → Blue-Eyes White Dragon).',
+  '- language: die Sprache, in der die Karte gedruckt ist. Entscheide nach dem Fließtext, nicht nach dem Namen. Pokémon: „KP“ und „Schwäche“ = Deutsch, „HP“ und „Weakness“ = Englisch.',
+  '- Pokémon: number und total aus der Sammlernummer unten, z. B. „025/165“ (number vor dem Schrägstrich, total danach; bei Promos ohne Schrägstrich total leer). setCode ist das kleine Kürzel aus drei Buchstaben daneben (z. B. „PAL“), bei älteren Karten leer. cardCode leer.',
+  '- One Piece: cardCode ist die Kartennummer unten rechts, z. B. „OP01-120“, „ST10-001“, „EB01-012“ oder „P-001“. number, total und setCode leer. altArt true bei Parallel- oder Alternate-Art.',
+  '- Yu-Gi-Oh!: cardCode ist der Set-Code rechts unter dem Bild, z. B. „LOB-DE001“ oder „MP23-EN045“. number, total und setCode leer.',
+  '- finish (nur Pokémon): Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, „holo“. Kein Glanz: „normal“. Unsicher oder anderes Spiel: „unknown“.',
+  '- hp: Pokémon-KP, sonst 0.',
   '- box und corners: der Umriss und die vier Ecken der Karte möglichst genau auf der äußeren Kante, damit die App die Karte bei Bedarf ausschneiden und gerade ziehen kann. Liegt die Karte schräg oder gedreht, gib die Ecken so an, wie die Karte aufrecht gelesen wird: oben links ist die Ecke links neben dem Kartennamen.',
-  '- Rate keine Zahlen. Ist die Nummer nicht lesbar, lass number leer und schreib in problem, was fehlt.',
-  '- Ist keine Pokémon-Karte zu sehen, setze isCard auf false und lass die übrigen Felder leer bzw. 0.',
+  '- Rate keine Zahlen oder Codes. Ist etwas nicht lesbar, lass das Feld leer und schreib in problem, was fehlt.',
+  '- Ist keine Sammelkarte dieser drei Spiele zu sehen, setze isCard auf false und lass die übrigen Felder leer bzw. 0.',
 ].join('\n');
 
 const s = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -173,8 +179,12 @@ function normalize(raw) {
   const number = s(raw?.number).replace(/\s+/g, '').replace(/\/.*$/, '');
   let total = s(raw?.total).replace(/\D/g, '');
   if (!total && /\//.test(s(raw?.number))) total = s(raw.number).split('/')[1].replace(/\D/g, '');
+  const game = ['pokemon', 'onepiece', 'yugioh'].includes(raw?.game) ? raw.game : raw?.game === 'other' ? 'other' : 'pokemon';
   return {
-    isCard: raw?.isCard !== false && !!s(raw?.name),
+    isCard: raw?.isCard !== false && !!s(raw?.name) && game !== 'other',
+    game: game === 'other' ? 'pokemon' : game,
+    cardCode: s(raw?.cardCode).toUpperCase().replace(/\s+/g, ''),
+    altArt: raw?.altArt === true,
     name: s(raw?.name),
     nameEn: s(raw?.nameEn),
     language: lang,

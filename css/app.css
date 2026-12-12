@@ -342,7 +342,7 @@ button { font: inherit; color: inherit; }
 .choice-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px 12px; margin-top: 16px; }
 .choice {
   appearance: none; border: 0; background: none; padding: 0; cursor: pointer; text-align: left;
-  display: grid; gap: 6px; color: inherit; min-width: 0;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; color: inherit; min-width: 0; width: 100%; overflow: hidden;
 }
 .choice .card-img { box-shadow: var(--card-shadow); }
 .choice span { font-size: 13px; line-height: 1.25; }
@@ -457,6 +457,21 @@ button { font: inherit; color: inherit; }
 .mover-info span { font-size: 13px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mover-num { display: grid; justify-items: end; gap: 2px; flex: none; }
 .mover-num b { font-size: 15px; font-variant-numeric: tabular-nums; }
+
+/* ---------- Spiele */
+
+.game-tabs { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; padding: 4px; margin: 0 0 14px; border-radius: 16px; background: color-mix(in srgb, var(--surface) 70%, transparent); border: 1px solid var(--line); }
+.game-tab {
+  appearance: none; border: 0; background: none; cursor: pointer; border-radius: 12px; min-height: 44px; padding: 6px 4px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0; color: var(--ink-2); font-size: 14px; font-weight: 650; line-height: 1.15;
+}
+.game-tab .n { font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.game-tab[aria-pressed="true"] { background: var(--ink); color: var(--paper); }
+.game-tab[aria-pressed="true"] .n { color: color-mix(in srgb, var(--paper) 75%, transparent); }
+.game-pills { margin-top: -4px; }
+.sc-section + .sc-section { margin-top: 18px; padding-top: 4px; border-top: 1px solid var(--line); }
+.sc-setup { display: grid; gap: 10px; justify-items: center; }
+.sc-more { display: flex; flex-wrap: wrap; justify-content: center; gap: 4px 16px; margin-top: 18px; padding-top: 10px; border-top: 1px solid var(--line); }
 
 /* ---------- Sets und Alben */
 
@@ -616,6 +631,7 @@ select {
 }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
 .two { display: grid; grid-template-columns: 1.6fr 1fr; gap: 12px; }
+.two:has(> [data-langfield][hidden]) { grid-template-columns: 1fr; }
 .form-error { color: var(--alarm); margin: 0; font-weight: 500; white-space: pre-line; }
 .form-error:empty { display: none; }
 .form-ok { color: var(--up); margin: 0; font-weight: 600; }

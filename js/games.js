@@ -1,0 +1,269 @@
+// One Piece und Yu-Gi-Oh!: Kartendaten, Preise und Bilder, dazu der Dollarkurs.
+//
+// One Piece: optcgapi.com (frei, Preise vom TCGplayer-Markt in US-Dollar, je Version).
+// Yu-Gi-Oh!: db.ygoprodeck.com (frei, Preis je Ausgabe vom TCGplayer in US-Dollar,
+// dazu der günstigste Cardmarket-Preis aller Ausgaben in Euro). Höchstens 20 Anfragen pro Sekunde.
+// Pokémon läuft weiter über tcg.js (TCGdex, Cardmarket).
+
+export const GAMES = [
+  { id: 'pokemon', name: 'Pokémon', short: 'Pokémon', cardmarket: 'Pokemon' },
+  { id: 'onepiece', name: 'One Piece', short: 'One Piece', cardmarket: 'OnePiece' },
+  { id: 'yugioh', name: 'Yu-Gi-Oh!', short: 'Yu-Gi-Oh!', cardmarket: 'YuGiOh' },
+];
+export const gameOf = (c) => c?.game || 'pokemon';
+export const gameName = (id) => GAMES.find((g) => g.id === id)?.name || 'Pokémon';
+
+export class GameError extends Error {}
+
+async function getJson(url) {
+  let res;
+  try {
+    res = await fetch(url);
+  } catch {
+    throw new GameError('Keine Verbindung zur Kartendatenbank. Prüf deine Internetverbindung.');
+  }
+  if (res.status === 404 || res.status === 400) return null;
+  if (!res.ok) throw new GameError(`Die Kartendatenbank antwortet gerade nicht (${res.status}).`);
+  try { return await res.json(); } catch { return null; }
+}
+const num = (v) => {
+  const n = typeof v === 'string' ? parseFloat(v) : v;
+  return Number.isFinite(n) && n > 0 ? n : null;
+};
+const today = () => new Date().toISOString();
+
+// ---------- Dollarkurs (EZB-Referenzkurs über frankfurter.dev), einmal am Tag
+
+const FX_KEY = 'karten.fx';
+let fx = (() => {
+  try { return JSON.parse(localStorage.getItem(FX_KEY) || 'null'); } catch { return null; }
+})();
+export const usdToEur = () => (fx?.rate > 0 ? fx.rate : 0.92);
+export const fxDate = () => fx?.date || '';
+export async function refreshFx() {
+  if (fx && Date.now() - (fx.at || 0) < 20 * 3600000) return;
+  try {
+    const d = await getJson('https://api.frankfurter.dev/v1/latest?base=USD&symbols=EUR');
+    const rate = d?.rates?.EUR;
+    if (rate > 0) {
+      fx = { rate, date: d.date || '', at: Date.now() };
+      localStorage.setItem(FX_KEY, JSON.stringify(fx));
+    }
+  } catch { /* alter Kurs bleibt */ }
+}
+// Betrag in Euro, egal in welcher Währung der Preis vorliegt
+export const toEur = (value, currency) => (currency === 'USD' ? value * usdToEur() : value);
+
+// ---------- One Piece
+
+const OP = 'https://optcgapi.com/api';
+
+// „op01-120“, „OP01 120“ → „OP01-120“; „P-001“, „ST01-001“, „EB01-001“, „PRB01-001“
+export function normOpCode(v) {
+  const t = String(v || '').toUpperCase().replace(/\s+/g, '').replace(/_/g, '-');
+  const m = t.match(/^(OP|ST|EB|PRB)-?(\d{1,2})-?(\d{1,3})$/);
+  if (m) return `${m[1]}${m[2].padStart(2, '0')}-${m[3].padStart(3, '0')}`;
+  const p = t.match(/^P-?(\d{1,3})$/);
+  if (p) return `P-${p[1].padStart(3, '0')}`;
+  return /^[A-Z]{1,3}\d{0,2}-\d{3}$/.test(t) ? t : '';
+}
+
+function opDetail(x) {
+  const code = x.card_set_id || '';
+  const value = num(x.market_price) ?? num(x.inventory_price);
+  return {
+    game: 'onepiece',
+    id: x.card_image_id || code,
+    code,
+    name: x.card_name || '',
+    setId: code.split('-')[0] || x.set_id || '',
+    setName: x.set_name || '',
+    rarity: x.rarity || '',
+    image: x.card_image || '',
+    imageSmall: x.card_image || '',
+    price: value ? {
+      source: 'tcgplayer', currency: 'USD', value,
+      facts: [['Markt', num(x.market_price), 'USD'], ['Günstigstes Angebot', num(x.inventory_price), 'USD']],
+      updated: x.date_scraped || '',
+    } : null,
+  };
+}
+
+async function opVersions(code) {
+  const kind = code.startsWith('ST') ? ['decks'] : code.startsWith('P-') ? ['promos'] : ['sets', 'decks', 'promos'];
+  for (const k of kind) {
+    const list = await getJson(`${OP}/${k}/card/${encodeURIComponent(code)}/`);
+    if (Array.isArray(list) && list.length) return list.map(opDetail);
+  }
+  return [];
+}
+
+export async function searchOnePiece(query) {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const code = normOpCode(q);
+  if (code) return opVersions(code);
+  const out = [];
+  for (const k of ['sets', 'decks', 'promos']) {
+    const list = await getJson(`${OP}/${k}/filtered/?card_name=${encodeURIComponent(q)}`).catch(() => null);
+    if (Array.isArray(list)) out.push(...list.map(opDetail));
+    if (out.length > 60) break;
+  }
+  return out.slice(0, 60);
+}
+
+// Versionen zur erkannten Karte. Klar ist es nur, wenn es genau eine gibt (sonst normal/Parallel wählen).
+export async function findOnePiece(ai) {
+  const code = normOpCode(ai.cardCode || ai.number);
+  let list = code ? await opVersions(code) : [];
+  if (!list.length && ai.name) list = await searchOnePiece(ai.name);
+  if (!list.length) return { best: null, candidates: [] };
+  // Hinweis der KI auf Parallel/Alternate Art nutzen
+  if (list.length > 1 && ai.altArt === false) {
+    const plain = list.filter((d) => !/parallel|alternate|manga|special|sp\b/i.test(d.name));
+    if (plain.length === 1) return { best: plain[0], candidates: list };
+  }
+  return { best: list.length === 1 ? list[0] : null, candidates: list };
+}
+
+export async function freshOnePiece(card) {
+  const list = await opVersions(card.code || card.localId);
+  const same = list.find((d) => d.id === card.tcgId) || list.find((d) => d.name === card.name);
+  return same?.price || null;
+}
+
+// ---------- Yu-Gi-Oh!
+
+const YGO = 'https://db.ygoprodeck.com/api/v7';
+const YGO_LANGS = ['de', 'fr', 'it', 'pt'];
+
+// „LOB-DE001“ → „LOB-EN001“ (die Datenbank kennt nur die englischen Codes)
+export function normYgoCode(v) {
+  const t = String(v || '').toUpperCase().replace(/\s+/g, '');
+  const m = t.match(/^([A-Z0-9]{2,5})-([A-Z]{0,2})(\d{2,3})$/);
+  if (!m) return '';
+  return `${m[1]}-EN${m[3].padStart(3, '0')}`;
+}
+
+function ygoDetail(card, print = null, lang = '') {
+  const img = card.card_images?.[0] || {};
+  const cm = num(card.card_prices?.[0]?.cardmarket_price);
+  const tp = num(card.card_prices?.[0]?.tcgplayer_price);
+  const printPrice = num(print?.set_price);
+  const value = printPrice ?? tp;
+  return {
+    game: 'yugioh',
+    id: print ? `${card.id}:${print.set_code}` : String(card.id),
+    ygoId: card.id,
+    code: print?.set_code || '',
+    name: card.name || '',
+    nameEn: card.name_en || '',
+    lang,
+    setId: print?.set_code?.split('-')[0] || '',
+    setName: print?.set_name || '',
+    rarity: print?.set_rarity || '',
+    image: img.image_url || '',
+    imageSmall: img.image_url_small || img.image_url || '',
+    price: value ? {
+      source: 'tcgplayer', currency: 'USD', value,
+      facts: [[print ? 'Diese Ausgabe' : 'Günstigste Ausgabe', value, 'USD'], ['Ab auf Cardmarket', cm, 'EUR']],
+      updated: today(),
+    } : cm ? {
+      source: 'cardmarket', currency: 'EUR', value: cm,
+      facts: [['Ab auf Cardmarket', cm, 'EUR']],
+      updated: today(),
+    } : null,
+  };
+}
+
+async function ygoCardById(id, lang = '') {
+  const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
+  const d = await getJson(`${YGO}/cardinfo.php?id=${encodeURIComponent(id)}${l}`);
+  return d?.data?.[0] || null;
+}
+
+async function ygoByCode(code, lang = '') {
+  const info = await getJson(`${YGO}/cardsetsinfo.php?setcode=${encodeURIComponent(code)}`);
+  if (!info?.id) return null;
+  const card = (await ygoCardById(info.id, lang)) || (await ygoCardById(info.id));
+  if (!card) return null;
+  const print = (card.card_sets || []).find((s) => s.set_code === code && s.set_rarity === info.set_rarity)
+    || (card.card_sets || []).find((s) => s.set_code === code)
+    || { set_code: code, set_name: info.set_name, set_rarity: info.set_rarity, set_price: info.set_price };
+  return ygoDetail(card, print, lang);
+}
+
+export async function searchYugioh(query, lang = '') {
+  const q = String(query || '').trim();
+  if (!q) return [];
+  const code = normYgoCode(q);
+  if (code) {
+    const d = await ygoByCode(code, lang);
+    if (d) return [d];
+  }
+  const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
+  let d = await getJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}${l}&num=40&offset=0`);
+  if (!d?.data?.length && l) d = await getJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}&num=40&offset=0`);
+  return (d?.data || []).map((c) => ygoDetail(c, null, lang));
+}
+
+export async function findYugioh(ai) {
+  const lang = YGO_LANGS.includes(ai.language) ? ai.language : '';
+  const code = normYgoCode(ai.cardCode || ai.number);
+  if (code) {
+    const d = await ygoByCode(code, lang);
+    // Den aufgedruckten Code behalten (z. B. LOB-DE001), abgefragt wird mit dem englischen
+    if (d) { d.printedCode = String(ai.cardCode || '').toUpperCase(); return { best: d, candidates: [d] }; }
+  }
+  const list = await searchYugioh(ai.name, lang);
+  if (!list.length && ai.nameEn) list.push(...await searchYugioh(ai.nameEn));
+  const exact = list.filter((d) => d.name.toLowerCase() === ai.name.toLowerCase() || d.name.toLowerCase() === (ai.nameEn || '').toLowerCase());
+  return { best: exact.length === 1 ? exact[0] : list.length === 1 ? list[0] : null, candidates: list.slice(0, 24) };
+}
+
+export async function freshYugioh(card) {
+  if (card.code) {
+    const d = await ygoByCode(card.code, card.lang || '');
+    if (d) return d.price;
+  }
+  const c = await ygoCardById(card.ygoId || card.tcgId);
+  return c ? ygoDetail(c, null).price : null;
+}
+
+// ---------- Gemeinsam
+
+// Felder, die in der Sammlung gespeichert werden (One Piece und Yu-Gi-Oh!)
+export function cardFields(d) {
+  return {
+    game: d.game,
+    tcgId: d.id,
+    ygoId: d.ygoId || null,
+    code: d.code || '',
+    lang: d.lang || 'en',
+    name: d.name || '',
+    nameEn: d.nameEn || '',
+    localId: d.printedCode || d.code || '',
+    setId: d.setId || '',
+    setName: d.setName || '',
+    setTotal: 0,
+    rarity: d.rarity || '',
+    image: d.image || '',
+    imageSmall: d.imageSmall || '',
+    variants: {},
+    variant: 'normal',
+    pricing: null,
+    variantsDetailed: [],
+    priceData: d.price || null,
+  };
+}
+
+export async function freshPrice(card) {
+  if (card.game === 'onepiece') return freshOnePiece(card);
+  if (card.game === 'yugioh') return freshYugioh(card);
+  return null;
+}
+
+export const cardmarketSearch = (game, name) => {
+  const g = GAMES.find((x) => x.id === game) || GAMES[0];
+  return `https://www.cardmarket.com/de/${g.cardmarket}/Products/Search?searchString=${encodeURIComponent(name || '')}`;
+};

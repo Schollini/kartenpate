@@ -1,7 +1,7 @@
 {
   "name": "Kartenpate",
   "short_name": "Kartenpate",
-  "description": "Pokémon-Karten scannen, Preise von Cardmarket sehen und die Sammlung verwalten",
+  "description": "Pokémon-, One-Piece- und Yu-Gi-Oh!-Karten scannen, Preise sehen und die Sammlung verwalten",
   "lang": "de",
   "start_url": "./",
   "scope": "./",

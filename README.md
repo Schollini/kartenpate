@@ -1,6 +1,6 @@
 # Kartenpate
 
-Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Pflanzpate.
+Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Pflanzpate.
 
 ## Was die App kann
 
@@ -24,6 +24,22 @@ Pokémon-Karten scannen, den aktuellen Cardmarket-Preis sehen und die Sammlung v
 **Einstellungen:** über das Zahnrad oben rechts im Profil: Gemini-Schlüssel, KI-Modell, Gesamtwert anzeigen, Darstellung (hell, dunkel, wie das Gerät), Sicherung erstellen und laden, alle Karten löschen.
 
 **Sprache:** Die KI erkennt beim Scannen selbst, in welcher Sprache die Karte gedruckt ist (am Regeltext, nicht am Namen), und speichert sie mit der Karte. Name und Set stehen dann in dieser Sprache. Auf der Kartenseite lässt sich die Sprache korrigieren. Der Cardmarket-Preis aus dem Preisführer gilt für alle Sprachen zusammen.
+
+## Drei Spiele
+
+Die KI erkennt beim Scannen selbst, zu welchem Spiel die Karte gehört.
+
+| Spiel | Kartendaten und Bilder | Preis |
+|---|---|---|
+| Pokémon | TCGdex (Ersatzbilder: Pokémon TCG API) | Cardmarket-Preisführer in Euro, mit 7- und 30-Tage-Schnitt |
+| One Piece | optcgapi.com, erkannt über die Kartennummer (z. B. OP01-120); normale, Parallel- und Alternate-Art-Version zur Auswahl | TCGplayer-Marktpreis in Dollar, umgerechnet in Euro |
+| Yu-Gi-Oh! | YGOPRODeck, erkannt über den Set-Code (z. B. LOB-DE001, abgefragt als LOB-EN001) | TCGplayer-Preis dieser Ausgabe in Dollar (umgerechnet), dazu „ab“ auf Cardmarket in Euro |
+
+Dollar-Preise rechnet die App mit dem EZB-Referenzkurs um (frankfurter.dev, einmal am Tag) und zeigt sie als „≈ … €“. Für One Piece und Yu-Gi-Oh! gibt es keine 7- oder 30-Tage-Durchschnitte; die Prozentangabe neben dem Preis und die Kurse „7 Tage“/„30 Tage“ gibt es deshalb nur bei Pokémon. „Seit letztem Mal“ und „Seit Scan“ gehen bei allen.
+
+In der Sammlung schaltet man oben zwischen den Spielen um; Alle Karten, Sets, Alben und Kurse gelten jeweils für das gewählte Spiel. Im Profil steht für jedes Spiel eine eigene Vitrine, untereinander in der Reihenfolge Pokémon, One Piece, Yu-Gi-Oh!.
+
+YGOPRODeck bittet darum, Bilder nicht ständig direkt von ihrem Server zu laden. Die App lädt in Listen nur die kleinen Bilder, der Browser hält sie im Zwischenspeicher. Herunterladen und selbst speichern lässt der Server nicht zu.
 
 ## Gemini-Schlüssel
 
