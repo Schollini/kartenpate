@@ -36,5 +36,14 @@ export const icon = {
   heart: svg('<path d="M12 20s-7.5-4.6-7.5-10.2A4.3 4.3 0 0 1 12 7.3a4.3 4.3 0 0 1 7.5 2.5C19.5 15.4 12 20 12 20z"/>'),
   stack: svg('<rect x="7" y="6" width="12" height="15" rx="2"/><path d="M4.5 17.5V5.5a2 2 0 0 1 2-2h9"/>'),
   shield: svg('<path d="M12 3l7.5 3v5.5c0 4.6-3.2 8.2-7.5 9.5-4.3-1.3-7.5-4.9-7.5-9.5V6z"/><path d="M8.8 12l2.2 2.2 4.2-4.4"/>'),
+  // Eigene Spielsymbole (keine offiziellen Logos): Blitz, Steuerrad, Siegel
+  gamePokemon: svg('<path d="M13.5 2.8L6 13.2h5.2l-1 8 7.8-10.6h-5.3z"/>', 'stroke-width="2.1"'),
+  gameOnepiece: svg('<circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="1.4"/><path d="M12 2.8v4M12 17.2v4M2.8 12h4M17.2 12h4M5.5 5.5l2.8 2.8M15.7 15.7l2.8 2.8M18.5 5.5l-2.8 2.8M8.3 15.7l-2.8 2.8"/>', 'stroke-width="1.9"'),
+  gameYugioh: svg('<circle cx="12" cy="12" r="8.6"/><path d="M12 5.6l5.4 6.4-5.4 6.4L6.6 12z"/><circle cx="12" cy="12" r="1.5"/>', 'stroke-width="1.9"'),
+  viewSets: svg('<rect x="3.5" y="4" width="17" height="5" rx="1.5"/><rect x="3.5" y="10.5" width="17" height="5" rx="1.5"/><path d="M5 19.5h14"/>'),
+  album: svg('<path d="M5.5 4H16a3 3 0 0 1 3 3v13H8.5a3 3 0 0 1-3-3z"/><path d="M5.5 17a3 3 0 0 1 3-3H19"/>'),
+  chart: svg('<path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/>'),
+  sort: svg('<path d="M7 4v16M3.5 16.5L7 20l3.5-3.5M17 20V4M13.5 7.5L17 4l3.5 3.5"/>'),
+  filter: svg('<path d="M4 6h16M7 12h10M10 18h4"/>'),
   tag: svg('<path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8.5" r="1.5"/>'),
 };

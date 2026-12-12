@@ -117,6 +117,21 @@ async function setList(lang) {
   return sets;
 }
 
+// Angaben zu einem Set für die Sammlung: Erscheinungsdatum, Serie, Logo und Symbol
+export async function setInfo(id, lang = 'de') {
+  const tryLang = async (l) => get(`/${l}/sets/${enc(id)}`).catch(() => null);
+  const s = (await tryLang(lang)) || (lang !== 'en' ? await tryLang('en') : null);
+  if (!s) return null;
+  return {
+    date: s.releaseDate || '',
+    serie: s.serie?.name || '',
+    serieId: s.serie?.id || '',
+    logo: s.logo || '',
+    symbol: s.symbol || '',
+    total: s.cardCount?.official || 0,
+  };
+}
+
 // Set-Namen für die Trefferliste der Suche (id → Name)
 export async function setNames(lang) {
   try { return new Map((await setList(lang)).map((s) => [s.id, s.name])); } catch { return new Map(); }

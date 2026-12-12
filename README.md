@@ -2,6 +2,13 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.3.0 (Aussehen)
+
+- **Spielsymbole:** Jedes Spiel hat eine eigene Farbe und ein eigenes, selbst gezeichnetes Symbol (Pokémon: Blitz in Gelb, One Piece: Steuerrad in Rot, Yu-Gi-Oh!: Siegel in Lila). Offizielle Logos sind markenrechtlich geschützt und werden bewusst nicht verwendet.
+- **Startseite:** Begrüßung mit Namen, Wertkarte mit Veränderung seit gestern (mit dem Auge ausblendbar), Kacheln für Scannen, Stapel und Suche, darunter „Neu bei Pokémon“, „Neu bei One Piece“ und „Neu bei Yu-Gi-Oh!“ getrennt und „Zuletzt bewegt“ mit größtem Gewinner und Verlierer.
+- **Sammlung:** Spiele als Kacheln mit Symbol, Ansichten (Karten, Sets, Alben, Kurse, Wünsche) als Symbol-Leiste. Darüber Suche, **Sortieren** (Neueste, Älteste, Wert hoch/niedrig, A–Z, Set und Nummer, größter Anstieg) und **Filter** (Sprache, Seltenheit, Ausführung, Zustand, Preisspanne, nur Doppelte, mit Kaufpreis). Aktive Filter stehen als Chips darunter. Filter gelten je Spiel.
+- **Sets:** Sortieren nach Erscheinung (neu oder alt zuerst), A–Z, Vollständigkeit, Wert oder zuletzt ergänzt; nach Erscheinung gruppiert unter der Serie (z. B. „Karmesin & Purpur“), mit Set-Logo, Jahr und Fortschrittsbalken. Filter nach Serie (Yu-Gi-Oh!: nach Jahr). Daten: Pokémon über TCGdex, Yu-Gi-Oh! über YGOPRODeck (Erscheinungsdatum und Set-Bild), One Piece über den Set-Code (Booster, Extra-Booster, Starter-Decks, Promos; kein Datum verfügbar). Einmal geladen und auf dem Gerät gemerkt.
+
 ## Neu in 2.2.0
 
 - **Anzahl:** Auf der Kartenseite unter „Meine Karte“ die Anzahl der Exemplare einstellen. Wert und Kartenzahl rechnen mit, in der Sammlung steht „×2“ auf der Karte.

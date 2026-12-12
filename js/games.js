@@ -32,6 +32,43 @@ const num = (v) => {
 };
 const today = () => new Date().toISOString();
 
+// ---------- Set-Angaben für die Sammlung
+
+// Yu-Gi-Oh!: alle Sets mit Erscheinungsdatum und Bild (eine Anfrage, eine Woche gemerkt)
+const YGO_SETS = 'karten.ygoSets';
+let ygoSetsP = null;
+export function ygoSets() {
+  if (ygoSetsP) return ygoSetsP;
+  ygoSetsP = (async () => {
+    try {
+      const c = JSON.parse(localStorage.getItem(YGO_SETS) || 'null');
+      if (c && Date.now() - c.at < 7 * 86400000 && c.sets) return new Map(Object.entries(c.sets));
+    } catch { /* neu laden */ }
+    const list = (await getJson('https://db.ygoprodeck.com/api/v7/cardsets.php')) || [];
+    const sets = {};
+    for (const x of list) {
+      if (!x?.set_code) continue;
+      const prev = sets[x.set_code];
+      // Gleicher Code für mehrere Ausgaben: die älteste nehmen
+      if (!prev || (x.tcg_date && (!prev[0] || x.tcg_date < prev[0]))) sets[x.set_code] = [x.tcg_date || '', x.set_image || '', x.num_of_cards || 0];
+    }
+    try { localStorage.setItem(YGO_SETS, JSON.stringify({ at: Date.now(), sets })); } catch { /* voll */ }
+    return new Map(Object.entries(sets));
+  })();
+  ygoSetsP.catch(() => { ygoSetsP = null; });
+  return ygoSetsP;
+}
+
+// One Piece: Reihenfolge und Gruppe ergeben sich aus dem Set-Code (OP01, ST10, EB01, PRB01, P)
+export function opSetInfo(setId) {
+  const m = String(setId || '').toUpperCase().match(/^([A-Z]+)-?(\d+)?/);
+  if (!m) return { serie: 'Sonstige', order: 9999 };
+  const [, kind, n] = m;
+  const series = { OP: ['Booster', 1], EB: ['Extra-Booster', 2], PRB: ['Premium-Booster', 3], ST: ['Starter-Decks', 4], P: ['Promos', 5] };
+  const [serie, rank] = series[kind] || ['Sonstige', 9];
+  return { serie, order: rank * 1000 + (parseInt(n, 10) || 0), num: parseInt(n, 10) || 0 };
+}
+
 // ---------- Dollarkurs (EZB-Referenzkurs über frankfurter.dev), einmal am Tag
 
 const FX_KEY = 'karten.fx';

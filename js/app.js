@@ -9,7 +9,7 @@ import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirm
 import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 
-export const APP_VERSION = '2.2.0';
+export const APP_VERSION = '2.3.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -43,7 +43,7 @@ const prefs = {
   // Welches Spiel die Sammlung gerade zeigt
   get game() { const g = ls.get('karten.game', 'pokemon'); return Games.GAMES.some((x) => x.id === g) ? g : 'pokemon'; },
   set game(v) { ls.set('karten.game', v); },
-  get sort() { return ls.get('karten.sort', 'new') || 'new'; },
+  get sort() { const v = ls.get('karten.sort', 'new') || 'new'; return v === 'dups' || v === 'set' ? 'new' : v; },
   set sort(v) { ls.set('karten.sort', v); },
   get theme() { return ls.get('karten.theme', ''); },
   set theme(v) { ls.set('karten.theme', v); applyTheme(); },
@@ -195,6 +195,16 @@ function cardImg(src, alt = '', extra = '') {
 // Fehlt ein Bild, die nächste Quelle versuchen, zuletzt Platzhalter zeigen
 document.addEventListener('error', (e) => {
   const el = e.target;
+  // Set-Logos: nächste Quelle, sonst das Kürzel als Abzeichen
+  if (el instanceof HTMLImageElement && el.classList.contains('set-logo')) {
+    const [next, ...more] = (el.dataset.fb || '').split(' ').filter(Boolean);
+    if (next) { el.dataset.fb = more.join(' '); el.src = next; return; }
+    const b = document.createElement('span');
+    b.className = `set-badge ${el.dataset.cls || ''}`;
+    b.textContent = el.dataset.code || '';
+    el.replaceWith(b);
+    return;
+  }
   if (!(el instanceof HTMLImageElement) || !el.classList.contains('card-img')) return;
   badImages.add(el.getAttribute('src'));
   const rest = (el.dataset.fb || '').split(' ').filter((u) => u && !badImages.has(u));
@@ -443,32 +453,88 @@ function goBack(fallback) {
 function viewStart() {
   document.title = 'Cultor TCG';
   const date = new Date().toLocaleDateString('de-DE', { weekday: 'long', day: 'numeric', month: 'long' });
-  const recent = cards.slice(0, 12);
+  const name = (prefs.profile.name || '').trim().split(/\s+/)[0];
+  const running = batch?.items.length ? `${batch.items.filter((x) => x.status === 'done').length}/${batch.items.length}` : '';
+  const games = Games.GAMES.filter((g) => gameCards(g.id).length);
+  const weekAgo = new Date(Date.now() - 7 * DAY).toISOString();
   return `
-    <header class="page-hero"><div>
+    <header class="start-head">
       <p class="eyebrow">${esc(date)}</p>
-      <h1 class="display">Scannen</h1>
-      <p class="hero-sub">${cards.length ? `${plural(countOf(cards), 'Karte', 'Karten')} in deiner Sammlung` : 'Fotografier eine Karte, den Rest macht die App.'}</p>
-    </div></header>
-
-    <button class="scan-slot" type="button" data-act="camera">
-      <span class="scan-plus">${icon.plus}</span>
-      <span class="scan-label">Karte scannen</span>
-      <span class="scan-hint">Pokémon, One Piece oder Yu-Gi-Oh!: Karte flach hinlegen, Nummer gut lesbar</span>
-    </button>
-    <div class="scan-alt">
-      <button class="link-btn" type="button" data-act="pick">${icon.image}Foto auswählen</button>
-      <button class="link-btn" type="button" data-act="search-new">${icon.search}Ohne Foto suchen</button>
+      <h1 class="display">${name ? `Hallo ${esc(name)}` : 'Hallo!'}</h1>
+      ${cards.length ? '' : '<p class="hero-sub">Fotografier eine Karte, den Rest macht die App.</p>'}
+    </header>
+    ${cards.length ? valueCard() : ''}
+    <div class="start-actions">
+      <button class="sa main" type="button" data-act="camera">${icon.scan}<b>Karte scannen</b><span>Pokémon, One Piece, Yu-Gi-Oh!</span></button>
+      <a class="sa" href="#/stapel">${icon.stack}<b>Stapel</b><span>${running ? `läuft · ${running}` : 'mehrere'}</span></a>
+      <button class="sa" type="button" data-act="search-new">${icon.search}<b>Suchen</b><span>ohne Foto</span></button>
     </div>
-    <a class="batch-link" href="#/stapel">${icon.stack}<span><b>Mehrere Karten scannen</b><span>${batch?.items.length ? `Stapel läuft · ${batch.items.filter((x) => x.status === 'done').length} von ${batch.items.length} fertig` : 'Einen ganzen Stapel nacheinander fotografieren'}</span></span>${icon.chevron}</a>
-    ${wishHitsNotice()}
-    ${backupNotice()}
+    <p class="start-pick"><button class="link-btn quiet" type="button" data-act="pick">${icon.image}Foto aus der Mediathek wählen</button></p>
 
     ${AI.hasKey() ? '' : `<div class="notice">${icon.key}<div><p>Zum Erkennen brauchst du einen kostenlosen Gemini-Schlüssel, so wie bei Cultor Flora.</p>
       <button class="link-btn" type="button" data-act="key">Jetzt einrichten</button></div></div>`}
+    ${wishHitsNotice()}
+    ${backupNotice()}
 
-    ${recent.length ? `<h2 class="sub-title">Zuletzt gescannt <a href="#/sammlung">Alle</a></h2>
-      <div class="recent-row">${recent.map(tile).join('')}</div>` : ''}`;
+    ${games.map((g) => {
+      const list = gameCards(g.id);
+      const week = list.filter((c) => (c.createdAt || '') >= weekAgo).length;
+      return `<section class="start-sec">
+        <h2 class="sec-head">${gameBadge(g.id, 'sm')}<span>Neu bei ${esc(g.name)}</span>${week ? `<small>· ${week} diese Woche</small>` : ''}
+          <a href="#/sammlung" data-act="open-game" data-game="${g.id}">Alle</a></h2>
+        <div class="recent-row">${list.slice(0, 10).map(tile).join('')}</div></section>`;
+    }).join('')}
+    ${moversStrip()}`;
+}
+
+// Wertkarte oben auf der Startseite: Gesamtwert und Veränderung
+function dayChange() {
+  const today = todayISO();
+  let then = 0;
+  let now = 0;
+  let since = '';
+  for (const c of cards) {
+    const p = c.price;
+    if (!p?.value) continue;
+    const h = (c.history || []).filter((x) => x.c === p.currency && x.d < today && Number.isFinite(x.v));
+    const last = h[h.length - 1];
+    if (!last) continue;
+    then += Games.toEur(last.v, p.currency) * qtyOf(c);
+    now += Games.toEur(p.value, p.currency) * qtyOf(c);
+    if (last.d > since) since = last.d;
+  }
+  if (!then) return null;
+  const y = new Date(Date.now() - DAY).toISOString().slice(0, 10);
+  return { diff: now - then, pct: (now - then) / then, label: since === y ? 'seit gestern' : `seit ${fmtDate(since, { day: 'numeric', month: 'numeric' })}` };
+}
+function valueCard() {
+  const hidden = prefs.hideValue;
+  const ch = dayChange();
+  const dir = ch && Math.abs(ch.pct) >= 0.0005 ? (ch.pct > 0 ? 'up' : 'down') : 'flat';
+  const nGames = Games.GAMES.filter((g) => gameCards(g.id).length).length;
+  return `<div class="value-card">
+    <div class="vc-top"><span>Deine Sammlung</span>
+      <button class="vc-eye" type="button" data-act="toggle-value" aria-pressed="${hidden}" aria-label="${hidden ? 'Wert anzeigen' : 'Wert ausblenden'}">${hidden ? icon.eyeOff : icon.eye}</button></div>
+    <div class="vc-value">${hidden ? `${HIDDEN} €` : esc(fmtMoney(totalValue(cards)))}</div>
+    <div class="vc-bottom"><span>${plural(countOf(cards), 'Karte', 'Karten')}${nGames > 1 ? ` in ${nGames} Spielen` : ''}</span>
+      ${ch ? `<a class="vc-move ${dir}" href="#/sammlung" data-act="open-collection" data-view="kurse"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span> ${esc(fmtPct(ch.pct).replace(/^[+−-]/, ''))} ${esc(ch.label)}</a>` : ''}</div>
+  </div>`;
+}
+
+// Größter Gewinner und Verlierer
+function moversStrip() {
+  const moves = cards.map((c) => ({ c, m: priceChange(c, 'last') || priceChange(c, '7') })).filter((x) => x.m && Math.abs(x.m.pct) >= 0.005);
+  if (!moves.length) return '';
+  moves.sort((a, b) => b.m.pct - a.m.pct);
+  const top = moves[0].m.pct > 0 ? moves[0] : null;
+  const low = moves[moves.length - 1].m.pct < 0 ? moves[moves.length - 1] : null;
+  const item = (x) => {
+    const up = x.m.pct > 0;
+    return `<a class="mv-card" href="#/karte/${esc(x.c.id)}"><span class="mv-img">${cardImg(thumbSrc(x.c))}</span>
+      <span class="mv-info"><b>${esc(x.c.name)}</b><span class="move ${up ? 'up' : 'down'}"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${esc(fmtPct(x.m.pct))}</span><small>${esc(fmtPrice(x.m.to, x.m.currency))}</small></span></a>`;
+  };
+  return `<section class="start-sec"><h2 class="sec-head"><span>Zuletzt bewegt</span><a href="#/sammlung" data-act="open-collection" data-view="kurse">Kurse</a></h2>
+    <div class="mv-row">${[top, low].filter(Boolean).map(item).join('')}</div></section>`;
 }
 
 // Wünsche unter dem Zielpreis
@@ -744,6 +810,15 @@ async function setVariant(id, v) {
   render();
 }
 
+// ---------- Spiele: eigene Farbe und eigenes Symbol (keine offiziellen Logos)
+
+const GAME_ICON = { pokemon: icon.gamePokemon, onepiece: icon.gameOnepiece, yugioh: icon.gameYugioh };
+const gameBadge = (g, cls = '') => `<span class="gbadge gb-${g} ${cls}" aria-hidden="true">${GAME_ICON[g] || icon.cards}</span>`;
+function gameSwitch() {
+  return `<div class="games" role="group" aria-label="Spiel">${Games.GAMES.map((g) => `<button class="g" type="button" data-act="set-game" data-game="${g.id}" aria-pressed="${g.id === prefs.game}">
+    ${gameBadge(g.id)}<span class="g-name">${esc(g.name)}</span><span class="g-n">${plural(countOf(gameCards(g.id)), 'Karte', 'Karten')}</span></button>`).join('')}</div>`;
+}
+
 // ---------- Sammlung: alle Karten, nach Sets oder in eigenen Alben
 
 let query = '';
@@ -765,11 +840,305 @@ const byNumber = (a, b) => {
   return (Number.isFinite(na) && Number.isFinite(nb) ? na - nb : 0) || String(a.localId).localeCompare(String(b.localId), 'de', { numeric: true });
 };
 
+const CARD_SORTS = [
+  ['new', 'Neueste zuerst', 'Neueste'],
+  ['old', 'Älteste zuerst', 'Älteste'],
+  ['value', 'Höchster Wert', 'Wert'],
+  ['valueAsc', 'Niedrigster Wert', 'Wert ↑'],
+  ['name', 'Name A bis Z', 'A–Z'],
+  ['number', 'Nach Set und Nummer', 'Set'],
+  ['move', 'Größter Anstieg', 'Anstieg'],
+];
+const sortShort = (k) => CARD_SORTS.find(([x]) => x === k)?.[2] || 'Neueste';
+const moveOf = (c) => (priceChange(c, '7') || priceChange(c, 'last'))?.pct ?? -Infinity;
 function sortCards(list, sort) {
   const out = [...list];
   if (sort === 'value') out.sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
+  else if (sort === 'valueAsc') out.sort((a, b) => (value(a) ?? Infinity) - (value(b) ?? Infinity));
   else if (sort === 'name') out.sort((a, b) => (a.name || '').localeCompare(b.name || '', 'de'));
+  else if (sort === 'old') out.reverse();
+  else if (sort === 'number') out.sort((a, b) => (a.setName || '').localeCompare(b.setName || '', 'de') || byNumber(a, b));
+  else if (sort === 'move') out.sort((a, b) => moveOf(b) - moveOf(a));
   return out;
+}
+
+// ---------- Filter je Spiel (Sprache, Seltenheit, Zustand, Ausführung, Preis, Doppelte, Kaufpreis)
+
+const FILTER0 = { langs: [], rarities: [], conds: [], variants: [], min: null, max: null, dups: false, buy: false };
+function allFilters() { try { return JSON.parse(ls.get('karten.filters', '{}')) || {}; } catch { return {}; } }
+function filters(game = prefs.game) {
+  const f = { ...FILTER0, ...(allFilters()[game] || {}) };
+  for (const k of ['langs', 'rarities', 'conds', 'variants']) if (!Array.isArray(f[k])) f[k] = [];
+  return f;
+}
+function setFilters(f, game = prefs.game) {
+  const all = allFilters();
+  if (filterCount(f)) all[game] = f; else delete all[game];
+  ls.set('karten.filters', Object.keys(all).length ? JSON.stringify(all) : '');
+}
+const filterCount = (f) => f.langs.length + f.rarities.length + f.conds.length + f.variants.length + (f.min != null ? 1 : 0) + (f.max != null ? 1 : 0) + (f.dups ? 1 : 0) + (f.buy ? 1 : 0);
+function applyFilters(list, f = filters()) {
+  if (!filterCount(f)) return list;
+  return list.filter((c) => (!f.langs.length || f.langs.includes(langOf(c) || ''))
+    && (!f.rarities.length || f.rarities.includes(c.rarity || ''))
+    && (!f.conds.length || f.conds.includes(c.condition || ''))
+    && (!f.variants.length || f.variants.includes(c.variant || 'normal'))
+    && (f.min == null || (value(c) ?? -1) >= f.min)
+    && (f.max == null || (value(c) ?? Infinity) <= f.max)
+    && (!f.buy || buyOf(c) != null)
+    && (!f.dups || qtyOf(c) > 1 || dupsOf(c).length > 0));
+}
+function filterChips(f) {
+  const chips = [];
+  f.langs.forEach((v) => chips.push(['langs', v, langName(v) || v]));
+  f.rarities.forEach((v) => chips.push(['rarities', v, v]));
+  f.conds.forEach((v) => chips.push(['conds', v, conditionName(v) || v]));
+  f.variants.forEach((v) => chips.push(['variants', v, TCG.VARIANT_NAMES[v] || v]));
+  if (f.min != null) chips.push(['min', '', `ab ${fmtMoney(f.min)}`]);
+  if (f.max != null) chips.push(['max', '', `bis ${fmtMoney(f.max)}`]);
+  if (f.dups) chips.push(['dups', '', 'Nur Doppelte']);
+  if (f.buy) chips.push(['buy', '', 'Mit Kaufpreis']);
+  if (!chips.length) return '';
+  return `<div class="fchips">${chips.map(([k, v, l]) => `<button class="fchip" type="button" data-act="filter-off" data-k="${k}" data-v="${esc(v)}" aria-label="Filter ${esc(l)} entfernen">${esc(l)}${icon.close}</button>`).join('')}
+    ${chips.length > 1 ? '<button class="fchip clear" type="button" data-act="filter-reset">Alle entfernen</button>' : ''}</div>`;
+}
+function filterOff(k, v) {
+  const f = filters();
+  if (Array.isArray(f[k])) f[k] = f[k].filter((x) => x !== v);
+  else if (k === 'min' || k === 'max') f[k] = null;
+  else f[k] = false;
+  setFilters(f);
+}
+
+function openFilterSheet() {
+  const game = prefs.game;
+  const f = filters(game);
+  const base = gameCards(game);
+  const uniqSorted = (arr) => [...new Set(arr.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'));
+  const langs = uniqSorted(base.map(langOf)).map((v) => [v, langName(v) || v]);
+  const rarities = uniqSorted(base.map((c) => c.rarity)).map((v) => [v, v]);
+  const conds = CONDITIONS.filter(([k]) => base.some((c) => c.condition === k)).map(([k, n]) => [k, n]);
+  const variants = game === 'pokemon' ? ['normal', 'holo', 'reverse'].filter((v) => base.some((c) => (c.variant || 'normal') === v)).map((v) => [v, TCG.VARIANT_NAMES[v]]) : [];
+  const seg = (k, list) => `<div class="seg" data-k="${k}">${list.map(([v, l]) => `<button type="button" class="segb" data-v="${esc(v)}" aria-pressed="${f[k].includes(v)}">${esc(l)}</button>`).join('')}</div>`;
+  const money = (v) => (v != null ? v.toLocaleString('de-DE', { maximumFractionDigits: 2 }) : '');
+  openSheet(`
+    <h2 class="sheet-title">Filter</h2>
+    <p class="sheet-sub">${gameBadge(game, 'inline')}${esc(Games.gameName(game))}</p>
+    ${langs.length > 1 ? `<p class="lbl">Sprache</p>${seg('langs', langs)}` : ''}
+    ${rarities.length > 1 ? `<p class="lbl">Seltenheit</p>${seg('rarities', rarities)}` : ''}
+    ${variants.length > 1 ? `<p class="lbl">Ausführung</p>${seg('variants', variants)}` : ''}
+    ${conds.length ? `<p class="lbl">Zustand</p>${seg('conds', conds)}` : ''}
+    <p class="lbl">Preis pro Karte</p>
+    <div class="two two-eq"><label class="field"><span class="visually-hidden">Ab</span><input name="min" inputmode="decimal" placeholder="ab … €" value="${esc(money(f.min))}" autocomplete="off"></label>
+      <label class="field"><span class="visually-hidden">Bis</span><input name="max" inputmode="decimal" placeholder="bis … €" value="${esc(money(f.max))}" autocomplete="off"></label></div>
+    <p class="lbl">Besonderes</p>
+    <div class="seg" data-k="flags"><button type="button" class="segb" data-v="dups" aria-pressed="${f.dups}">${icon.stack}Nur Doppelte</button><button type="button" class="segb" data-v="buy" aria-pressed="${f.buy}">${icon.tag}Mit Kaufpreis</button></div>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-reset>Zurücksetzen</button><button class="btn primary" type="submit" data-show></button></div>`, (form) => {
+    const show = form.querySelector('[data-show]');
+    const update = () => {
+      setFilters(f, game);
+      const n = countOf(applyFilters(filterCards(base, query), f));
+      show.textContent = n ? `${plural(n, 'Karte', 'Karten')} zeigen` : 'Keine Karte passt';
+    };
+    form.addEventListener('click', (e) => {
+      const b = e.target.closest('.segb');
+      if (b) {
+        e.preventDefault();
+        const k = b.closest('[data-k]').dataset.k;
+        const v = b.dataset.v;
+        if (k === 'flags') f[v] = !f[v];
+        else f[k] = f[k].includes(v) ? f[k].filter((x) => x !== v) : [...f[k], v];
+        b.setAttribute('aria-pressed', String(k === 'flags' ? f[v] : f[k].includes(v)));
+        update();
+        return;
+      }
+      if (e.target.closest('[data-reset]')) {
+        e.preventDefault();
+        Object.assign(f, structuredClone(FILTER0));
+        form.querySelectorAll('.segb').forEach((x) => x.setAttribute('aria-pressed', 'false'));
+        form.min.value = '';
+        form.max.value = '';
+        update();
+      }
+    });
+    const money2 = (inp, k) => inp.addEventListener('input', () => { f[k] = inp.value.trim() ? parseEuro(inp.value) : null; update(); });
+    money2(form.min, 'min');
+    money2(form.max, 'max');
+    form.addEventListener('submit', (e) => { e.preventDefault(); closeSheet(); });
+    update();
+  });
+  document.getElementById('sheet').addEventListener('close', () => render(), { once: true });
+}
+
+function openSortSheet() {
+  openSheet(`
+    <h2 class="sheet-title">Sortieren</h2>
+    <div class="set-list">${CARD_SORTS.map(([k, l]) => `<button class="set-row" type="button" data-v="${k}" aria-pressed="${prefs.sort === k}"><span class="k">${esc(l)}</span><span class="v">${prefs.sort === k ? icon.check : ''}</span></button>`).join('')}</div>
+    <p class="muted small">„Größter Anstieg“: heutiger Preis gegenüber dem 7-Tage-Schnitt, sonst seit der letzten Aktualisierung.</p>`, (form) => {
+    form.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-v]');
+      if (!b) return;
+      e.preventDefault();
+      prefs.sort = b.dataset.v;
+      closeSheet();
+      render();
+    });
+  });
+}
+
+// ---------- Sets: Erscheinungsdatum, Serie und Logo (einmal geladen und gemerkt)
+
+let setMetaCache = null;
+const setMetaAll = () => {
+  if (!setMetaCache) { try { setMetaCache = JSON.parse(ls.get('karten.setMeta', '{}')) || {}; } catch { setMetaCache = {}; } }
+  return setMetaCache;
+};
+const saveSetMeta = () => ls.set('karten.setMeta', JSON.stringify(setMetaCache || {}));
+function metaOf(g, game) {
+  if (game === 'onepiece') {
+    const op = Games.opSetInfo(g.setId);
+    return { serie: op.serie, order: op.order, date: '' };
+  }
+  return setMetaAll()[g.key] || null;
+}
+const setLoading = new Set();
+async function ensureSetMeta(game) {
+  if (game === 'onepiece') return;
+  const all = setMetaAll();
+  const missing = setGroups(game).filter((g) => g.setId && !all[g.key] && !setLoading.has(g.key));
+  if (!missing.length) return;
+  missing.forEach((g) => setLoading.add(g.key));
+  try {
+    if (game === 'yugioh') {
+      const map = await Games.ygoSets();
+      for (const g of missing) {
+        const [date = '', image = ''] = map.get(g.setId) || [];
+        all[g.key] = { date, logo: image, serie: date ? date.slice(0, 4) : 'Ohne Datum' };
+      }
+    } else {
+      const queue = [...missing];
+      const worker = async () => {
+        while (queue.length) {
+          const g = queue.shift();
+          const info = await TCG.setInfo(g.setId, g.lang || 'de').catch(() => null);
+          all[g.key] = info ? { date: info.date, serie: info.serie, logo: info.logo, symbol: info.symbol } : { date: '', serie: '' };
+        }
+      };
+      await Promise.all([worker(), worker(), worker()]);
+    }
+    saveSetMeta();
+  } catch { /* offline: später noch einmal */ }
+  missing.forEach((g) => setLoading.delete(g.key));
+  const { page } = parseRoute();
+  if ((page === 'sammlung' && collView() === 'sets') || page === 'set') render();
+}
+
+const SET_SORTS = [
+  ['release', 'Erscheinung (neu → alt)', 'Neueste'],
+  ['releaseOld', 'Erscheinung (alt → neu)', 'Älteste'],
+  ['name', 'A bis Z', 'A–Z'],
+  ['complete', 'Am vollständigsten', 'Vollständig'],
+  ['value', 'Höchster Wert', 'Wert'],
+  ['recent', 'Zuletzt ergänzt', 'Zuletzt'],
+];
+const setSort = () => { const v = ls.get('karten.setSort', 'release'); return SET_SORTS.some(([k]) => k === v) ? v : 'release'; };
+const setSerie = (game = prefs.game) => ls.get(`karten.setSerie.${game}`, '');
+let setQuery = '';
+const setDateKey = (g) => g.meta?.date || (g.meta?.order != null ? `~${String(g.meta.order).padStart(6, '0')}` : '');
+const setYear = (g) => (g.meta?.date ? g.meta.date.slice(0, 4) : '');
+const setCode = (g, game) => (game === 'pokemon' ? String(g.setId || '').toUpperCase().replace(/^([A-Z]+)0*(\d)/, '$1$2') : String(g.setId || '').toUpperCase()).slice(0, 6) || '?';
+
+function sortedSetGroups(game = prefs.game) {
+  let list = setGroups(game).map((g) => ({ ...g, meta: metaOf(g, game) }));
+  const t = setQuery.trim().toLowerCase();
+  if (t) list = list.filter((g) => g.name.toLowerCase().includes(t) || String(g.setId).toLowerCase().includes(t));
+  const serie = setSerie(game);
+  if (serie) list = list.filter((g) => (g.meta?.serie || '') === serie);
+  const sort = setSort();
+  const pct = (g) => (g.total ? g.unique / g.total : -1);
+  const cmpDate = (a, b) => {
+    const da = setDateKey(a);
+    const db = setDateKey(b);
+    if (!da && !db) return a.name.localeCompare(b.name, 'de');
+    if (!da) return 1;
+    if (!db) return -1;
+    return sort === 'releaseOld' ? da.localeCompare(db) : db.localeCompare(da);
+  };
+  if (sort === 'release' || sort === 'releaseOld') list.sort(cmpDate);
+  else if (sort === 'name') list.sort((a, b) => a.name.localeCompare(b.name, 'de'));
+  else if (sort === 'complete') list.sort((a, b) => pct(b) - pct(a) || b.unique - a.unique);
+  else if (sort === 'value') list.sort((a, b) => totalValue(b.cards) - totalValue(a.cards));
+  else list.sort((a, b) => b.latest.localeCompare(a.latest));
+  return list;
+}
+
+function setLogoHtml(g, game) {
+  const code = setCode(g, game);
+  const logo = g.meta?.logo;
+  if (!logo) return `<span class="set-badge gb-${game}">${esc(code)}</span>`;
+  const srcs = game === 'pokemon' ? [`${logo}.webp`, `${logo}.png`] : [logo];
+  return `<img class="set-logo" src="${esc(srcs[0])}" data-fb="${esc(srcs.slice(1).join(' '))}" data-code="${esc(code)}" data-cls="gb-${game}" alt="" loading="lazy" decoding="async">`;
+}
+
+function setRow(g, game) {
+  const pct = g.total ? Math.min(100, Math.round((g.unique / g.total) * 100)) : 0;
+  const sub = [setYear(g), g.total ? `${g.unique} von ${g.total}` : plural(countOf(g.cards), 'Karte', 'Karten'), prefs.hideValue ? '' : fmtMoney(totalValue(g.cards))].filter(Boolean).join(' · ');
+  return `<a class="set-item" href="#/set/${encodeURIComponent(g.key)}">
+    <span class="set-logo-box">${setLogoHtml(g, game)}</span>
+    <span class="set-info"><b>${esc(g.name)}</b><span>${esc(sub)}</span>
+      ${g.total ? `<span class="set-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span>
+    ${icon.chevron}</a>`;
+}
+
+function setListHtml() {
+  const game = prefs.game;
+  const list = sortedSetGroups(game);
+  if (!list.length) return `<p class="muted">${setQuery ? `Kein Set passt zu „${esc(setQuery)}“.` : 'Keine Sets in dieser Auswahl.'}</p>`;
+  const sort = setSort();
+  if (sort !== 'release' && sort !== 'releaseOld') return `<div class="set-items">${list.map((g) => setRow(g, game)).join('')}</div>`;
+  // Nach Erscheinung: unter der Serie gruppiert
+  const blocks = [];
+  for (const g of list) {
+    const serie = g.meta?.serie || (game === 'yugioh' ? 'Ohne Datum' : 'Weitere Sets');
+    const last = blocks[blocks.length - 1];
+    if (last && last.serie === serie) last.items.push(g); else blocks.push({ serie, items: [g] });
+  }
+  return blocks.map((b) => {
+    const years = b.items.map(setYear).filter(Boolean).sort();
+    const range = years.length ? (years[0] === years[years.length - 1] ? years[0] : `${years[0]}–${years[years.length - 1]}`) : '';
+    return `<h3 class="serie-head"><span>${esc(b.serie)}</span>${range && range !== b.serie ? `<small>${esc(range)}</small>` : ''}</h3>
+      <div class="set-items">${b.items.map((g) => setRow(g, game)).join('')}</div>`;
+  }).join('');
+}
+
+function openSetSortSheet() {
+  const game = prefs.game;
+  const series = [...new Set(setGroups(game).map((g) => metaOf(g, game)?.serie).filter(Boolean))];
+  const cur = setSerie(game);
+  openSheet(`
+    <h2 class="sheet-title">Sets sortieren</h2>
+    <div class="set-list">${SET_SORTS.map(([k, l]) => `<button class="set-row" type="button" data-v="${k}" aria-pressed="${setSort() === k}"><span class="k">${esc(l)}</span><span class="v">${setSort() === k ? icon.check : ''}</span></button>`).join('')}</div>
+    ${series.length > 1 ? `<p class="lbl">Zeigen</p><div class="seg" data-k="serie">
+      <button type="button" class="segb" data-s="" aria-pressed="${!cur}">${game === 'yugioh' ? 'Alle Jahre' : 'Alle Serien'}</button>
+      ${series.map((x) => `<button type="button" class="segb" data-s="${esc(x)}" aria-pressed="${cur === x}">${esc(x)}</button>`).join('')}</div>` : ''}
+    <div class="sheet-actions single"><button class="btn primary" type="button" data-close>Fertig</button></div>`, (form) => {
+    form.addEventListener('click', (e) => {
+      const o = e.target.closest('[data-v]');
+      if (o) {
+        e.preventDefault();
+        ls.set('karten.setSort', o.dataset.v);
+        form.querySelectorAll('[data-v]').forEach((x) => { const on = x === o; x.setAttribute('aria-pressed', String(on)); x.querySelector('.v').innerHTML = on ? icon.check : ''; });
+        return;
+      }
+      const sb = e.target.closest('[data-s]');
+      if (sb) {
+        e.preventDefault();
+        ls.set(`karten.setSerie.${game}`, sb.dataset.s);
+        form.querySelectorAll('[data-s]').forEach((x) => x.setAttribute('aria-pressed', String(x === sb)));
+      }
+    });
+  });
+  document.getElementById('sheet').addEventListener('close', () => render(), { once: true });
 }
 
 function filterCards(list, q) {
@@ -782,16 +1151,19 @@ function filterCards(list, q) {
 const gameCards = (game = prefs.game) => cards.filter((c) => gameOf(c) === game);
 
 function gridHtml() {
-  if (prefs.sort === 'dups') return dupsHtml();
-  const list = sortCards(filterCards(gameCards(), query), prefs.sort);
-  if (!list.length) return `<p class="muted">Keine Karte passt zu „${esc(query)}“.</p>`;
+  const f = filters();
+  const base = applyFilters(filterCards(gameCards(), query), f);
+  if (f.dups) return dupsHtml(base);
+  const list = sortCards(base, prefs.sort);
+  if (!list.length) return `<div class="empty album-empty"><p>${query ? `Keine Karte passt zu „${esc(query)}“.` : 'Keine Karte passt zu den Filtern.'}</p>${filterCount(f) ? '<button class="link-btn" type="button" data-act="filter-reset">Filter zurücksetzen</button>' : ''}</div>`;
   return `<div class="card-grid">${list.map(tile).join('')}</div>`;
 }
 
 // Doppelte zum Tauschen: Karten mit mehr als einem Exemplar, dazu einzeln doppelt Eingetragene
-function dupsHtml() {
-  const multi = filterCards(gameCards(), query).filter((c) => qtyOf(c) > 1).sort((a, b) => qtyOf(b) - qtyOf(a) || (value(b) ?? -1) - (value(a) ?? -1));
-  const groups = dupGroups();
+function dupsHtml(base = filterCards(gameCards(), query)) {
+  const multi = base.filter((c) => qtyOf(c) > 1).sort((a, b) => qtyOf(b) - qtyOf(a) || (value(b) ?? -1) - (value(a) ?? -1));
+  const inBase = new Set(base.map((c) => c.id));
+  const groups = dupGroups().filter((g) => g.some((c) => inBase.has(c.id)));
   const spare = multi.reduce((n, c) => n + qtyOf(c) - 1, 0);
   const spareValue = multi.reduce((v, c) => v + (value(c) || 0) * (qtyOf(c) - 1), 0);
   let out = '';
@@ -814,7 +1186,7 @@ function setGroups(game = prefs.game) {
   const groups = new Map();
   for (const c of gameCards(game)) {
     const k = setKey(c);
-    if (!groups.has(k)) groups.set(k, { key: k, name: c.setName || 'Ohne Set', total: c.setTotal || 0, cards: [] });
+    if (!groups.has(k)) groups.set(k, { key: k, name: c.setName || 'Ohne Set', total: c.setTotal || 0, setId: c.setId || '', lang: c.lang || '', cards: [] });
     const g = groups.get(k);
     g.cards.push(c);
     if (!g.total && c.setTotal) g.total = c.setTotal;
@@ -841,13 +1213,14 @@ function groupRow(href, title, list, sub) {
 const valuePart = (list) => (prefs.hideValue ? '' : ` · ${esc(fmtMoney(totalValue(list)))}`);
 
 function setsHtml() {
-  const groups = setGroups();
-  return `<div class="group-list">${groups.map((g) => groupRow(
-    `#/set/${encodeURIComponent(g.key)}`,
-    g.name,
-    [...g.cards].sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1)),
-    `${plural(countOf(g.cards), 'Karte', 'Karten')}${g.total ? ` · ${g.unique} von ${g.total}` : ''}${valuePart(g.cards)}`,
-  )).join('')}</div>`;
+  const n = setGroups().length;
+  const serie = setSerie();
+  return `<div class="tools">
+      ${n > 4 ? `<label class="search tool-search"><span class="visually-hidden">Set suchen</span>${icon.search}<input id="set-search" type="search" placeholder="Set suchen" value="${esc(setQuery)}" autocomplete="off"></label>` : '<span class="tools-note">' + plural(n, 'Set', 'Sets') + '</span>'}
+      <button class="tbtn" type="button" data-act="set-sort-sheet">${icon.sort}<span>${esc(SET_SORTS.find(([k]) => k === setSort())[2])}</span></button>
+    </div>
+    ${serie ? `<div class="fchips"><button class="fchip" type="button" data-act="set-serie-off" aria-label="Filter ${esc(serie)} entfernen">${esc(serie)}${icon.close}</button></div>` : ''}
+    <div id="setlist">${setListHtml()}</div>`;
 }
 
 // ---------- Alben (eigene Zusammenstellungen; eine Karte kann in mehreren stecken)
@@ -891,10 +1264,7 @@ function viewCollection() {
     </div>
     ${cards.length ? `<div class="hero-actions"><button class="round-btn ${refreshing ? 'spin' : ''}" type="button" data-act="refresh" aria-label="Preise aktualisieren">${icon.refresh}</button></div>` : ''}
   </header>
-  <div class="game-tabs" role="group" aria-label="Spiel">${Games.GAMES.map((g) => {
-    const n = countOf(gameCards(g.id));
-    return `<button class="game-tab" type="button" data-act="set-game" data-game="${g.id}" aria-pressed="${g.id === prefs.game}"><span>${esc(g.name)}</span><span class="n">${n}</span></button>`;
-  }).join('')}</div>`;
+  ${gameSwitch()}`;
   const view = own.length ? collView() : collView() === 'wishes' ? 'wishes' : '';
   const nWish = gameWishes().length;
   if (!view) {
@@ -904,20 +1274,25 @@ function viewCollection() {
       <button class="link-btn" type="button" data-act="search-new">${icon.search}Ohne Foto suchen</button>
       <button class="link-btn" type="button" data-act="coll-view" data-view="wishes">${icon.heart}Wunschliste${nWish ? ` (${nWish})` : ''}</button></div>`;
   }
-  const views = [['all', 'Alle'], ['sets', 'Sets'], ['albums', 'Alben'], ['kurse', 'Kurse'], ['wishes', `Wünsche${nWish ? ` <span class="n">${nWish}</span>` : ''}`]];
-  const sorts = [['new', 'Neueste'], ['value', 'Wert'], ['name', 'Name'], ['dups', 'Doppelte']];
+  const views = [['all', 'Karten', icon.cards], ['sets', 'Sets', icon.viewSets], ['albums', 'Alben', icon.album], ['kurse', 'Kurse', icon.chart], ['wishes', 'Wünsche', icon.heart, nWish]];
   let body;
   if (view === 'sets') body = setsHtml();
   else if (view === 'albums') body = albumsHtml();
   else if (view === 'kurse') body = moversHtml();
   else if (view === 'wishes') body = wishesHtml();
   else {
-    body = `${cards.length > 5 ? `<label class="search"><span class="visually-hidden">In der Sammlung suchen</span>${icon.search}<input id="coll-search" type="search" placeholder="Name, Set oder Nummer" value="${esc(query)}" autocomplete="off"></label>` : ''}
-      <div class="pills sort-pills" role="group" aria-label="Sortieren">${sorts.map(([k, l]) => `<button class="pill" type="button" data-act="sort" data-sort="${k}" aria-pressed="${prefs.sort === k}">${l}</button>`).join('')}</div>
+    const f = filters();
+    const nf = filterCount(f);
+    body = `<div class="tools">
+        <label class="search tool-search"><span class="visually-hidden">In der Sammlung suchen</span>${icon.search}<input id="coll-search" type="search" placeholder="Suchen" value="${esc(query)}" autocomplete="off"></label>
+        <button class="tbtn" type="button" data-act="sort-sheet" aria-label="Sortieren, jetzt ${esc(CARD_SORTS.find(([k]) => k === prefs.sort)?.[1] || 'Neueste zuerst')}">${icon.sort}<span>${esc(sortShort(prefs.sort))}</span></button>
+        <button class="tbtn ${nf ? 'on' : ''}" type="button" data-act="filter-sheet" aria-label="Filter${nf ? `, ${nf} aktiv` : ''}">${icon.filter}<span>Filter</span>${nf ? `<span class="badge">${nf}</span>` : ''}</button>
+      </div>
+      ${filterChips(f)}
       <div id="grid">${gridHtml()}</div>`;
   }
   return `${hero}
-    <div class="utabs" role="group" aria-label="Ansicht">${views.map(([k, l]) => `<button type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${l}</button>`).join('')}</div>
+    <div class="views" role="group" aria-label="Ansicht">${views.map(([k, l, ic, n]) => `<button class="v" type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${ic}<span>${l}</span>${n ? `<span class="v-n">${n}</span>` : ''}</button>`).join('')}</div>
     ${body}
     ${view === 'kurse' || (view === 'wishes' && !nWish) ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
       <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`}`;
@@ -931,9 +1306,12 @@ function viewSet(key) {
   if (!g) return `${top}<div class="empty"><h2>Set nicht gefunden</h2><p>Vielleicht sind die Karten daraus gelöscht.</p></div>`;
   document.title = `${g.name} · Cultor TCG`;
   const pct = g.total ? Math.min(100, Math.round((g.unique / g.total) * 100)) : 0;
+  const sg = keyGame && Games.GAMES.some((x) => x.id === keyGame) ? keyGame : 'pokemon';
+  const meta = metaOf(g, sg);
   return `${top}
+    ${meta?.logo ? `<div class="set-hero-logo">${setLogoHtml({ ...g, meta }, sg)}</div>` : ''}
     <header class="page-hero"><div>
-      <p class="eyebrow">Set</p>
+      <p class="eyebrow">${gameBadge(sg, 'inline')}${esc([meta?.serie, meta?.date ? meta.date.slice(0, 4) : ''].filter((x, i, a) => x && a.indexOf(x) === i).join(' · ') || 'Set')}</p>
       <h1 class="display">${esc(g.name)}</h1>
       <p class="hero-sub">${plural(countOf(g.cards), 'Karte', 'Karten')}${valuePart(g.cards)}</p>
     </div></header>
@@ -1779,7 +2157,7 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.ga
   let cur = game;
   openSheet(`
     <h2 class="sheet-title">${esc(title)}</h2>
-    <div class="pills game-pills" role="group" aria-label="Spiel">${Games.GAMES.map((g) => `<button class="pill" type="button" data-game="${g.id}" aria-pressed="${g.id === cur}">${esc(g.name)}</button>`).join('')}</div>
+    <div class="pills game-pills" role="group" aria-label="Spiel">${Games.GAMES.map((g) => `<button class="pill" type="button" data-game="${g.id}" aria-pressed="${g.id === cur}">${gameBadge(g.id, 'inline')}${esc(g.name)}</button>`).join('')}</div>
     <p class="sheet-sub" data-hint>${esc(hints[cur][0])}</p>
     <div class="two">
       <label class="field"><span class="visually-hidden">Suche</span><input name="q" type="search" value="${esc(prefill)}" placeholder="${esc(hints[cur][1])}" autocomplete="off" enterkeyhint="search"></label>
@@ -2014,7 +2392,7 @@ function viewProfile() {
       <p>Hier zeigst du später deine Lieblingskarten. Scann zuerst ein paar Karten.</p></div>`;
   } else {
     showcase = filled.map(({ g, show }) => `<section class="sc-section">
-      <h2 class="sub-title">Vitrine · ${esc(g.name)} <a href="#/vitrine/${g.id}">Bearbeiten</a></h2>
+      <h2 class="sub-title sc-title">${gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span> <a href="#/vitrine/${g.id}">Bearbeiten</a></h2>
       ${fanHtml(g.id, show)}</section>`).join('');
     if (!filled.length) {
       showcase = `<h2 class="sub-title">Meine Vitrine</h2><div class="empty sc-empty"><div class="ghost-card">${icon.star}</div>
@@ -2443,6 +2821,12 @@ app.addEventListener('click', async (e) => {
       prefs.sort = el.dataset.sort;
       render();
       break;
+    case 'sort-sheet': openSortSheet(); break;
+    case 'filter-sheet': openFilterSheet(); break;
+    case 'filter-off': filterOff(el.dataset.k, el.dataset.v); render(); break;
+    case 'filter-reset': setFilters({ ...FILTER0 }); render(); break;
+    case 'set-sort-sheet': openSetSortSheet(); break;
+    case 'set-serie-off': ls.set(`karten.setSerie.${prefs.game}`, ''); render(); break;
     case 'open-collection':
       // Von „Karten“ bzw. „Sets“ im Profil in die passende Ansicht der Sammlung
       e.preventDefault();
@@ -2455,9 +2839,18 @@ app.addEventListener('click', async (e) => {
       ls.set('karten.movePeriod', movePeriod);
       render();
       break;
+    case 'open-game':
+      e.preventDefault();
+      prefs.game = el.dataset.game;
+      prefs.sort = 'new';
+      setCollView('all');
+      query = '';
+      location.hash = '#/sammlung';
+      break;
     case 'set-game':
       prefs.game = el.dataset.game;
       query = '';
+      setQuery = '';
       render();
       break;
     case 'coll-view':
@@ -2621,14 +3014,22 @@ app.addEventListener('click', async (e) => {
 });
 
 app.addEventListener('input', (e) => {
+  if (e.target.id === 'set-search') {
+    setQuery = e.target.value;
+    const box = document.getElementById('setlist');
+    if (box) box.innerHTML = setListHtml();
+    return;
+  }
   if (e.target.id !== 'coll-search') return;
   query = e.target.value;
   const grid = document.getElementById('grid');
   if (grid) grid.innerHTML = gridHtml();
 });
 
-function afterRender() {
+function afterRender(page) {
   app.querySelectorAll('[data-fan]').forEach((root) => layoutFan(root));
+  if (page === 'sammlung' && collView() === 'sets') ensureSetMeta(prefs.game);
+  if (page === 'set') ensureSetMeta(parseRoute().arg.split(':')[0] || 'pokemon');
 }
 
 const takeFile = (input) => () => {
