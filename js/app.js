@@ -11,7 +11,7 @@ import * as Games from './games.js';
 import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.6.2';
+export const APP_VERSION = '2.6.3';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1331,6 +1331,7 @@ function viewCollection() {
   return `${hero}
     <div class="views" role="group" aria-label="Ansicht">${views.map(([k, l, ic, n]) => `<button class="v" type="button" data-act="coll-view" data-view="${k}" aria-pressed="${view === k}">${ic}<span>${l}</span>${n ? `<span class="v-n">${n}</span>` : ''}</button>`).join('')}</div>
     ${body}
+    ${(view === 'all' || view === 'sealed') && (view === 'all' ? ownCards : ownSealed).length && !ls.get('karten.swipeHint') ? `<p class="swipe-hint muted small">${icon.info}Tipp: Wisch eine ${view === 'all' ? 'Karte' : 'Kachel'} zur Seite, um sie aus der Sammlung zu nehmen.</p>` : ''}
     ${view === 'kurse' || (view === 'wishes' && !nWish) || (view === 'sealed' && !ownSealed.length) ? '' : `<p class="meta-line"><span>${prefs.pricesAt ? `Preise vom ${esc(fmtDate(prefs.pricesAt))}` : 'Preise vom Scan'}</span>
       <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`}`;
 }
@@ -2254,7 +2255,7 @@ async function removeCard(id, { undo = true } = {}) {
   ownPhotos.delete(id);
   await loadCards();
   if (undo) {
-    toast('Karte entfernt', { label: 'Rückgängig', run: async () => {
+    toast(isSealed(c) ? 'Produkt entfernt' : 'Karte entfernt', { label: 'Rückgängig', run: async () => {
       await DB.putCard(c);
       if (own) await setOwnPhoto(id, own.full, own.thumb);
       await loadCards();
@@ -2262,6 +2263,93 @@ async function removeCard(id, { undo = true } = {}) {
     } }, 6000);
   }
 }
+
+// ---------- Zur Seite wischen entfernt (nur in der Sammlung: Karten und Sealed)
+// Waagerecht wischen; senkrecht scrollt wie gewohnt. Bei mehreren Exemplaren eins weniger, sonst ganz entfernen.
+// Immer mit „Rückgängig“.
+async function swipeRemove(id) {
+  const c = byId(id);
+  if (!c) return;
+  ls.set('karten.swipeHint', '1');
+  if (qtyOf(c) > 1) {
+    const before = qtyOf(c);
+    c.qty = before - 1;
+    await DB.putCard(c);
+    await loadCards();
+    render();
+    toast(`Ein Exemplar entfernt, jetzt ×${c.qty}`, { label: 'Rückgängig', run: async () => {
+      c.qty = before;
+      await DB.putCard(c);
+      await loadCards();
+      render();
+    } }, 6000);
+    return;
+  }
+  await removeCard(id);
+  render();
+}
+
+(() => {
+  let st = null; // { tile, id, x, y, dx, locked, pid }
+  let justSwiped = 0;
+  const reduce = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const reset = (tile, animate = true) => {
+    tile.style.transition = animate && !reduce() ? 'transform .2s ease, opacity .2s ease' : '';
+    tile.style.transform = '';
+    tile.style.opacity = '';
+    tile.classList.remove('swiping', 'armed');
+    tile.querySelector('.swipe-del')?.remove();
+  };
+  document.addEventListener('pointerdown', (e) => {
+    if (e.button && e.button !== 0) return;
+    const tile = e.target.closest?.('#app .card-grid .tile');
+    if (!tile || parseRoute().page !== 'sammlung') return;
+    const id = decodeURIComponent((tile.getAttribute('href') || '').split('/').pop() || '');
+    if (!byId(id)) return;
+    st = { tile, id, x: e.clientX, y: e.clientY, dx: 0, locked: false, pid: e.pointerId };
+  }, { passive: true });
+  document.addEventListener('pointermove', (e) => {
+    if (!st || e.pointerId !== st.pid) return;
+    const dx = e.clientX - st.x;
+    const dy = e.clientY - st.y;
+    if (!st.locked) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { st = null; return; } // scrollt
+      if (Math.abs(dx) < 12 || Math.abs(dx) < Math.abs(dy) * 1.5) return;
+      st.locked = true;
+      st.tile.classList.add('swiping');
+      st.tile.style.transition = '';
+      try { st.tile.setPointerCapture(e.pointerId); } catch { /* egal */ }
+      const c = byId(st.id);
+      st.tile.insertAdjacentHTML('beforeend', `<span class="swipe-del" aria-hidden="true">${icon.trash}<b>${qtyOf(c) > 1 ? '−1' : 'Entfernen'}</b></span>`);
+    }
+    st.dx = dx;
+    const w = st.tile.offsetWidth || 100;
+    const armed = Math.abs(dx) > Math.min(90, w * 0.45);
+    st.tile.style.transform = `translateX(${dx}px) rotate(${dx / w * 4}deg)`;
+    st.tile.style.opacity = String(Math.max(0.35, 1 - Math.abs(dx) / (w * 2.2)));
+    st.tile.classList.toggle('armed', armed);
+  });
+  const end = (e) => {
+    if (!st || e.pointerId !== st.pid) return;
+    const { tile, id, dx, locked } = st;
+    st = null;
+    if (!locked) return;
+    justSwiped = Date.now();
+    const w = tile.offsetWidth || 100;
+    if (e.type === 'pointerup' && Math.abs(dx) > Math.min(90, w * 0.45)) {
+      tile.style.transition = reduce() ? '' : 'transform .18s ease-in, opacity .18s ease-in';
+      tile.style.transform = `translateX(${Math.sign(dx) * w * 1.6}px)`;
+      tile.style.opacity = '0';
+      setTimeout(() => { swipeRemove(id); }, reduce() ? 0 : 170);
+    } else reset(tile);
+  };
+  document.addEventListener('pointerup', end);
+  document.addEventListener('pointercancel', end);
+  // Nach dem Wischen keinen Tipp auf die Karte auslösen
+  document.addEventListener('click', (e) => {
+    if (Date.now() - justSwiped < 400 && e.target.closest?.('.card-grid .tile')) { e.preventDefault(); e.stopPropagation(); }
+  }, true);
+})();
 
 // Eigenes Bild aus einem Foto machen: mit Schlüssel liefert die KI die Ecken zum Ausschneiden
 let ownBusy = '';

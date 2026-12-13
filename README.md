@@ -2,6 +2,12 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.6.3: Zur Seite wischen entfernt
+
+- In der **Sammlung** (Karten und Sealed) eine Kachel nach links oder rechts wischen: Sie wird rot mit „Entfernen“ und fliegt beim Loslassen heraus. Bei mehreren Exemplaren nimmt der Wisch **eins weg** („−1“, z. B. ×2 → ×1), sonst die ganze Karte. Immer mit **„Rückgängig“** im Hinweis unten.
+- Kurzes Wischen schnappt zurück, senkrecht scrollt wie gewohnt, Tippen öffnet die Karte wie bisher. Auf der Startseite und in anderen Listen bleibt Wischen Scrollen.
+- Ein kleiner Tipp unter dem Raster erklärt es, bis man es einmal benutzt hat.
+
 ## Neu in 2.6.2: Sealed-Erkennung zuverlässiger
 
 Rückmeldung: Von drei fotografierten Produkten wurde keins auf Anhieb gefunden; die Vorschläge hatten meist kein Bild und abgeschnittene Namen, so dass man nichts zuordnen konnte. Die Suche von Hand klappte besser.

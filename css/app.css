@@ -1103,3 +1103,17 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .sealed-row.best .sr-text b { font-size: 17px; }
 .ss-yes { margin-top: 10px; }
 .scan-stage.sealed-stage { width: min(48vw, 200px); margin-left: auto; margin-right: auto; }
+
+/* Zur Seite wischen zum Entfernen (Sammlung) */
+#app .card-grid .tile { touch-action: pan-y; -webkit-user-drag: none; user-select: none; -webkit-user-select: none; }
+#app .card-grid .tile img { -webkit-user-drag: none; pointer-events: none; }
+.tile.swiping { z-index: 2; will-change: transform; }
+.swipe-del {
+  position: absolute; inset: 0 0 auto 0; aspect-ratio: 63 / 88; display: grid; place-content: center; justify-items: center; gap: 4px;
+  border-radius: 6px; background: rgba(0, 0, 0, .35); color: #fff; font-size: 12px; opacity: .55; transition: opacity .12s, background .12s;
+}
+.tile.sealed .swipe-del { aspect-ratio: 1; border-radius: 10px; }
+.swipe-del svg { width: 26px; height: 26px; }
+.tile.armed .swipe-del { opacity: 1; background: rgba(214, 64, 52, .88); }
+.swipe-hint { display: flex; align-items: center; gap: 6px; margin: 14px 0 0; }
+.swipe-hint svg { width: 16px; height: 16px; flex: none; }
