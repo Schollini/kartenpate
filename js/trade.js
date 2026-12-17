@@ -96,7 +96,7 @@ export function setPartner(id, name = '') {
   draft.partnerName = String(name || '').trim().slice(0, 60);
 }
 
-export function addGiveCard(card, eurVal, maxQty) {
+export function addGiveCard(card, eurVal, maxQty, thumbUrl = '') {
   if (!card?.id) return;
   const max = Math.max(1, Math.round(Number(maxQty) || 1));
   const hit = draft.give.find((x) => x.cardId === card.id);
@@ -110,11 +110,41 @@ export function addGiveCard(card, eurVal, maxQty) {
     game: card.game || 'pokemon',
     kind: card.kind === 'sealed' ? 'sealed' : 'card',
     setName: card.setName || '',
-    image: card.imageSmall || card.image || '',
+    image: thumbUrl || card.imageSmall || card.image || '',
     eur: Number.isFinite(eurVal) && eurVal >= 0 ? round2(eurVal) : null,
     qty: 1,
     maxQty: max,
   });
+}
+
+export function friendMatchKey(card) {
+  return `${card?.game || 'pokemon'}:${card?.tcgId || card?.cmId || card?.code || card?.name || ''}`;
+}
+
+/**
+ * Schaltet eine eigene Karte im Tausch-Entwurf um (hinzufügen oder komplett abwählen).
+ */
+export function toggleGiveCard(card, eurVal, maxQty, thumbUrl = '') {
+  if (!card?.id) return null;
+  const idx = draft.give.findIndex((x) => x.cardId === card.id);
+  if (idx >= 0) {
+    draft.give.splice(idx, 1);
+    return 'removed';
+  }
+  addGiveCard(card, eurVal, maxQty, thumbUrl);
+  return 'added';
+}
+
+/**
+ * Ändert die Stückzahl einer gewählten eigenen Karte; bei <= 0 wird sie entfernt.
+ */
+export function adjustGiveCard(cardId, delta) {
+  const idx = draft.give.findIndex((x) => x.cardId === cardId);
+  if (idx < 0) return;
+  const it = draft.give[idx];
+  const next = it.qty + Number(delta || 0);
+  if (next <= 0) draft.give.splice(idx, 1);
+  else it.qty = it.maxQty ? Math.min(it.maxQty, next) : next;
 }
 
 export function addGetItem(item) {
@@ -144,7 +174,7 @@ export function addFriendCardToTrade(friend, card, eurVal) {
     setPartner(friend.id, friend.alias || friend.snap?.profile?.name || friend.name || 'Freund');
   }
   addGetItem({
-    matchKey: `${card.game || 'pokemon'}:${card.tcgId || card.cmId || card.code || card.name}`,
+    matchKey: friendMatchKey(card),
     name: card.name,
     game: card.game || 'pokemon',
     kind: card.kind === 'sealed' ? 'sealed' : 'card',
@@ -154,6 +184,32 @@ export function addFriendCardToTrade(friend, card, eurVal) {
     qty: 1,
     raw: card,
   });
+}
+
+/**
+ * Schaltet eine Freundes-Karte auf der „Ich bekomme“-Seite um (hinzufügen oder abwählen).
+ */
+export function toggleFriendCard(friend, card, eurVal) {
+  const key = friendMatchKey(card);
+  const idx = draft.get.findIndex((x) => x.matchKey === key);
+  if (idx >= 0) {
+    draft.get.splice(idx, 1);
+    return 'removed';
+  }
+  addFriendCardToTrade(friend, card, eurVal);
+  return 'added';
+}
+
+/**
+ * Ändert die Stückzahl einer gewählten Karte per matchKey; bei <= 0 wird sie entfernt.
+ */
+export function adjustGetByKey(matchKey, delta, maxQty = 0) {
+  const idx = draft.get.findIndex((x) => x.matchKey === matchKey);
+  if (idx < 0) return;
+  const it = draft.get[idx];
+  const next = it.qty + Number(delta || 0);
+  if (next <= 0) draft.get.splice(idx, 1);
+  else it.qty = maxQty > 0 ? Math.min(maxQty, next) : next;
 }
 
 export function setItemQty(side, idx, delta) {
@@ -311,21 +367,37 @@ export function openPickOwnSheet(ctx) {
     return base.slice(0, 80);
   };
 
-  const renderRows = (box) => {
+  const renderRows = (box, doneBtn) => {
     const list = filtered();
     const chosen = new Map(draft.give.map((x) => [x.cardId, x.qty]));
+    const totalPicked = draft.give.reduce((n, x) => n + x.qty, 0);
+    if (doneBtn) doneBtn.textContent = totalPicked ? `Fertig (${totalPicked} gewählt)` : 'Fertig';
     box.innerHTML = list.length
       ? list.map((c) => {
         const eur = ctx.value(c);
         const curQty = chosen.get(c.id) || 0;
         const max = ctx.qtyOf(c);
-        return `<button class="sealed-row" type="button" data-pick-id="${esc(c.id)}">
-          ${c.kind === 'sealed' && !ctx.thumbSrc(c).length ? `<span class="sealed-ph">${icon.box}</span>` : ctx.cardImg(ctx.thumbSrc(c), c.name)}
+        const thumb = ctx.thumbSrc(c);
+        const imgHtml = c.kind === 'sealed' && !thumb.length
+          ? `<span class="sealed-ph">${icon.box}</span>`
+          : ctx.cardImg(thumb, c.name);
+        const ctrlHtml = curQty > 0
+          ? (max > 1
+            ? `<span class="pick-step">
+                <button class="icon-btn" type="button" data-pick-id="${esc(c.id)}" data-pick-step="-1" aria-label="${curQty === 1 ? 'Abwählen' : 'Weniger'}">${icon.minus}</button>
+                <span class="tr-q">${curQty}</span>
+                <button class="icon-btn" type="button" data-pick-id="${esc(c.id)}" data-pick-step="1" ${curQty >= max ? 'disabled' : ''} aria-label="Mehr">${icon.plus}</button>
+              </span>`
+            : `<span class="pick-badge on" aria-hidden="true">${icon.check}</span>`)
+          : `<span class="pick-badge" aria-hidden="true">${icon.plus}</span>`;
+        return `<div class="sealed-row pick-row${curQty ? ' is-picked' : ''}" role="button" tabindex="0" aria-pressed="${curQty > 0}" data-pick-id="${esc(c.id)}">
+          ${imgHtml}
           <span class="sr-text">
-            <b>${esc(c.name)}${curQty ? ` <span class="fr-match-pill">${curQty} gewählt</span>` : ''}</b>
+            <b>${esc(c.name)}</b>
             <span>${esc([Games.gameName(ctx.gameOf(c)), c.setName, `×${max}`, eur != null ? ctx.fmtMoney(eur) : ''].filter(Boolean).join(' · '))}</span>
           </span>
-        </button>`;
+          <span class="pick-ctrl">${ctrlHtml}</span>
+        </div>`;
       }).join('')
       : '<p class="muted small" style="padding:12px 0">Keine passenden Karten gefunden.</p>';
   };
@@ -340,26 +412,42 @@ export function openPickOwnSheet(ctx) {
     ${ctx.albums?.length ? `<select name="album" hidden>${ctx.albums.map((a) => `<option value="${esc(a.id)}">${esc(a.name)}</option>`).join('')}</select>` : ''}
     <input type="search" name="q" placeholder="Nach Name oder Set filtern …" autocomplete="off">
     <div class="sealed-list" data-list></div>
-    <div class="sheet-actions single"><button class="btn primary" type="button" data-close>Fertig</button></div>`, (form) => {
+    <div class="sheet-actions single"><button class="btn primary" type="button" data-close data-done>Fertig</button></div>`, (form) => {
     const listBox = form.querySelector('[data-list]');
     const albumSel = form.querySelector('[name="album"]');
     const modeBtns = form.querySelectorAll('[data-m]');
+    const doneBtn = form.querySelector('[data-done]');
     const update = () => {
       modeBtns.forEach((b) => b.classList.toggle('on', b.dataset.m === mode));
       if (albumSel) albumSel.hidden = mode !== 'albums';
-      renderRows(listBox);
+      renderRows(listBox, doneBtn);
     };
     modeBtns.forEach((b) => b.addEventListener('click', () => { mode = b.dataset.m; update(); }));
     albumSel?.addEventListener('change', () => { albumId = albumSel.value; update(); });
-    form.q.addEventListener('input', () => { q = form.q.value; renderRows(listBox); });
-    listBox.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-pick-id]');
-      if (!btn) return;
-      const c = ctx.cards.find((x) => x.id === btn.dataset.pickId);
+    form.q.addEventListener('input', () => { q = form.q.value; renderRows(listBox, doneBtn); });
+    const handlePick = (target) => {
+      const stepBtn = target.closest('[data-pick-step]');
+      if (stepBtn) {
+        adjustGiveCard(stepBtn.dataset.pickId, Number(stepBtn.dataset.pickStep));
+        renderRows(listBox, doneBtn);
+        ctx.render();
+        return;
+      }
+      const row = target.closest('.pick-row[data-pick-id]');
+      if (!row) return;
+      const c = ctx.cards.find((x) => x.id === row.dataset.pickId);
       if (!c) return;
-      addGiveCard(c, ctx.value(c), ctx.qtyOf(c));
-      renderRows(listBox);
+      const thumb = ctx.thumbSrc(c);
+      toggleGiveCard(c, ctx.value(c), ctx.qtyOf(c), thumb[0] || '');
+      renderRows(listBox, doneBtn);
       ctx.render();
+    };
+    listBox.addEventListener('click', (e) => handlePick(e.target));
+    listBox.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('pick-row')) {
+        e.preventDefault();
+        handlePick(e.target);
+      }
     });
     update();
   });
@@ -380,7 +468,7 @@ export function openPickFriendSheet(ctx) {
     const seen = new Set();
     const out = [];
     const push = (c) => {
-      const k = `${c.game}:${c.tcgId || c.cmId || c.code || c.name}`;
+      const k = friendMatchKey(c);
       if (seen.has(k)) return;
       seen.add(k);
       out.push(c);
@@ -392,19 +480,35 @@ export function openPickFriendSheet(ctx) {
     return (t ? out.filter((c) => `${c.name} ${c.setName || ''}`.toLowerCase().includes(t)) : out).slice(0, 80);
   };
 
-  const renderRows = (box) => {
+  const renderRows = (box, doneBtn) => {
     const f = friends.find((x) => x.id === fid);
     const list = poolFor(f);
+    const chosen = new Map(draft.get.filter((x) => x.matchKey).map((x) => [x.matchKey, x.qty]));
+    const totalPicked = draft.get.reduce((n, x) => n + x.qty, 0);
+    if (doneBtn) doneBtn.textContent = totalPicked ? `Fertig (${totalPicked} gewählt)` : 'Fertig';
     box.innerHTML = list.length
       ? list.map((c, idx) => {
         const eur = c.price?.value != null ? Games.toEur(c.price.value, c.price.currency) : null;
-        return `<button class="sealed-row" type="button" data-fi="${idx}">
+        const mKey = friendMatchKey(c);
+        const curQty = chosen.get(mKey) || 0;
+        const max = Math.max(1, Number(c.tradeQty) || 1);
+        const ctrlHtml = curQty > 0
+          ? (max > 1
+            ? `<span class="pick-step">
+                <button class="icon-btn" type="button" data-fstep="-1" data-fk="${esc(mKey)}" data-fmax="${max}" aria-label="${curQty === 1 ? 'Abwählen' : 'Weniger'}">${icon.minus}</button>
+                <span class="tr-q">${curQty}</span>
+                <button class="icon-btn" type="button" data-fstep="1" data-fk="${esc(mKey)}" data-fmax="${max}" ${curQty >= max ? 'disabled' : ''} aria-label="Mehr">${icon.plus}</button>
+              </span>`
+            : `<span class="pick-badge on" aria-hidden="true">${icon.check}</span>`)
+          : `<span class="pick-badge" aria-hidden="true">${icon.plus}</span>`;
+        return `<div class="sealed-row pick-row${curQty ? ' is-picked' : ''}" role="button" tabindex="0" aria-pressed="${curQty > 0}" data-fi="${idx}">
           ${c.imageSmall || c.image ? ctx.cardImg([c.imageSmall || c.image], c.name) : `<span class="sealed-ph">${icon.card}</span>`}
           <span class="sr-text">
             <b>${esc(c.name)}</b>
             <span>${esc([Games.gameName(c.game), c.setName, c.tradeQty ? `×${c.tradeQty}` : '', eur != null ? ctx.fmtMoney(eur) : ''].filter(Boolean).join(' · '))}</span>
           </span>
-        </button>`;
+          <span class="pick-ctrl">${ctrlHtml}</span>
+        </div>`;
       }).join('')
       : '<p class="muted small" style="padding:12px 0">Keine freigegebenen Karten bei diesem Freund.</p>';
     box._curList = list;
@@ -418,22 +522,37 @@ export function openPickFriendSheet(ctx) {
     </label>
     <input type="search" name="q" placeholder="Nach Name oder Set filtern …" autocomplete="off">
     <div class="sealed-list" data-list></div>
-    <div class="sheet-actions single"><button class="btn primary" type="button" data-close>Fertig</button></div>`, (form) => {
+    <div class="sheet-actions single"><button class="btn primary" type="button" data-close data-done>Fertig</button></div>`, (form) => {
     const box = form.querySelector('[data-list]');
-    form.fid.addEventListener('change', () => { fid = form.fid.value; renderRows(box); });
-    form.q.addEventListener('input', () => { q = form.q.value; renderRows(box); });
-    box.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-fi]');
-      if (!btn) return;
-      const c = box._curList?.[Number(btn.dataset.fi)];
+    const doneBtn = form.querySelector('[data-done]');
+    form.fid.addEventListener('change', () => { fid = form.fid.value; renderRows(box, doneBtn); });
+    form.q.addEventListener('input', () => { q = form.q.value; renderRows(box, doneBtn); });
+    const handlePick = (target) => {
+      const stepBtn = target.closest('[data-fstep]');
+      if (stepBtn) {
+        adjustGetByKey(stepBtn.dataset.fk, Number(stepBtn.dataset.fstep), Number(stepBtn.dataset.fmax));
+        renderRows(box, doneBtn);
+        ctx.render();
+        return;
+      }
+      const row = target.closest('.pick-row[data-fi]');
+      if (!row) return;
+      const c = box._curList?.[Number(row.dataset.fi)];
       const f = box._curFriend;
       if (!c) return;
       const eur = c.price?.value != null ? Games.toEur(c.price.value, c.price.currency) : null;
-      addFriendCardToTrade(f, c, eur);
-      ctx.toast(`${c.name} hinzugefügt`);
+      toggleFriendCard(f, c, eur);
+      renderRows(box, doneBtn);
       ctx.render();
+    };
+    box.addEventListener('click', (e) => handlePick(e.target));
+    box.addEventListener('keydown', (e) => {
+      if ((e.key === 'Enter' || e.key === ' ') && e.target.classList?.contains('pick-row')) {
+        e.preventDefault();
+        handlePick(e.target);
+      }
     });
-    renderRows(box);
+    renderRows(box, doneBtn);
   });
 }
 

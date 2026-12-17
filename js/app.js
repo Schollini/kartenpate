@@ -15,7 +15,7 @@ import * as FriendsUI from './friends-ui.js';
 import * as Trade from './trade.js';
 import * as Sales from './sales.js';
 
-export const APP_VERSION = '2.9.0';
+export const APP_VERSION = '2.9.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -119,14 +119,18 @@ const badImages = new Set();
 // Ein neues <img> mit derselben Adresse müsste erst wieder laden und dekodieren, das ruckelt kurz;
 // das alte Element ist sofort da.
 const imgPool = new Map(); // erste Adresse (data-src0) → geladenes <img>
+const imgPoolKeys = new WeakMap(); // <img> → aktueller Schlüssel in imgPool
 const IMG_POOL_MAX = 260;
 const seenImages = new Set(); // Adressen, die in dieser Sitzung schon einmal geladen wurden
 function poolImage(el) {
   const key = el.dataset.src0;
   if (!key || !el.complete || !el.naturalWidth) return;
+  const prevKey = imgPoolKeys.get(el);
+  if (prevKey && prevKey !== key && imgPool.get(prevKey) === el) imgPool.delete(prevKey);
   seenImages.add(key);
   imgPool.delete(key);
   imgPool.set(key, el);
+  imgPoolKeys.set(el, key);
   if (imgPool.size > IMG_POOL_MAX) {
     // Älteste, gerade nicht angezeigte Bilder zuerst vergessen
     for (const [k, v] of imgPool) {
@@ -137,8 +141,10 @@ function poolImage(el) {
 }
 const KEEP_ATTRS = new Set(['src', 'data-fb', 'loading', 'decoding']);
 function reuseImage(img) {
-  const old = imgPool.get(img.dataset.src0);
+  const key = img.dataset.src0;
+  const old = key ? imgPool.get(key) : null;
   if (!old || old === img || old.isConnected || !old.complete || !old.naturalWidth) return;
+  if (old.dataset.src0 !== key) { imgPool.delete(key); return; }
   for (const { name } of [...old.attributes]) if (!KEEP_ATTRS.has(name) && !img.hasAttribute(name)) old.removeAttribute(name);
   for (const { name, value } of [...img.attributes]) if (!KEEP_ATTRS.has(name)) old.setAttribute(name, value);
   old.classList.remove('fresh');
@@ -522,8 +528,12 @@ function morph(a, b) {
     return;
   }
   if (a.nodeType !== Node.ELEMENT_NODE) return;
-  // Kartenbilder: gleiche Quelle → stehen lassen (auch wenn schon auf eine Ersatzquelle gewechselt)
-  if (a.nodeName === 'IMG' && a.dataset.src0 && a.dataset.src0 === b.dataset.src0) return;
+  // Kartenbilder nie in-place auf eine andere URL umhängen (sonst zeigt imgPool ein falsches Bild)
+  if (a.nodeName === 'IMG') {
+    if (a.dataset.src0 && a.dataset.src0 === b.dataset.src0) return;
+    a.replaceWith(b);
+    return;
+  }
   if (a.isEqualNode(b)) return;
   for (const { name } of [...a.attributes]) if (!b.hasAttribute(name)) a.removeAttribute(name);
   for (const { name, value } of [...b.attributes]) if (a.getAttribute(name) !== value) a.setAttribute(name, value);

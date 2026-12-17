@@ -1104,6 +1104,14 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
   padding: 10px 0; border-bottom: 1px solid var(--line); width: 100%;
 }
 .sealed-row:last-child { border-bottom: 0; }
+.pick-row { grid-template-columns: 56px minmax(0, 1fr) auto; gap: 12px; padding: 10px 8px; border-radius: 12px; transition: background .15s ease; }
+.pick-row.is-picked { background: color-mix(in srgb, var(--accent-soft) 55%, var(--surface)); }
+.pick-ctrl { display: inline-flex; align-items: center; }
+.pick-badge { width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; border: 1.5px solid var(--line); color: var(--ink-2); }
+.pick-badge svg, .pick-step .icon-btn svg { width: 16px; height: 16px; }
+.pick-badge.on { background: var(--accent-fill); border-color: transparent; color: var(--on-accent); }
+.pick-step { display: inline-flex; align-items: center; gap: 2px; padding: 2px; border-radius: 999px; background: var(--surface); border: 1px solid var(--line); }
+.pick-step .icon-btn { width: 30px; height: 30px; }
 .sealed-row .card-img, .sealed-row .sealed-ph { width: 56px; aspect-ratio: 1; object-fit: contain; border-radius: 8px; background: var(--surface); }
 .sealed-row .sealed-ph svg { width: 44%; }
 .sr-text { display: grid; gap: 2px; min-width: 0; }
