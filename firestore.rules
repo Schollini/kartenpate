@@ -1,0 +1,144 @@
+rules_version = '2';
+
+// Sicherheitsregeln für den Freunde-Bereich von Cultor TCG (Kartenpate).
+// In der Firebase-Konsole unter Firestore Database → Regeln einfügen und veröffentlichen.
+// Alle Inhalte sind auf dem Gerät verschlüsselt. Die Regeln sorgen zusätzlich dafür,
+// dass jeder nur seine eigenen Daten ändert und nur berechtigte Freunde lesen können.
+//
+// ===============================================================
+// Angenommenes Datenmodell (Assumed Data Model)
+// ===============================================================
+//
+// Sammlung: tcg_users/{uid}
+//   Felder:
+//     - pub: string (optional bei Teil-Updates, 1..500 Zeichen) – öffentlicher ECDH-Schlüssel
+//     - friends: list (erforderlich, max. 300 Einträge) – UIDs verbundener TCG-Freunde
+//     - updatedAt: timestamp (optional) – Server-Zeitstempel
+//
+// Unter-Sammlung: tcg_users/{uid}/for/{fid}
+//   Felder:
+//     - data: bytes (erforderlich, < 950 KB) – verschlüsselter Stand nur für TCG-Freund fid
+//     - at: timestamp (optional/Server-Zeitstempel)
+//
+// Unter-Sammlung: tcg_users/{uid}/inbox/{from}
+//   Felder:
+//     - from: string (erforderlich, == from == request.auth.uid)
+//     - pub: string (erforderlich, 1..500 Zeichen) – öffentlicher Schlüssel des Absenders
+//     - type: string (erforderlich, 'hello' | 'welcome' | 'move' | 'bye')
+//     - data: bytes (erforderlich, < 950 KB) – verschlüsselte Nachricht
+//     - at: timestamp (optional/Server-Zeitstempel)
+//
+// Sammlung: tcg_invites/{id}
+//   Felder:
+//     - owner: string (erforderlich, == request.auth.uid)
+//     - data: bytes (erforderlich, < 950 KB) – mit dem Code verschlüsselte TCG-Einladung
+//     - expires: timestamp (erforderlich, < request.time + 8 Tage)
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- Hilfsfunktionen ----------
+
+    function signedIn() { return request.auth != null; }
+    function me() { return request.auth.uid; }
+    function tcgFriendOf(uid) {
+      let u = get(/databases/$(database)/documents/tcg_users/$(uid));
+      return u != null
+        && 'friends' in u.data
+        && u.data.friends is list
+        && me() in u.data.friends;
+    }
+    // Ein Dokument höchstens etwa 900 KB groß (Firestore erlaubt 1 MiB)
+    function smallBytes(field) {
+      return field in request.resource.data
+        && request.resource.data[field] is bytes
+        && request.resource.data[field].size() < 950000;
+    }
+    function optionalTimestamp(field) {
+      return !(field in request.resource.data)
+        || request.resource.data[field] is timestamp;
+    }
+
+    // ---------- Validatoren (für create UND update) ----------
+
+    function validTcgUser() {
+      return request.resource.data.keys().hasOnly(['pub', 'friends', 'updatedAt'])
+        && request.resource.data.keys().hasAll(['friends'])
+        && (!('pub' in request.resource.data)
+          || (request.resource.data.pub is string
+            && request.resource.data.pub.size() > 0
+            && request.resource.data.pub.size() <= 500))
+        && request.resource.data.friends is list
+        && request.resource.data.friends.size() <= 300
+        && optionalTimestamp('updatedAt');
+    }
+
+    function validForFriend() {
+      return request.resource.data.keys().hasOnly(['data', 'at'])
+        && request.resource.data.keys().hasAll(['data'])
+        && smallBytes('data')
+        && optionalTimestamp('at');
+    }
+
+    function validInboxMsg(from) {
+      return request.resource.data.keys().hasOnly(['from', 'pub', 'type', 'data', 'at'])
+        && request.resource.data.keys().hasAll(['from', 'pub', 'type', 'data'])
+        && request.resource.data.from == from
+        && request.resource.data.pub is string
+        && request.resource.data.pub.size() > 0
+        && request.resource.data.pub.size() <= 500
+        && request.resource.data.type in ['hello', 'welcome', 'move', 'bye']
+        && smallBytes('data')
+        && optionalTimestamp('at');
+    }
+
+    function validInvite() {
+      return request.resource.data.keys().hasOnly(['owner', 'data', 'expires'])
+        && request.resource.data.keys().hasAll(['owner', 'data', 'expires'])
+        && request.resource.data.owner == me()
+        && request.resource.data.expires is timestamp
+        && request.resource.data.expires < request.time + duration.value(8, 'd')
+        && smallBytes('data');
+    }
+
+    // ---------- Regeln ----------
+
+    match /tcg_users/{uid} {
+      allow get: if signedIn() && (
+        me() == uid
+        || (resource != null
+          && 'friends' in resource.data
+          && resource.data.friends is list
+          && me() in resource.data.friends)
+      );
+      allow create, update: if signedIn() && me() == uid && validTcgUser();
+      allow delete: if signedIn() && me() == uid;
+
+      // Verschlüsselter Stand nur für genau einen TCG-Freund: nur der Besitzer schreibt,
+      // nur dieser eine Freund liest, und auch nur, solange er in der Freundesliste steht
+      match /for/{fid} {
+        allow get: if signedIn() && (me() == uid || (me() == fid && tcgFriendOf(uid)));
+        allow list: if signedIn() && me() == uid;
+        allow create, update: if signedIn() && me() == uid && validForFriend();
+        allow delete: if signedIn() && me() == uid;
+      }
+
+      // Posteingang: jeder Angemeldete darf genau eine Nachricht unter seiner eigenen Kennung ablegen,
+      // nur der Empfänger liest und löscht
+      match /inbox/{from} {
+        allow create, update: if signedIn() && me() == from && validInboxMsg(from);
+        allow read, delete: if signedIn() && me() == uid;
+      }
+    }
+
+    // TCG-Einladungen: verschlüsselt mit dem Code, abrufbar nur mit der genauen Kennung und solange sie gilt
+    match /tcg_invites/{id} {
+      allow get: if signedIn() && (resource == null || resource.data.expires > request.time);
+      allow list: if signedIn() && resource.data.owner == me();
+      allow create: if signedIn() && validInvite();
+      allow delete: if signedIn() && resource.data.owner == me();
+    }
+  }
+}

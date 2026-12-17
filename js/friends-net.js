@@ -1,5 +1,4 @@
-// Netzwerk- und Privatsphäre-Schicht für Freunde in Cultor TCG (Firebase, Ende-zu-Ende-verschlüsselt).
-// Nutzt im gemeinsamen Projekt „pflanzpate“ ausschließlich eigene Sammlungen (tcg_users, tcg_invites).
+// Netzwerk- und Privatsphäre-Schicht für Freunde in Cultor TCG (eigenes Firebase-Projekt „cultor-tcg“, Ende-zu-Ende-verschlüsselt).
 // Ohne Freunde wird nichts geladen und keine Verbindung aufgebaut.
 import * as C from './crypto.js';
 import { FIREBASE } from './firebase-config.js';

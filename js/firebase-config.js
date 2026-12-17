@@ -1,10 +1,9 @@
-// Öffentliche Firebase-Konfiguration des gemeinsamen Projekts „pflanzpate“.
-// Cultor TCG nutzt dort ausschließlich eigene, von Cultor Flora getrennte Sammlungen (tcg_users, tcg_invites).
+// Öffentliche Firebase-Konfiguration des eigenen Firebase-Projekts „cultor-tcg“ (getrennt von Cultor Flora).
 // Geschützt über firestore.rules und End-to-End-Verschlüsselung auf dem Gerät (crypto.js).
 export const FIREBASE = {
-  apiKey: 'AIzaSyAbC778Cbv--vBcOWmJwrsqPkJ1Jc6oojM',
-  authDomain: 'pflanzpate.firebaseapp.com',
-  projectId: 'pflanzpate',
-  messagingSenderId: '350499747398',
-  appId: '1:350499747398:web:1ecdf3ace7b4c4e0d93c47',
+  apiKey: 'AIzaSyClIqzGZ6GSLcyO4vC9RrTzI75UO883DgE',
+  authDomain: 'cultor-tcg.firebaseapp.com',
+  projectId: 'cultor-tcg',
+  messagingSenderId: '253114090830',
+  appId: '1:253114090830:web:d8ada94f28b2bc1c114a1f',
 };
