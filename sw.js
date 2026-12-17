@@ -1,7 +1,7 @@
 // Offline-Unterstützung (wie bei Pflanzpate).
 // Normal gilt: erst das Netz, damit neue Versionen sofort ankommen. Antwortet das Netz beim Start
 // nicht schnell genug, startet die App aus dem Zwischenspeicher, komplett aus einem Stand.
-const CACHE = 'karten-2.9.2';
+const CACHE = 'karten-2.10.0';
 const ASSETS = [
   './',
   './index.html',
@@ -22,6 +22,7 @@ const ASSETS = [
   './js/images.js',
   './js/sealed.js',
   './js/sales.js',
+  './js/badges.js',
   './js/tcg.js',
   './js/trade.js',
   './js/ui.js',
@@ -32,6 +33,12 @@ const ASSETS = [
   './icons/icon-192.png',
   './icons/icon-512.png',
   './icons/apple-touch-icon.png',
+  './img/badges/first-scan.jpg',
+  './img/badges/100-cards.jpg',
+  './img/badges/fair-trade.jpg',
+  './img/badges/set-master.jpg',
+  './img/badges/sealed-vault.jpg',
+  './img/badges/diamond-hands.jpg',
 ];
 
 const START_TIMEOUT = 2500;

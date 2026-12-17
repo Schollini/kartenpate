@@ -1301,6 +1301,82 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
   display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 700; color: var(--ink);
 }
 .tr-verdict-btn svg { width: 14px; height: 14px; }
+
+/* ---------- Abzeichen (36 Stufen-Badges, 2.10.0) */
+
+.badge-sec { margin-top: 22px; }
+.badge-sec .sec-head { display: flex; align-items: baseline; justify-content: space-between; margin-bottom: 8px; }
+.badge-sec .sec-head .sub-title { margin: 0; }
+.badge-sec .sec-head a { font-size: 14px; font-weight: 600; color: var(--accent); text-decoration: none; }
+.badge-overall { height: 6px; border-radius: 999px; background: color-mix(in srgb, var(--line) 80%, transparent); overflow: hidden; margin-bottom: 12px; }
+.badge-overall span { display: block; height: 100%; border-radius: 999px; background: linear-gradient(90deg, var(--accent), #D49B2A); transition: width .3s ease; }
+.badge-overall.lg { height: 8px; margin: 6px 0 4px; }
+.badge-cat { margin-top: 22px; }
+
+.badge-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.badge-card {
+  appearance: none; background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+  padding: 10px 8px; display: grid; justify-items: center; gap: 6px; cursor: pointer; font: inherit; color: inherit;
+  transition: transform .12s ease, border-color .15s ease;
+}
+.badge-card:active { transform: scale(.97); }
+.badge-card.on { border-color: color-mix(in srgb, var(--tier-c, var(--accent)) 42%, var(--line)); }
+.badge-card.locked .badge-art img { filter: grayscale(1); opacity: .45; }
+.badge-card.locked .badge-name { color: var(--ink-2); }
+
+.badge-art {
+  position: relative; width: 100%; aspect-ratio: 1; border-radius: 14px; overflow: hidden;
+  border: 2px solid color-mix(in srgb, var(--tier-c, var(--line)) 55%, transparent); background: #F5F3EE;
+}
+.badge-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.badge-roman {
+  position: absolute; top: 5px; left: 5px; padding: 2px 6px; border-radius: 999px;
+  background: var(--tier-c, var(--accent)); color: #FFFFFF; font: 800 10px/1.1 var(--body); letter-spacing: .04em;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .24);
+}
+.badge-roman.lg { top: 10px; left: 10px; font-size: 13px; padding: 4px 10px; }
+.badge-lock {
+  position: absolute; right: 5px; bottom: 5px; width: 22px; height: 22px; border-radius: 50%;
+  background: rgba(22, 27, 36, .76); color: #FFFFFF; display: grid; place-items: center;
+}
+.badge-lock svg { width: 12px; height: 12px; }
+.badge-name { font-size: 12.5px; font-weight: 650; line-height: 1.2; text-align: center; }
+.badge-mini-prog { width: 100%; height: 4px; border-radius: 999px; background: color-mix(in srgb, var(--line) 85%, transparent); overflow: hidden; }
+.badge-mini-prog span { display: block; height: 100%; border-radius: 999px; background: var(--tier-c, var(--accent)); }
+
+.tier-bronze { --tier-c: #B46B3D; }
+.tier-silver { --tier-c: #7D899B; }
+.tier-gold { --tier-c: #D49B2A; }
+.tier-platinum { --tier-c: #4B8FA6; }
+.tier-sapphire { --tier-c: #2C5DB8; }
+.tier-diamond { --tier-c: #7A4EE8; }
+
+.badge-sheet { display: grid; justify-items: center; text-align: center; gap: 10px; }
+.badge-sheet-art {
+  position: relative; width: 196px; height: 196px; border-radius: 24px; overflow: hidden;
+  border: 3px solid var(--tier-c, var(--line)); background: #F5F3EE; box-shadow: var(--card-shadow);
+}
+.badge-sheet-art.locked .badge-sheet-img { filter: grayscale(1); opacity: .5; }
+.badge-sheet-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.badge-sheet-lock {
+  position: absolute; inset-x: 12px; bottom: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  padding: 5px 10px; border-radius: 999px; background: rgba(22, 27, 36, .82); color: #FFFFFF; font-size: 12px; font-weight: 600;
+}
+.badge-sheet-lock svg { width: 13px; height: 13px; }
+.badge-tier-tag {
+  font-size: 12px; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  padding: 4px 10px; border-radius: 999px; color: #FFFFFF; background: var(--tier-c, var(--accent));
+}
+.badge-sheet .sheet-title { margin: 0; }
+.badge-sheet .sheet-sub { margin: 0; }
+.badge-pill {
+  display: inline-block; padding: 5px 14px; border-radius: 999px; font-size: 13px; font-weight: 700;
+  background: color-mix(in srgb, var(--up) 15%, var(--surface)); color: var(--up);
+}
+.badge-prog { width: 100%; display: grid; gap: 6px; margin-top: 4px; }
+.badge-prog-track { width: 100%; height: 8px; border-radius: 999px; background: color-mix(in srgb, var(--line) 80%, transparent); overflow: hidden; }
+.badge-prog-fill { display: block; height: 100%; border-radius: 999px; background: var(--tier-c, var(--accent)); }
+.badge-sheet .sheet-actions { width: 100%; margin-top: 6px; }
 .verdict-fair .tr-verdict, .verdict-up .tr-verdict { background: color-mix(in srgb, var(--up) 15%, var(--surface)); color: var(--up); }
 .verdict-down .tr-verdict { background: color-mix(in srgb, var(--down) 15%, var(--surface)); color: var(--down); }
 

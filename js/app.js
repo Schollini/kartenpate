@@ -14,8 +14,9 @@ import * as FriendsNet from './friends-net.js';
 import * as FriendsUI from './friends-ui.js';
 import * as Trade from './trade.js';
 import * as Sales from './sales.js';
+import * as Badges from './badges.js';
 
-export const APP_VERSION = '2.9.2';
+export const APP_VERSION = '2.10.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -69,7 +70,14 @@ function applyTheme() {
 // ---------- Karten im Speicher
 
 let cards = [];
-async function loadCards() { cards = await DB.allCards(); scheduleFriendsPublish(); return cards; }
+let badgeFilter = 'all';
+let appStarted = false;
+async function loadCards({ silentBadges = false } = {}) {
+  cards = await DB.allCards();
+  scheduleFriendsPublish();
+  if (appStarted && !silentBadges) notifyNewBadges();
+  return cards;
+}
 const byId = (id) => cards.find((c) => c.id === id);
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
@@ -469,6 +477,39 @@ function salesCtx() {
     },
   };
 }
+function setStatsForBadges() {
+  const started = new Set(cards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':')));
+  let bestSetPct = 0;
+  let completeSets = 0;
+  for (const gm of Games.GAMES) {
+    for (const g of setGroups(gm.id)) {
+      if (!g.total) continue;
+      const pct = Math.min(100, Math.round((g.unique / g.total) * 100));
+      if (pct > bestSetPct) bestSetPct = pct;
+      if (g.unique >= g.total) completeSets += 1;
+    }
+  }
+  return { setsStarted: started.size, bestSetPct, completeSets };
+}
+function evalAllBadges() {
+  return Badges.evaluateBadges({
+    cards,
+    trades: Trade.getTradeHistory(),
+    sales: Sales.getSales(ls),
+    totalEur: totalValue(cards),
+    ...setStatsForBadges(),
+    qtyOf,
+    isSealed,
+    holdingInfo: Sales.holdingInfo,
+  });
+}
+function notifyNewBadges() {
+  const fresh = Badges.checkNewUnlocks(evalAllBadges(), ls);
+  if (!fresh.length) return;
+  const top = fresh.slice().sort((a, b) => b.tier - a.tier)[0];
+  const extra = fresh.length > 1 ? ` (+${fresh.length - 1} weitere)` : '';
+  toast(`Neues Abzeichen: ${top.name} (${top.tierLabel})${extra}`, { label: 'Ansehen', run: () => { location.hash = '#/abzeichen'; } }, 5000);
+}
 function scheduleFriendsPublish() {
   if (FriendsNet.hasFriends()) FriendsNet.schedulePublish((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
 }
@@ -478,7 +519,7 @@ function renderTabbar(page) {
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' },
     { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
     { href: '#/freunde', label: 'Freunde', ic: icon.users, on: ['freunde', 'freund', 'tausch'].includes(page) },
-    { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine', 'verkaeufe'].includes(page) },
+    { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine', 'verkaeufe', 'abzeichen'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
 }
@@ -497,6 +538,7 @@ function render() {
   else if (page === 'freund') html = FriendsUI.viewFriendDetail(arg, friendsCtx());
   else if (page === 'tausch') html = Trade.viewTrade(arg, tradeCtx());
   else if (page === 'verkaeufe') html = Sales.viewSales(salesCtx());
+  else if (page === 'abzeichen') html = Badges.viewBadges(evalAllBadges(), { filter: badgeFilter, icon });
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'set') html = viewSet(arg);
@@ -2348,6 +2390,7 @@ function openBuySheet(id) {
       await DB.putCard(c);
       closeSheet();
       render();
+      notifyNewBadges();
     });
     form.querySelector('[data-remove]')?.addEventListener('click', async () => {
       delete c.buy;
@@ -3310,6 +3353,7 @@ function viewProfile() {
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
+    ${Badges.profileBadgesHtml(evalAllBadges(), { icon })}
     ${showcase}`;
 }
 
@@ -4067,12 +4111,23 @@ app.addEventListener('click', async (e) => {
         deleteCard: (id) => removeCard(id, { undo: false }),
         addReceivedCard: addReceivedCardFromTrade,
       });
-      await loadCards();
+      await loadCards({ silentBadges: true });
       Trade.clearDraft();
       render();
       toast('Tausch in deine Sammlung umgebucht');
+      setTimeout(notifyNewBadges, 1400);
       break;
     }
+
+    case 'badge-open': {
+      const b = evalAllBadges().find((x) => x.id === (el.dataset.id || arg));
+      if (b) Badges.openBadgeSheet(b, { openSheet, closeSheet, toast, icon });
+      break;
+    }
+    case 'badge-filter':
+      badgeFilter = el.dataset.f || 'all';
+      render();
+      break;
 
     case 'sell': Sales.openSellSheet(salesCtx(), el.dataset.id || arg); break;
     case 'sale-del': {
@@ -4195,6 +4250,8 @@ async function start() {
     await loadCards();
     await removeOldPhotos();
     await loadOwnPhotos();
+    Badges.checkNewUnlocks(evalAllBadges(), ls);
+    appStarted = true;
   } catch (ex) {
     app.innerHTML = `<div class="empty"><h2>Speicher nicht verfügbar</h2><p>${esc(ex.message || '')}</p></div>`;
     hideSplash();
