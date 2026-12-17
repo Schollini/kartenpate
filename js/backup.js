@@ -1,5 +1,6 @@
 // Datensicherung: alle Karten, Alben, eigene Kartenbilder und das Profil als eine Datei.
 import * as DB from './db.js';
+import * as FriendsNet from './friends-net.js';
 
 export async function createBackup(appVersion) {
   const cards = await DB.allCards();
@@ -12,8 +13,9 @@ export async function createBackup(appVersion) {
   try { albums = JSON.parse(localStorage.getItem('karten.albums') || '[]') || []; } catch { /* leer */ }
   let wishlist = [];
   try { wishlist = JSON.parse(localStorage.getItem('karten.wishlist') || '[]') || []; } catch { /* leer */ }
+  const social = FriendsNet.exportSocialState();
   // „app“ bleibt aus Kompatibilität „kartenpate“, damit ältere und neuere Versionen die Datei lesen können
-  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, wishlist, cards: out });
+  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, wishlist, ...(social ? { social } : {}), cards: out });
   const stamp = new Date().toISOString().slice(0, 10);
   return new File([json], `Cultor-TCG-Sicherung-${stamp}.json`, { type: 'application/json' });
 }
@@ -136,6 +138,9 @@ export async function importBackup(file) {
       }).filter((w) => !ids.has(w.id));
       localStorage.setItem('karten.wishlist', JSON.stringify([...own, ...next]));
     } catch { /* egal */ }
+  }
+  if (data.social) {
+    try { FriendsNet.importSocialState(data.social); } catch { /* egal */ }
   }
   return { added, skipped: data.cards.length - added };
 }

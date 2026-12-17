@@ -10,8 +10,10 @@ import { lineChart, bindCharts } from './charts.js';
 import * as Games from './games.js';
 import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
+import * as FriendsNet from './friends-net.js';
+import * as FriendsUI from './friends-ui.js';
 
-export const APP_VERSION = '2.6.4';
+export const APP_VERSION = '2.7.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -53,7 +55,7 @@ const prefs = {
   get pricesAt() { return ls.get('karten.pricesAt', ''); },
   set pricesAt(v) { ls.set('karten.pricesAt', v); },
   get profile() { try { return JSON.parse(ls.get('karten.profile', '{}')) || {}; } catch { return {}; } },
-  set profile(v) { ls.set('karten.profile', JSON.stringify(v || {})); },
+  set profile(v) { ls.set('karten.profile', JSON.stringify(v || {})); scheduleFriendsPublish(); },
 };
 
 function applyTheme() {
@@ -65,7 +67,7 @@ function applyTheme() {
 // ---------- Karten im Speicher
 
 let cards = [];
-async function loadCards() { cards = await DB.allCards(); return cards; }
+async function loadCards() { cards = await DB.allCards(); scheduleFriendsPublish(); return cards; }
 const byId = (id) => cards.find((c) => c.id === id);
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`);
 
@@ -379,10 +381,36 @@ function parseRoute() {
 }
 window.addEventListener('hashchange', () => { navCount += 1; render(); });
 
+function friendsCtx() {
+  return {
+    cards,
+    albums: albums(),
+    wishes: wishes(),
+    profile: prefs.profile,
+    showcaseIds,
+    qtyOf,
+    gameOf,
+    cardImg,
+    fmtPrice,
+    gameBadge,
+    conditionName,
+    wishDupOf,
+    addWishFromFriend,
+    openSheet,
+    closeSheet,
+    toast,
+    render,
+  };
+}
+function scheduleFriendsPublish() {
+  if (FriendsNet.hasFriends()) FriendsNet.schedulePublish((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
+}
+
 function renderTabbar(page) {
   const tabs = [
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' },
     { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
+    { href: '#/freunde', label: 'Freunde', ic: icon.users, on: page === 'freunde' || page === 'freund' },
     { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
@@ -398,6 +426,8 @@ function render() {
   let html;
   if (page === 'sammlung') html = viewCollection();
   else if (page === 'karte') html = viewCard(arg);
+  else if (page === 'freunde') html = FriendsUI.viewFriends(friendsCtx());
+  else if (page === 'freund') html = FriendsUI.viewFriendDetail(arg, friendsCtx());
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'set') html = viewSet(arg);
@@ -1264,7 +1294,7 @@ function albums() {
     return Array.isArray(list) ? list.filter((a) => a && a.id) : [];
   } catch { return []; }
 }
-function saveAlbums(list) { ls.set('karten.albums', JSON.stringify(list)); }
+function saveAlbums(list) { ls.set('karten.albums', JSON.stringify(list)); scheduleFriendsPublish(); }
 const albumCards = (a) => (a.cardIds || []).map(byId).filter(Boolean);
 const albumById = (id) => albums().find((a) => a.id === id);
 function updateAlbum(id, fn) {
@@ -1488,7 +1518,7 @@ function wishes() {
     return Array.isArray(list) ? list.filter((w) => w && w.id) : [];
   } catch { return []; }
 }
-function saveWishes(list) { ls.set('karten.wishlist', list.length ? JSON.stringify(list) : ''); }
+function saveWishes(list) { ls.set('karten.wishlist', list.length ? JSON.stringify(list) : ''); scheduleFriendsPublish(); }
 const wishById = (id) => wishes().find((w) => w.id === id);
 function updateWish(id, fn) {
   const list = wishes();
@@ -1538,6 +1568,25 @@ async function addWish(d, { target = null } = {}) {
   prefs.game = gameOf(w);
   location.hash = `#/wunsch/${w.id}`;
   toast('Auf der Wunschliste');
+}
+
+async function addWishFromFriend(c) {
+  if (!c) return;
+  if (wishDupOf(c)) { toast('Die Karte steht schon auf deiner Wunschliste'); return; }
+  if (gameOf(c) === 'pokemon' && c.tcgId) {
+    const d = await TCG.loadCard(c.tcgId, prefs.lang).catch(() => null);
+    if (d) { await addWish(d); return; }
+  }
+  const w = {
+    id: `w-${uuid()}`, wish: true, createdAt: new Date().toISOString(), target: null,
+    game: gameOf(c), tcgId: c.tcgId || '', ygoId: c.ygoId || null, code: c.code || '',
+    name: c.name || 'Karte', setName: c.setName || '', localId: c.localId || '', rarity: c.rarity || '',
+    image: c.image || '', imageSmall: c.imageSmall || '', priceData: c.price || null,
+    price: c.price || null, priceAt: c.price ? new Date().toISOString() : '', history: [],
+  };
+  saveWishes([...wishes(), w]);
+  toast('Auf die Wunschliste gesetzt');
+  render();
 }
 
 function viewWish(id) {
@@ -2854,6 +2903,7 @@ function showcaseIds(game = 'pokemon') {
 }
 function setShowcase(game, ids) {
   prefs.profile = { ...prefs.profile, showcase: { ...showcaseMap(), [game]: ids.slice(0, SHOWCASE_MAX) } };
+  scheduleFriendsPublish();
 }
 const inShowcase = (id) => !!byId(id) && showcaseIds(gameOf(byId(id))).includes(id);
 
@@ -3049,6 +3099,7 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
+      <a class="set-row" href="#/freunde"><span class="k">${icon.users}Freunde &amp; Privatsphäre</span><span class="v">${FriendsNet.hasFriends() ? `${FriendsNet.getFriends().length} verbunden` : 'Einrichten'}${icon.chevron}</span></a>
       <button class="set-row" type="button" data-act="welcome"><span class="k">${icon.info}Einführung ansehen</span><span class="v">${icon.chevron}</span></button>
     </div>
 
@@ -3056,6 +3107,7 @@ function viewSettings() {
     <div class="set-list">
       <button class="set-row" type="button" data-act="export"><span class="k">${icon.download}Sicherung erstellen</span><span class="v">${ls.get('karten.backupAt', '') ? `Zuletzt ${esc(fmtDate(ls.get('karten.backupAt', ''), { day: 'numeric', month: 'numeric' }))}` : 'Noch nie'}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="import"><span class="k">${icon.upload}Sicherung laden</span><span class="v">${icon.chevron}</span></button>
+      ${FriendsNet.hasFriends() ? `<button class="set-row danger" type="button" data-act="fr-delete-all"><span class="k">${icon.trash}Freunde-Daten vom Server löschen</span></button>` : ''}
       <button class="set-row danger" type="button" data-act="wipe"><span class="k">${icon.trash}Alle Karten löschen</span></button>
       <div class="set-row static"><span class="k">${icon.info}Version</span><span class="v">${APP_VERSION}</span></div>
     </div>
@@ -3196,6 +3248,7 @@ async function importData(file) {
     const { added, skipped } = await Backup.importBackup(file);
     await loadCards();
     await loadOwnPhotos();
+    if (FriendsNet.hasFriends()) FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
     render();
     toast(`${plural(added, 'Karte', 'Karten')} geladen${skipped ? `, ${skipped} schon vorhanden` : ''}.`);
   } catch (ex) {
@@ -3648,6 +3701,30 @@ app.addEventListener('click', async (e) => {
     case 'theme':
       openChoiceSheet('Darstellung', [['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']], prefs.theme, (v) => { prefs.theme = v; });
       break;
+    case 'fr-invite': FriendsUI.openInviteSheet(friendsCtx()); break;
+    case 'fr-accept': FriendsUI.openAcceptSheet(friendsCtx()); break;
+    case 'fr-privacy': FriendsUI.openPrivacySheet(friendsCtx()); break;
+    case 'fr-friend-privacy': FriendsUI.openPrivacySheet(friendsCtx(), el.dataset.id || arg); break;
+    case 'fr-card': FriendsUI.openFriendCardSheet(el.dataset.fid, el.dataset.i, friendsCtx()); break;
+    case 'fr-retry': FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx())); break;
+    case 'fr-remove': {
+      const fid = el.dataset.id || arg;
+      const f = FriendsNet.getFriend(fid);
+      if (f && await confirmDialog(`${f.name || 'Diesen Freund'} wirklich entfernen? Danach teilt ihr nichts mehr miteinander.`, { ok: 'Entfernen', danger: true })) {
+        await FriendsNet.removeFriend(fid);
+        location.hash = '#/freunde';
+        toast('Freund entfernt');
+      }
+      break;
+    }
+    case 'fr-delete-all':
+      if (await confirmDialog('Alle verschlüsselten Freunde-Daten auf dem Server und deine Freundesliste löschen? Deine eigene Kartensammlung bleibt komplett erhalten.', { ok: 'Server-Daten löschen', danger: true })) {
+        await FriendsNet.deleteAll();
+        render();
+        toast('Freunde-Daten gelöscht');
+      }
+      break;
+
     case 'export': exportData(); break;
     case 'import': importInput.click(); break;
     case 'wipe':
@@ -3765,9 +3842,30 @@ async function start() {
   DB.askPersist();
   bindCharts();
   Games.refreshFx().then(() => { if (cards.some((c) => c.price?.currency === 'USD')) render(); });
-  if (location.hash === '#/scan') location.replace('#/');
+  FriendsNet.onUpdate((info) => {
+    if (info?.joined) toast(`${info.joined} ist jetzt mit dir verbunden`);
+    const p = parseRoute().page;
+    if (p === 'freunde' || p === 'freund' || p === 'einstellungen') render();
+  });
+  const urlParams = new URLSearchParams(location.search);
+  const inviteCode = urlParams.get('c') || (parseRoute().page === 'einladung' ? parseRoute().arg : '');
+  if (inviteCode) {
+    if (urlParams.has('c')) {
+      urlParams.delete('c');
+      const qs = urlParams.toString();
+      history.replaceState(null, '', `${location.pathname}${qs ? `?${qs}` : ''}#/freunde`);
+    } else {
+      location.replace('#/freunde');
+    }
+    setTimeout(() => FriendsUI.openAcceptSheet(friendsCtx(), inviteCode), 250);
+  } else if (location.hash === '#/scan') {
+    location.replace('#/');
+  }
   render();
   hideSplash();
+  if (FriendsNet.hasFriends()) {
+    FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
+  }
   // Beim ersten Öffnen: Einführung, zum Schluss der Gemini-Schlüssel
   if (!welcomed() && (!cards.length || !AI.hasKey())) setTimeout(() => showWelcome({ onDone: () => render() }), 450);
   warmImages();

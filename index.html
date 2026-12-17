@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://generativelanguage.googleapis.com https://api.tcgdex.net https://optcgapi.com https://db.ygoprodeck.com https://api.frankfurter.dev; object-src 'none'; base-uri 'self'; form-action 'self'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self' https://generativelanguage.googleapis.com https://api.tcgdex.net https://optcgapi.com https://db.ygoprodeck.com https://api.frankfurter.dev https://*.googleapis.com https://*.firebaseio.com wss://*.firebaseio.com; worker-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self'">
   <title>Cultor TCG</title>
   <meta name="description" content="Pokémon-, One-Piece- und Yu-Gi-Oh!-Karten scannen, Preise sehen und die Sammlung verwalten">
   <meta name="theme-color" content="#F5F3EE" media="(prefers-color-scheme: light)">
@@ -45,7 +45,11 @@
   <link rel="modulepreload" href="js/ai.js">
   <link rel="modulepreload" href="js/backup.js">
   <link rel="modulepreload" href="js/charts.js">
+  <link rel="modulepreload" href="js/crypto.js">
   <link rel="modulepreload" href="js/db.js">
+  <link rel="modulepreload" href="js/firebase-config.js">
+  <link rel="modulepreload" href="js/friends-net.js">
+  <link rel="modulepreload" href="js/friends-ui.js">
   <link rel="modulepreload" href="js/games.js">
   <link rel="modulepreload" href="js/sealed.js">
   <link rel="modulepreload" href="js/icons.js">
