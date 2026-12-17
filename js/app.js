@@ -13,7 +13,7 @@ import { showWelcome, welcomed } from './welcome.js';
 import * as FriendsNet from './friends-net.js';
 import * as FriendsUI from './friends-ui.js';
 
-export const APP_VERSION = '2.7.2';
+export const APP_VERSION = '2.7.3';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');

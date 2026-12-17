@@ -340,19 +340,13 @@ export const getError = () => lastError;
 async function ensureBase() {
   if (base) return base;
   F = await import('./vendor/firebase.mjs');
-  const existing = F.getApps().find((a) => a.name === 'kartenpate');
-  const app = existing || F.initializeApp(FIREBASE, 'kartenpate');
-  let auth;
-  try {
-    auth = F.initializeAuth(app, { persistence: [F.indexedDBLocalPersistence, F.browserLocalPersistence] });
-  } catch {
-    auth = F.getAuth(app);
-  }
+  const app = F.initializeApp(FIREBASE, 'kartenpate');
+  const auth = F.initializeAuth(app, { persistence: [F.indexedDBLocalPersistence, F.browserLocalPersistence] });
   let fs;
   try {
     fs = F.initializeFirestore(app, { localCache: F.persistentLocalCache() });
   } catch {
-    fs = F.getFirestore(app);
+    fs = F.initializeFirestore(app, { localCache: F.memoryLocalCache() });
   }
   base = { app, auth, fs };
   return base;
