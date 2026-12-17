@@ -1296,6 +1296,11 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
   font-size: 13.5px; font-weight: 700; padding: 5px 11px; border-radius: 999px;
   background: var(--paper); color: var(--ink-2);
 }
+.tr-verdict-btn {
+  appearance: none; border: 1px solid var(--line); cursor: pointer; font: inherit;
+  display: inline-flex; align-items: center; gap: 5px; font-size: 13.5px; font-weight: 700; color: var(--ink);
+}
+.tr-verdict-btn svg { width: 14px; height: 14px; }
 .verdict-fair .tr-verdict, .verdict-up .tr-verdict { background: color-mix(in srgb, var(--up) 15%, var(--surface)); color: var(--up); }
 .verdict-down .tr-verdict { background: color-mix(in srgb, var(--down) 15%, var(--surface)); color: var(--down); }
 

@@ -15,7 +15,7 @@ import * as FriendsUI from './friends-ui.js';
 import * as Trade from './trade.js';
 import * as Sales from './sales.js';
 
-export const APP_VERSION = '2.9.1';
+export const APP_VERSION = '2.9.2';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');

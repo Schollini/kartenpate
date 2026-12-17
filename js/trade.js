@@ -304,7 +304,9 @@ export function viewTrade(partnerArg, ctx) {
         <div class="tr-col right"><small>Ich bekomme</small><b>${esc(ctx.fmtMoney(c.netGet))}</b>${c.getCash > 0 ? `<span>inkl. ${esc(ctx.fmtMoney(c.getCash))} bar</span>` : ''}</div>
       </div>
       <div class="tr-verdict-row">
-        <span class="tr-verdict">${esc(verdictLabel)}</span>
+        ${c.verdict === 'empty'
+          ? `<button class="tr-verdict tr-verdict-btn" type="button" data-act="tr-add-own">${icon.plus}Karten hinzufügen</button>`
+          : `<span class="tr-verdict">${esc(verdictLabel)}</span>`}
         <button class="link-btn" type="button" data-act="tr-cash">${c.giveCash > 0 || c.getCash > 0 ? 'Bar-Ausgleich ändern' : '+ Bar-Ausgleich'}</button>
       </div>
     </div>
