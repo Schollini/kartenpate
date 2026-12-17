@@ -7,6 +7,25 @@ import * as FriendsNet from './friends-net.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+export const PRIVACY_PRESETS = {
+  trade: {
+    label: 'Nur Tauschen',
+    patch: { sharing: true, showcase: false, dups: true, wishes: true, sealed: false, collection: false, sets: false, prices: false, condition: true, showQty: true, stats: false },
+  },
+  friends: {
+    label: 'Freunde',
+    patch: { sharing: true, showcase: true, dups: true, wishes: true, sealed: false, collection: false, sets: false, prices: false, condition: true, showQty: true, stats: false },
+  },
+  all: {
+    label: 'Alles',
+    patch: { sharing: true, showcase: true, dups: true, wishes: true, sealed: true, collection: true, sets: true, prices: true, condition: true, showQty: true, stats: true },
+  },
+  none: {
+    label: 'Nichts',
+    patch: { sharing: false },
+  },
+};
+
 // ---------- Reine Hilfsfunktionen (auch in Node testbar)
 
 export function cardIdentityKey(c) {
@@ -23,7 +42,7 @@ export function cardIdentityKey(c) {
 
 // Kopiert ausschließlich ungefährliche Anzeige-Felder.
 // Einkaufspreise, Gewinn, Zielpreise, private Notizen, KI-Daten und lokale Fototexte werden NIE kopiert.
-export function packCard(c, { includePrice = false, extra = null } = {}) {
+export function packCard(c, { includePrice = false, includeCondition = true, extra = null } = {}) {
   if (!c) return null;
   const out = {
     game: c.game || 'pokemon',
@@ -36,7 +55,7 @@ export function packCard(c, { includePrice = false, extra = null } = {}) {
     setName: String(c.setName || '').slice(0, 120),
     localId: String(c.localId || '').slice(0, 40),
     rarity: String(c.rarity || '').slice(0, 60),
-    condition: String(c.condition || '').slice(0, 30),
+    condition: includeCondition ? String(c.condition || '').slice(0, 30) : '',
     sealedType: String(c.sealedType || '').slice(0, 30),
     image: FriendsNet.safeHttpUrl(c.image),
     imageSmall: FriendsNet.safeHttpUrl(c.imageSmall),
@@ -52,12 +71,15 @@ export function packCard(c, { includePrice = false, extra = null } = {}) {
   return out;
 }
 
-export function buildSnapshotFor(friend, ctx) {
-  const p = FriendsNet.effectivePrivacy(friend);
+export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
+  const p = overridePrivacy
+    ? FriendsNet.normalizePrivacy(overridePrivacy, FriendsNet.getGlobalPrivacy())
+    : FriendsNet.effectivePrivacy(friend);
   const qtyOf = ctx.qtyOf || ((c) => Math.max(1, Math.round(Number(c?.qty) || 1)));
   const gameOf = ctx.gameOf || Games.gameOf;
+  const eurValue = ctx.value || ((c) => (c?.ownValue > 0 ? c.ownValue : c?.price?.value ? Games.toEur(c.price.value, c.price.currency) : null));
   const prof = ctx.profile || {};
-  const name = String(prof.name || '').trim().slice(0, 60);
+  const name = String(p.displayName || prof.name || '').trim().slice(0, 60);
   const avatar = p.avatar ? FriendsNet.safeDataImg(prof.avatar) : '';
 
   if (!p.sharing) {
@@ -70,8 +92,20 @@ export function buildSnapshotFor(friend, ctx) {
       dups: [],
       albums: [],
       wishes: [],
+      sealed: [],
+      collection: [],
+      sets: [],
     };
   }
+
+  const allowedGames = new Set(Array.isArray(p.games) ? p.games : []);
+  const cap = Number.isFinite(p.maxPrice) && p.maxPrice > 0 ? p.maxPrice : 0;
+  const withinCap = (c) => {
+    if (!cap) return true;
+    const v = eurValue(c);
+    return v == null || v <= cap;
+  };
+  const packOpts = { includePrice: p.prices, includeCondition: p.condition };
 
   const cards = Array.isArray(ctx.cards) ? ctx.cards : [];
   const albums = Array.isArray(ctx.albums) ? ctx.albums : [];
@@ -80,38 +114,78 @@ export function buildSnapshotFor(friend, ctx) {
 
   const profileOut = { name, avatar };
   if (p.stats) {
-    const onlyCards = cards.filter((c) => c.kind !== 'sealed');
+    const visibleCards = cards.filter((c) => allowedGames.has(gameOf(c)) && withinCap(c));
+    const onlyCards = visibleCards.filter((c) => c.kind !== 'sealed');
     profileOut.cardCount = onlyCards.reduce((n, c) => n + qtyOf(c), 0);
-    profileOut.setCount = new Set(cards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':'))).size;
+    profileOut.setCount = new Set(visibleCards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':'))).size;
   }
 
   const showcase = {};
   if (p.showcase && typeof ctx.showcaseIds === 'function') {
     for (const g of Games.GAMES) {
-      const list = (ctx.showcaseIds(g.id) || []).map((id) => byId.get(id)).filter(Boolean).slice(0, 10)
-        .map((c) => packCard(c, { includePrice: p.prices }));
+      if (!allowedGames.has(g.id)) continue;
+      const list = (ctx.showcaseIds(g.id) || []).map((id) => byId.get(id))
+        .filter((c) => c && allowedGames.has(gameOf(c)) && withinCap(c))
+        .slice(0, 10)
+        .map((c) => packCard(c, packOpts));
       if (list.length) showcase[g.id] = list;
     }
   }
 
   const dups = p.dups
-    ? cards.filter((c) => qtyOf(c) > 1).slice(0, 500)
-      .map((c) => packCard(c, { includePrice: p.prices, extra: { tradeQty: qtyOf(c) - 1 } }))
+    ? cards.filter((c) => qtyOf(c) > 1 && allowedGames.has(gameOf(c)) && withinCap(c))
+      .slice(0, 500)
+      .map((c) => packCard(c, { ...packOpts, extra: p.showQty ? { tradeQty: qtyOf(c) - 1 } : null }))
     : [];
 
   const allowAlbums = new Set(p.albumIds || []);
   const sharedAlbums = [];
   for (const a of albums) {
-    if (!a?.id || !allowAlbums.has(a.id)) continue;
-    const items = (a.cardIds || []).map((id) => byId.get(id)).filter(Boolean).slice(0, 500)
-      .map((c) => packCard(c, { includePrice: p.prices }));
-    sharedAlbums.push({ id: String(a.id), name: String(a.name || 'Album').slice(0, 80), game: a.game || 'pokemon', cards: items });
+    const ag = a?.game || 'pokemon';
+    if (!a?.id || !allowAlbums.has(a.id) || !allowedGames.has(ag)) continue;
+    const items = (a.cardIds || []).map((id) => byId.get(id))
+      .filter((c) => c && allowedGames.has(gameOf(c)) && withinCap(c))
+      .slice(0, 500)
+      .map((c) => packCard(c, packOpts));
+    sharedAlbums.push({ id: String(a.id), name: String(a.name || 'Album').slice(0, 80), game: ag, cards: items });
     if (sharedAlbums.length >= 30) break;
   }
 
   const sharedWishes = p.wishes
-    ? wishes.slice(0, 300).map((w) => packCard(w, { includePrice: p.prices }))
+    ? wishes.filter((w) => allowedGames.has(gameOf(w))).slice(0, 300).map((w) => packCard(w, packOpts))
     : [];
+
+  const sharedSealed = p.sealed
+    ? cards.filter((c) => c.kind === 'sealed' && allowedGames.has(gameOf(c)) && withinCap(c))
+      .slice(0, 300)
+      .map((c) => packCard(c, { ...packOpts, extra: p.showQty && qtyOf(c) > 1 ? { tradeQty: qtyOf(c) } : null }))
+    : [];
+
+  const sharedCollection = p.collection
+    ? cards.filter((c) => c.kind !== 'sealed' && allowedGames.has(gameOf(c)) && withinCap(c))
+      .slice(0, 600)
+      .map((c) => packCard(c, { ...packOpts, extra: p.showQty && qtyOf(c) > 1 ? { tradeQty: qtyOf(c) } : null }))
+    : [];
+
+  const sharedSets = [];
+  if (p.sets) {
+    const setMap = new Map();
+    for (const c of cards) {
+      if (c.kind === 'sealed' || !withinCap(c)) continue;
+      const g = gameOf(c);
+      if (!allowedGames.has(g)) continue;
+      const sid = c.setId || c.setName;
+      if (!sid) continue;
+      const key = `${g}:${sid}`;
+      if (!setMap.has(key)) setMap.set(key, { game: g, id: c.setId || '', name: c.setName || c.setId, total: Number(c.setTotal) || 0, seen: new Set() });
+      const entry = setMap.get(key);
+      if (c.setTotal > entry.total) entry.total = c.setTotal;
+      entry.seen.add(c.tcgId || c.code || c.name || c.id);
+    }
+    for (const e of [...setMap.values()].sort((a, b) => b.seen.size - a.seen.size).slice(0, 200)) {
+      sharedSets.push({ game: e.game, id: e.id, name: e.name, owned: e.seen.size, total: e.total });
+    }
+  }
 
   return {
     v: 1,
@@ -122,6 +196,9 @@ export function buildSnapshotFor(friend, ctx) {
     dups,
     albums: sharedAlbums,
     wishes: sharedWishes,
+    sealed: sharedSealed,
+    collection: sharedCollection,
+    sets: sharedSets,
   };
 }
 
@@ -167,13 +244,20 @@ export function computeMatches(friendSnap, ownCards, ownWishes, qtyOf = (c) => M
 export function privacySummary(priv, ownAlbums = []) {
   if (!priv?.sharing) return ['Pausiert – du teilst gerade nichts'];
   const parts = [];
+  if (Array.isArray(priv.games) && priv.games.length < Games.GAMES.length) {
+    parts.push(priv.games.length ? priv.games.map((id) => Games.gameName(id)).join(', ') : 'Kein Spiel');
+  }
   if (priv.showcase) parts.push('Vitrine');
   if (priv.dups) parts.push('Doppelte');
   const validAlbums = (priv.albumIds || []).filter((id) => ownAlbums.some((a) => a.id === id));
   if (validAlbums.length) parts.push(validAlbums.length === 1 ? '1 Album' : `${validAlbums.length} Alben`);
   if (priv.wishes) parts.push('Wunschliste');
+  if (priv.sealed) parts.push('Sealed');
+  if (priv.collection) parts.push('Sammlung');
+  if (priv.sets) parts.push('Sets');
   if (priv.prices) parts.push('Marktpreise');
-  if (priv.stats) parts.push('Karten-Anzahl');
+  if (priv.maxPrice > 0) parts.push(`Bis ${priv.maxPrice} €`);
+  if (priv.stats) parts.push('Anzahl');
   return parts.length ? parts : ['Nur Name/Profilbild'];
 }
 
@@ -220,10 +304,11 @@ export function viewFriends(ctx) {
   const cardsHtml = list.length
     ? `<div class="fr-list">${list.map((f) => {
       const snap = f.snap;
-      const fname = snap?.profile?.name || f.name || 'Freund';
+      const origName = snap?.profile?.name || f.name || 'Freund';
+      const displayName = f.alias || origName;
       const avatar = snap?.profile?.avatar || '';
       const matches = computeMatches(snap, ctx.cards, ctx.wishes, ctx.qtyOf);
-      const matchCount = matches.wantFromFriend.length + matches.friendWantsFromMe.length;
+      const matchCount = f.muted ? 0 : matches.wantFromFriend.length + matches.friendWantsFromMe.length;
       const tags = [];
       if (f.status !== 'ok') {
         tags.push(f.lost ? 'Verbindung unterbrochen' : 'Wartet auf Bestätigung');
@@ -234,15 +319,17 @@ export function viewFriends(ctx) {
         if (scCount) tags.push('Vitrine');
         if (snap.dups?.length) tags.push(`${snap.dups.length} Doppelte`);
         if (snap.albums?.length) tags.push(snap.albums.length === 1 ? snap.albums[0].name : `${snap.albums.length} Alben`);
+        if (snap.sealed?.length) tags.push(`${snap.sealed.length} Sealed`);
+        if (snap.collection?.length) tags.push(`${snap.collection.length} Karten`);
         if (snap.wishes?.length) tags.push(`${snap.wishes.length} gesucht`);
       } else {
         tags.push('Lädt …');
       }
-      const hasCustomPriv = Boolean(f.privacy);
+      if (f.alias && origName && f.alias !== origName) tags.unshift(`(${origName})`);
       return `<a class="fr-row" href="#/freund/${encodeURIComponent(f.id)}">
-        ${avatarHtml(fname, avatar)}
+        ${avatarHtml(displayName, avatar)}
         <span class="fr-info">
-          <b>${esc(fname)}${hasCustomPriv ? ` <span class="fr-priv-dot" title="Eigene Privatsphäre-Regeln">${icon.lock}</span>` : ''}</b>
+          <b>${esc(displayName)}${f.privacy ? ` <span class="fr-priv-dot" title="Eigene Privatsphäre-Regeln">${icon.lock}</span>` : ''}</b>
           <span class="fr-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</span>
           ${matchCount ? `<span class="fr-match-pill">${matchCount} Tausch-Treffer</span>` : ''}
         </span>
@@ -252,7 +339,7 @@ export function viewFriends(ctx) {
     : `<div class="empty fr-empty">
         <div class="fr-empty-ic">${icon.users}</div>
         <h2>Mit Freunden tauschen &amp; stöbern</h2>
-        <p>Kein Konto nötig, Ende-zu-Ende-verschlüsselt. Du bestimmst genau, ob Vitrine, Doppelte, einzelne Alben oder die Wunschliste sichtbar sind – Einkaufspreise, Gewinn und Gesamtwert bleiben immer privat.</p>
+        <p>Kein Konto nötig, Ende-zu-Ende-verschlüsselt. Du bestimmst pro Spiel, pro Bereich und auf Wunsch für jeden Freund einzeln, was sichtbar ist – Einkaufspreise, Gewinn und Gesamtwert bleiben immer privat.</p>
       </div>`;
 
   return `
@@ -269,7 +356,7 @@ export function viewFriends(ctx) {
       <button class="btn outline" type="button" data-act="fr-accept">${icon.plus}Code eingeben</button>
     </div>
     <button class="fr-priv-bar${priv.sharing ? '' : ' off'}" type="button" data-act="fr-privacy">
-      <span class="fr-pb-head">${icon.lock}<b>${priv.sharing ? 'Du teilst:' : 'Teilen pausiert'}</b><span>Ändern</span></span>
+      <span class="fr-pb-head">${icon.lock}<b>${priv.sharing ? 'Du teilst:' : 'Teilen pausiert'}</b><span>Anpassen</span></span>
       <span class="fr-pb-list">${esc(summary.join(' · '))}</span>
     </button>
     ${cardsHtml}`;
@@ -282,8 +369,9 @@ export function viewFriendDetail(id, ctx) {
       <div class="empty"><h2>Freund nicht gefunden</h2><p>Die Verbindung wurde entfernt.</p><a class="btn outline" href="#/freunde">Zurück</a></div>`;
   }
   const snap = f.snap;
-  const fname = snap?.profile?.name || f.name || 'Freund';
-  if (typeof document !== 'undefined') document.title = `${fname} · Freunde · Cultor TCG`;
+  const origName = snap?.profile?.name || f.name || 'Freund';
+  const displayName = f.alias || origName;
+  if (typeof document !== 'undefined') document.title = `${displayName} · Freunde · Cultor TCG`;
 
   const list = [];
   renderedCards.set(f.id, list);
@@ -303,11 +391,11 @@ export function viewFriendDetail(id, ctx) {
   } else if (!snap) {
     body = '<div class="empty"><p>Der verschlüsselte Stand wird noch geladen …</p></div>';
   } else if (snap.sharing === false) {
-    body = `<div class="empty"><p>${esc(fname)} hat das Teilen gerade pausiert.</p></div>`;
+    body = `<div class="empty"><p>${esc(displayName)} hat das Teilen gerade pausiert.</p></div>`;
   } else {
     const sections = [];
 
-    if (matches.wantFromFriend.length || matches.friendWantsFromMe.length) {
+    if (!f.muted && (matches.wantFromFriend.length || matches.friendWantsFromMe.length)) {
       sections.push(`<section class="fr-match-box">
         <h2>${icon.sparkle}Tausch-Treffer</h2>
         ${matches.wantFromFriend.length ? `<div class="fr-match-sub"><b>Auf deiner Wunschliste (${matches.wantFromFriend.length})</b>
@@ -315,7 +403,7 @@ export function viewFriendDetail(id, ctx) {
             const i = pushCard(card);
             return `<button class="fr-mchip" type="button" data-act="fr-card" data-fid="${esc(f.id)}" data-i="${i}">${esc(card.name)}</button>`;
           }).join('')}</div></div>` : ''}
-        ${matches.friendWantsFromMe.length ? `<div class="fr-match-sub"><b>${esc(fname)} sucht von deinen Doppelten (${matches.friendWantsFromMe.length})</b>
+        ${matches.friendWantsFromMe.length ? `<div class="fr-match-sub"><b>${esc(displayName)} sucht von deinen Doppelten (${matches.friendWantsFromMe.length})</b>
           <div class="fr-match-chips">${matches.friendWantsFromMe.map(({ ownCard }) => `<a class="fr-mchip own" href="#/karte/${esc(ownCard.id)}">${esc(ownCard.name)}</a>`).join('')}</div></div>` : ''}
       </section>`);
     }
@@ -332,7 +420,7 @@ export function viewFriendDetail(id, ctx) {
     if (snap.dups?.length) {
       sections.push(`<section class="fr-sec">
         <h2 class="sub-title">Doppelte zum Tauschen <span class="count">${snap.dups.length}</span></h2>
-        <div class="card-grid fr-grid">${snap.dups.map((c) => friendCardTile(f.id, pushCard(c), c, ctx, `×${c.tradeQty || 1}`)).join('')}</div>
+        <div class="card-grid fr-grid">${snap.dups.map((c) => friendCardTile(f.id, pushCard(c), c, ctx, c.tradeQty ? `×${c.tradeQty}` : 'Tausch')).join('')}</div>
       </section>`);
     }
 
@@ -341,6 +429,31 @@ export function viewFriendDetail(id, ctx) {
         <h2 class="sub-title">${ctx.gameBadge(a.game, 'sm')}<span>Album · ${esc(a.name)}</span> <span class="count">${a.cards.length}</span></h2>
         ${a.cards.length ? `<div class="card-grid fr-grid">${a.cards.map((c) => friendCardTile(f.id, pushCard(c), c, ctx)).join('')}</div>`
           : '<p class="muted small">Dieses Album ist leer.</p>'}
+      </section>`);
+    }
+
+    if (snap.sealed?.length) {
+      sections.push(`<section class="fr-sec">
+        <h2 class="sub-title">Sealed-Produkte <span class="count">${snap.sealed.length}</span></h2>
+        <div class="card-grid fr-grid">${snap.sealed.map((c) => friendCardTile(f.id, pushCard(c), c, ctx, c.tradeQty > 1 ? `×${c.tradeQty}` : '')).join('')}</div>
+      </section>`);
+    }
+
+    if (snap.sets?.length) {
+      sections.push(`<section class="fr-sec">
+        <h2 class="sub-title">Set-Fortschritte <span class="count">${snap.sets.length}</span></h2>
+        <div class="fr-sets-list">${snap.sets.map((s) => `<div class="fr-set-row">
+          ${ctx.gameBadge(s.game, 'sm')}
+          <span class="fr-set-name">${esc(s.name)}</span>
+          <span class="fr-set-val">${s.total > 0 ? `${s.owned} / ${s.total}` : `${s.owned} Karten`}</span>
+        </div>`).join('')}</div>
+      </section>`);
+    }
+
+    if (snap.collection?.length) {
+      sections.push(`<section class="fr-sec">
+        <h2 class="sub-title">Sammlung <span class="count">${snap.collection.length}</span></h2>
+        <div class="card-grid fr-grid">${snap.collection.map((c) => friendCardTile(f.id, pushCard(c), c, ctx, c.tradeQty > 1 ? `×${c.tradeQty}` : '')).join('')}</div>
       </section>`);
     }
 
@@ -353,10 +466,11 @@ export function viewFriendDetail(id, ctx) {
 
     body = sections.length
       ? sections.join('')
-      : `<div class="empty"><p>${esc(fname)} teilt aktuell noch keine Bereiche mit dir.</p></div>`;
+      : `<div class="empty"><p>${esc(displayName)} teilt aktuell noch keine Bereiche mit dir.</p></div>`;
   }
 
   const statBits = [];
+  if (f.alias && origName && f.alias !== origName) statBits.push(origName);
   if (snap?.profile?.cardCount != null) statBits.push(`${snap.profile.cardCount} Karten`);
   if (snap?.profile?.setCount != null) statBits.push(`${snap.profile.setCount} Sets`);
 
@@ -364,16 +478,17 @@ export function viewFriendDetail(id, ctx) {
     <div class="top-bar">
       <a class="glass-btn" href="#/freunde" aria-label="Zurück">${icon.back}</a>
       <div class="top-actions">
-        <button class="fr-priv-btn" type="button" data-act="fr-friend-privacy" data-id="${esc(f.id)}">${icon.lock}<span>Privatsphäre</span></button>
+        <button class="fr-priv-btn" type="button" data-act="fr-friend-privacy" data-id="${esc(f.id)}">${icon.lock}<span>Einstellungen</span></button>
         <button class="glass-btn danger" type="button" data-act="fr-remove" data-id="${esc(f.id)}" aria-label="Freund entfernen">${icon.trash}</button>
       </div>
     </div>
     <div class="profile-head fr-head">
-      ${avatarHtml(fname, snap?.profile?.avatar || '', true)}
-      <h1>${esc(fname)}</h1>
+      ${avatarHtml(displayName, snap?.profile?.avatar || '', true)}
+      <h1>${esc(displayName)}</h1>
       ${statBits.length ? `<p>${esc(statBits.join(' · '))}</p>` : ''}
-      ${f.privacy ? '<p class="fr-custom-note">Eigene Privatsphäre-Einstellungen für diesen Freund aktiv</p>' : ''}
+      ${f.privacy ? '<p class="fr-custom-note">Eigene Privatsphäre-Regeln aktiv</p>' : ''}
     </div>
+    ${f.note ? `<div class="fr-note-box"><b>Private Notiz:</b> ${esc(f.note)}</div>` : ''}
     ${body}`;
 }
 
@@ -466,6 +581,14 @@ export function openPrivacySheet(ctx, friendId = null) {
   const hasCustom = isFriend ? Boolean(f.privacy) : true;
   const cur = isFriend ? FriendsNet.effectivePrivacy(f) : g;
   const albums = Array.isArray(ctx.albums) ? ctx.albums : [];
+  const capOptions = [
+    [0, 'Keine Grenze'],
+    [10, 'Ab 10 € verstecken'],
+    [25, 'Ab 25 € verstecken'],
+    [50, 'Ab 50 € verstecken'],
+    [100, 'Ab 100 € verstecken'],
+    [250, 'Ab 250 € verstecken'],
+  ];
 
   const switchRow = (name, title, desc, checked) => `
     <label class="fr-switch">
@@ -473,7 +596,9 @@ export function openPrivacySheet(ctx, friendId = null) {
       <input type="checkbox" name="${esc(name)}" ${checked ? 'checked' : ''}>
     </label>`;
 
+  const gameSet = new Set(cur.games || []);
   const selectedSet = new Set(cur.albumIds || []);
+
   const albumRows = albums.length
     ? `<div class="fr-priv-sub">Einzelne Alben freigeben</div>
        <div class="fr-priv-group">${albums.map((a) => `
@@ -481,54 +606,171 @@ export function openPrivacySheet(ctx, friendId = null) {
            <span class="fr-sw-t"><b>${esc(a.name)}</b><span>${esc(Games.gameName(a.game || 'pokemon'))}</span></span>
            <input type="checkbox" name="album" value="${esc(a.id)}" ${selectedSet.has(a.id) ? 'checked' : ''}>
          </label>`).join('')}</div>`
-    : '<p class="muted small">Du hast noch keine Alben angelegt (z. B. „Tauschordner“).</p>';
+    : '<p class="muted small" style="margin:8px 0">Du hast noch keine Alben angelegt (z. B. „Tauschordner“).</p>';
 
   ctx.openSheet(`
-    <h2 class="sheet-title">${isFriend ? `Privatsphäre · ${esc(f.name || 'Freund')}` : 'Privatsphäre'}</h2>
+    <h2 class="sheet-title">${isFriend ? esc(f.alias || f.name || 'Freund') : 'Privatsphäre'}</h2>
     <p class="sheet-sub">${isFriend
-      ? 'Lege fest, was speziell dieser Freund sehen darf.'
+      ? 'Persönliche Freundes-Infos (nur bei dir) und eigene Freigabe-Regeln.'
       : 'Gilt als Standard für alle Freunde. Du kannst jeden einzelnen zusätzlich anpassen.'}</p>
-    <div class="fr-never">${icon.lock}<span><b>Immer geheim:</b> Einkaufspreise, Gewinn, Gesamtwert, Zielpreise und private Notizen werden nie gesendet.</span></div>
-    ${isFriend ? `<div class="fr-priv-group">${switchRow('custom', 'Eigene Einstellungen für diesen Freund', 'Aus = Standard-Einstellungen verwenden', hasCustom)}</div>` : ''}
+    <div class="fr-never">${icon.lock}<span><b>Immer geheim:</b> Einkaufspreise, Gewinn, Gesamtwert, Zielpreise, private Notizen und eigene Fotos verlassen nie dein Gerät.</span></div>
+
+    ${isFriend ? `
+      <div class="fr-priv-sub">Nur lokal für diesen Freund</div>
+      <div class="fr-local-box">
+        <label class="field"><span>Spitzname (sieht nur du)</span>
+          <input name="alias" value="${esc(f.alias || '')}" placeholder="${esc(f.name || 'Name')}" maxlength="40"></label>
+        <label class="field"><span>Private Notiz</span>
+          <input name="note" value="${esc(f.note || '')}" placeholder="z. B. Tauschpartner vom Laden" maxlength="200"></label>
+        <div class="fr-priv-group">${switchRow('showMatches', 'Tausch-Treffer anzeigen', 'Ausblendbar, falls dich Treffer hier nicht interessieren', !f.muted)}</div>
+      </div>
+      <div class="fr-priv-sub">Freigabe für ${esc(f.alias || f.name || 'diesen Freund')}</div>
+      <div class="fr-priv-group">${switchRow('custom', 'Eigene Regeln statt Standard', 'Aus = deine Standard-Privatsphäre gilt', hasCustom)}</div>
+    ` : ''}
+
     <div data-fields ${isFriend && !hasCustom ? 'hidden' : ''}>
+      <div class="fr-priv-sub">Schnellwahl</div>
+      <div class="fr-presets">
+        ${Object.entries(PRIVACY_PRESETS).map(([k, pr]) => `<button class="fr-preset" type="button" data-preset="${k}">${esc(pr.label)}</button>`).join('')}
+      </div>
+
+      <div class="fr-priv-sub">Profil &amp; Spiele</div>
       <div class="fr-priv-group">
-        ${switchRow('sharing', 'Teilen aktiv', 'Aus pausiert sofort alles für diesen Stand', cur.sharing)}
+        ${switchRow('sharing', 'Teilen aktiv', 'Aus pausiert sofort alle Freigaben', cur.sharing)}
         ${switchRow('avatar', 'Profilbild zeigen', 'Dein Name wird immer angezeigt', cur.avatar)}
+        ${switchRow('stats', 'Karten- & Set-Anzahl zeigen', 'Zähler ohne Geldwert', cur.stats)}
+      </div>
+      ${!isFriend ? `<label class="field" style="margin-top:8px"><span>Anzeigename für Freunde (optional)</span>
+        <input name="displayName" value="${esc(cur.displayName || '')}" placeholder="${esc(ctx.profile?.name || 'Dein Profilname')}" maxlength="40"></label>` : ''}
+
+      <div class="fr-priv-sub">Welche Spiele freigeben</div>
+      <div class="fr-priv-group">
+        ${Games.GAMES.map((gm) => switchRow(`game_${gm.id}`, gm.name, '', gameSet.has(gm.id))).join('')}
+      </div>
+
+      <div class="fr-priv-sub">Bereiche teilen</div>
+      <div class="fr-priv-group">
         ${switchRow('showcase', 'Vitrine teilen', 'Deine Lieblingskarten je Spiel', cur.showcase)}
-        ${switchRow('dups', 'Doppelte zum Tauschen', 'Nur Karten mit Anzahl ab ×2', cur.dups)}
+        ${switchRow('dups', 'Doppelte zum Tauschen', 'Nur Karten ab Anzahl ×2', cur.dups)}
         ${switchRow('wishes', 'Wunschliste teilen', 'Ohne deine Zielpreise', cur.wishes)}
-        ${switchRow('prices', 'Marktpreise einblenden', 'Standardmäßig aus', cur.prices)}
-        ${switchRow('stats', 'Karten- & Set-Anzahl zeigen', 'Zähler oben im Profil, ohne Geldwert', cur.stats)}
+        ${switchRow('sealed', 'Sealed-Produkte teilen', 'Display, ETB, Booster usw.', cur.sealed)}
+        ${switchRow('sets', 'Set-Fortschritte teilen', 'Wie viele Karten du je Set hast', cur.sets)}
+        ${switchRow('collection', 'Ganze Sammlung teilen', 'Alle Einzelkarten der erlaubten Spiele', cur.collection)}
       </div>
       ${albumRows}
+
+      <div class="fr-priv-sub">Details &amp; Preisgrenze</div>
+      <div class="fr-priv-group">
+        ${switchRow('prices', 'Marktpreise einblenden', 'Standardmäßig aus', cur.prices)}
+        ${switchRow('condition', 'Kartenzustand zeigen', 'NM, EX, GD usw.', cur.condition)}
+        ${switchRow('showQty', 'Genaue Stückzahl zeigen', 'Aus = nur „Tauschbar“ statt ×3', cur.showQty)}
+      </div>
+      <label class="field" style="margin-top:8px"><span>Teure Karten verstecken</span>
+        <select name="maxPrice">${capOptions.map(([v, label]) => `<option value="${v}" ${Number(cur.maxPrice || 0) === v ? 'selected' : ''}>${esc(label)}</option>`).join('')}</select>
+      </label>
     </div>
+
+    <div class="fr-preview-bar" data-preview></div>
+
+    ${!isFriend && FriendsNet.hasFriends() ? `
+      <div class="fr-priv-group" style="margin-top:4px">
+        <button class="set-row" type="button" data-revoke><span class="k">${icon.close}Offene Einladungen sperren</span><span class="v">Widerrufen</span></button>
+      </div>
+    ` : ''}
+
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>`, (form) => {
     const customBox = form.querySelector('[name="custom"]');
     const fieldsBox = form.querySelector('[data-fields]');
-    if (customBox && fieldsBox) {
-      customBox.addEventListener('change', () => { fieldsBox.hidden = !customBox.checked; });
-    }
+    const previewEl = form.querySelector('[data-preview]');
+
+    const readFormPrivacy = () => {
+      if (isFriend && customBox && !customBox.checked) return g;
+      return FriendsNet.normalizePrivacy({
+        sharing: form.sharing.checked,
+        displayName: !isFriend && form.displayName ? form.displayName.value : cur.displayName,
+        avatar: form.avatar.checked,
+        games: Games.GAMES.map((gm) => gm.id).filter((id) => form[`game_${id}`]?.checked),
+        showcase: form.showcase.checked,
+        dups: form.dups.checked,
+        wishes: form.wishes.checked,
+        sealed: form.sealed.checked,
+        sets: form.sets.checked,
+        collection: form.collection.checked,
+        albumIds: [...form.querySelectorAll('input[name="album"]:checked')].map((x) => x.value),
+        prices: form.prices.checked,
+        condition: form.condition.checked,
+        showQty: form.showQty.checked,
+        stats: form.stats.checked,
+        maxPrice: Number(form.maxPrice?.value || 0),
+      }, cur);
+    };
+
+    const updatePreview = () => {
+      if (fieldsBox && customBox) fieldsBox.hidden = !customBox.checked;
+      const p = readFormPrivacy();
+      if (!p.sharing) {
+        previewEl.textContent = 'Vorschau: Teilen pausiert – es wird nichts geteilt.';
+        return;
+      }
+      const snap = buildSnapshotFor(f || null, ctx, p);
+      const scN = Object.values(snap.showcase || {}).reduce((n, l) => n + l.length, 0);
+      const bits = [];
+      if (scN) bits.push(`Vitrine ${scN}`);
+      if (snap.dups.length) bits.push(`Doppelte ${snap.dups.length}`);
+      if (snap.albums.length) bits.push(`${snap.albums.length} ${snap.albums.length === 1 ? 'Album' : 'Alben'}`);
+      if (snap.wishes.length) bits.push(`Wunschliste ${snap.wishes.length}`);
+      if (snap.sealed.length) bits.push(`Sealed ${snap.sealed.length}`);
+      if (snap.sets.length) bits.push(`Sets ${snap.sets.length}`);
+      if (snap.collection.length) bits.push(`Sammlung ${snap.collection.length}`);
+      previewEl.textContent = bits.length
+        ? `Vorschau für Freunde: ${bits.join(' · ')}`
+        : 'Vorschau: Aktuell nur Name & Profilbild sichtbar.';
+    };
+
+    form.querySelectorAll('[data-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const preset = PRIVACY_PRESETS[btn.dataset.preset];
+        if (!preset) return;
+        for (const [k, val] of Object.entries(preset.patch)) {
+          if (form[k] && form[k].type === 'checkbox') form[k].checked = Boolean(val);
+        }
+        updatePreview();
+      });
+    });
+
+    form.querySelector('[data-revoke]')?.addEventListener('click', async (ev) => {
+      const b = ev.currentTarget;
+      b.disabled = true;
+      try {
+        const count = await FriendsNet.revokeInvites();
+        ctx.toast(count ? `${count} offene Einladung(en) widerrufen` : 'Keine offenen Einladungen aktiv');
+      } catch (ex) {
+        ctx.toast(ex?.message || 'Konnte Einladungen nicht widerrufen.');
+      } finally {
+        b.disabled = false;
+      }
+    });
+
+    form.addEventListener('change', updatePreview);
+    form.addEventListener('input', updatePreview);
+    updatePreview();
+
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      if (isFriend && customBox && !customBox.checked) {
-        FriendsNet.setFriendPrivacy(f.id, null);
+      if (isFriend) {
+        FriendsNet.updateFriendMeta(f.id, {
+          alias: form.alias?.value || '',
+          note: form.note?.value || '',
+          muted: form.showMatches ? !form.showMatches.checked : f.muted,
+        });
+        if (customBox && !customBox.checked) FriendsNet.setFriendPrivacy(f.id, null);
+        else FriendsNet.setFriendPrivacy(f.id, readFormPrivacy());
       } else {
-        const next = {
-          sharing: form.sharing.checked,
-          avatar: form.avatar.checked,
-          showcase: form.showcase.checked,
-          dups: form.dups.checked,
-          wishes: form.wishes.checked,
-          prices: form.prices.checked,
-          stats: form.stats.checked,
-          albumIds: [...form.querySelectorAll('input[name="album"]:checked')].map((x) => x.value),
-        };
-        if (isFriend) FriendsNet.setFriendPrivacy(f.id, next);
-        else FriendsNet.setGlobalPrivacy(next);
+        FriendsNet.setGlobalPrivacy(readFormPrivacy());
       }
       ctx.closeSheet();
       FriendsNet.schedulePublish((fr) => buildSnapshotFor(fr, ctx));
-      ctx.toast('Privatsphäre gespeichert');
+      ctx.toast('Einstellungen gespeichert');
       ctx.render();
     });
   });
@@ -548,7 +790,7 @@ export function openFriendCardSheet(fid, idx, ctx) {
       <div class="fr-cs-info">
         <h2 class="sheet-title">${esc(c.name)}</h2>
         <p class="muted small">${esc(meta.join(' · '))}</p>
-        ${c.tradeQty ? `<span class="fr-match-pill">×${c.tradeQty} zum Tauschen</span>` : ''}
+        ${c.tradeQty ? `<span class="fr-match-pill">×${c.tradeQty}</span>` : ''}
         ${c.price ? `<p class="fr-cs-price">${esc(ctx.fmtPrice(c.price.value, c.price.currency))}</p>` : ''}
       </div>
     </div>

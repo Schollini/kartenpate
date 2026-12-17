@@ -5,12 +5,16 @@ import { FIREBASE } from './firebase-config.js';
 
 const STORAGE_KEY = 'karten.social';
 const INVITE_DAYS = 7;
-const MAX_ARRAY = { showcase: 10, dups: 500, albums: 30, wishes: 300 };
+const MAX_ARRAY = { showcase: 10, dups: 500, albums: 30, wishes: 300, sealed: 300, collection: 600, sets: 200 };
 
-const GAMES_SET = new Set(['pokemon', 'onepiece', 'yugioh']);
+const GAMES_LIST = ['pokemon', 'onepiece', 'yugioh'];
+const GAMES_SET = new Set(GAMES_LIST);
 const KINDS_SET = new Set(['card', 'sealed']);
 const CURS_SET = new Set(['EUR', 'USD']);
-const PRIV_BOOL_KEYS = ['sharing', 'avatar', 'showcase', 'dups', 'wishes', 'prices', 'stats'];
+const PRIV_BOOL_KEYS = [
+  'sharing', 'avatar', 'showcase', 'dups', 'wishes',
+  'sealed', 'collection', 'sets', 'prices', 'condition', 'showQty', 'stats',
+];
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 export const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
@@ -31,13 +35,21 @@ const cleanStr = (v, max = 120) => (typeof v === 'string' ? v.trim().slice(0, ma
 export function defaultPrivacy() {
   return {
     sharing: true,
+    displayName: '',
     avatar: true,
+    games: [...GAMES_LIST],
     showcase: true,
     dups: true,
-    albumIds: [],
     wishes: true,
+    sealed: false,
+    collection: false,
+    sets: false,
+    albumIds: [],
     prices: false,
+    condition: true,
+    showQty: true,
     stats: false,
+    maxPrice: 0,
   };
 }
 
@@ -48,8 +60,13 @@ export function normalizePrivacy(raw, fallback = defaultPrivacy()) {
   for (const k of PRIV_BOOL_KEYS) {
     out[k] = typeof src[k] === 'boolean' ? src[k] : Boolean(base[k]);
   }
+  out.displayName = cleanStr(typeof src.displayName === 'string' ? src.displayName : base.displayName, 40);
+  const rawGames = Array.isArray(src.games) ? src.games : (Array.isArray(base.games) ? base.games : GAMES_LIST);
+  out.games = [...new Set(rawGames.filter((g) => typeof g === 'string' && GAMES_SET.has(g)))];
   const rawAlbums = Array.isArray(src.albumIds) ? src.albumIds : (Array.isArray(base.albumIds) ? base.albumIds : []);
   out.albumIds = [...new Set(rawAlbums.filter((id) => typeof id === 'string' && id.trim() && id.length <= 120))].slice(0, 50);
+  const mp = src.maxPrice !== undefined ? Number(src.maxPrice) : Number(base.maxPrice);
+  out.maxPrice = Number.isFinite(mp) && mp >= 0 ? Math.min(100000, Math.round(mp * 100) / 100) : 0;
   return out;
 }
 
@@ -87,6 +104,20 @@ function sanitizeCard(raw) {
   return out;
 }
 
+function sanitizeSetProgress(raw) {
+  if (!isPlainObj(raw)) return null;
+  const game = typeof raw.game === 'string' && GAMES_SET.has(raw.game) ? raw.game : '';
+  const name = cleanStr(raw.name, 100);
+  if (!game || !name) return null;
+  return {
+    game,
+    id: cleanStr(raw.id, 60),
+    name,
+    owned: Math.max(0, Math.min(99999, Math.round(Number(raw.owned) || 0))),
+    total: Math.max(0, Math.min(99999, Math.round(Number(raw.total) || 0))),
+  };
+}
+
 export function sanitizeFriendSnap(raw, fallbackName = '') {
   if (!isPlainObj(raw)) return null;
   const prof = isPlainObj(raw.profile) ? raw.profile : {};
@@ -100,9 +131,8 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
       }
     }
   }
-  const dups = sharing && Array.isArray(raw.dups)
-    ? raw.dups.slice(0, MAX_ARRAY.dups).map(sanitizeCard).filter(Boolean)
-    : [];
+  const listOf = (arr, limit, fn) => (sharing && Array.isArray(arr) ? arr.slice(0, limit).map(fn).filter(Boolean) : []);
+  const dups = listOf(raw.dups, MAX_ARRAY.dups, sanitizeCard);
   const albums = [];
   if (sharing && Array.isArray(raw.albums)) {
     for (const a of raw.albums.slice(0, MAX_ARRAY.albums)) {
@@ -114,9 +144,10 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
       albums.push({ id: cleanStr(a.id, 80) || aName, name: aName, game: aGame, cards });
     }
   }
-  const wishes = sharing && Array.isArray(raw.wishes)
-    ? raw.wishes.slice(0, MAX_ARRAY.wishes).map(sanitizeCard).filter(Boolean)
-    : [];
+  const wishes = listOf(raw.wishes, MAX_ARRAY.wishes, sanitizeCard);
+  const sealed = listOf(raw.sealed, MAX_ARRAY.sealed, sanitizeCard);
+  const collection = listOf(raw.collection, MAX_ARRAY.collection, sanitizeCard);
+  const sets = listOf(raw.sets, MAX_ARRAY.sets, sanitizeSetProgress);
   const out = {
     v: 1,
     sharing,
@@ -129,6 +160,9 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
     dups,
     albums,
     wishes,
+    sealed,
+    collection,
+    sets,
   };
   if (Number.isFinite(Number(prof.cardCount)) && Number(prof.cardCount) >= 0) {
     out.profile.cardCount = Math.min(999999, Math.round(Number(prof.cardCount)));
@@ -141,6 +175,23 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
 
 // ---------- Lokaler Zustand (in localStorage unter karten.social)
 
+function normFriendRec(f, privacyBase) {
+  return {
+    id: cleanStr(f.id, 80),
+    uid: cleanStr(f.uid, 128),
+    key: typeof f.key === 'string' ? f.key : '',
+    pub: typeof f.pub === 'string' ? f.pub : '',
+    name: cleanStr(f.name, 60),
+    alias: cleanStr(f.alias, 40),
+    note: cleanStr(f.note, 200),
+    muted: Boolean(f.muted),
+    since: Number.isFinite(f.since) ? f.since : Date.now(),
+    status: f.status === 'ok' ? 'ok' : 'pending',
+    lost: Boolean(f.lost),
+    privacy: isPlainObj(f.privacy) ? normalizePrivacy(f.privacy, privacyBase) : null,
+  };
+}
+
 function loadState() {
   if (typeof localStorage === 'undefined') {
     return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {} };
@@ -148,19 +199,10 @@ function loadState() {
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
     if (!isPlainObj(raw)) return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {} };
+    const priv = normalizePrivacy(raw.privacy);
     const friends = Array.isArray(raw.friends)
       ? raw.friends.filter((f) => isPlainObj(f) && typeof f.id === 'string' && typeof f.uid === 'string' && typeof f.pub === 'string')
-        .map((f) => ({
-          id: cleanStr(f.id, 80),
-          uid: cleanStr(f.uid, 128),
-          key: typeof f.key === 'string' ? f.key : '',
-          pub: typeof f.pub === 'string' ? f.pub : '',
-          name: cleanStr(f.name, 60),
-          since: Number.isFinite(f.since) ? f.since : Date.now(),
-          status: f.status === 'ok' ? 'ok' : 'pending',
-          lost: Boolean(f.lost),
-          privacy: isPlainObj(f.privacy) ? normalizePrivacy(f.privacy, raw.privacy) : null,
-        }))
+        .map((f) => normFriendRec(f, priv))
       : [];
     const snaps = {};
     if (isPlainObj(raw.snaps)) {
@@ -172,7 +214,7 @@ function loadState() {
     return {
       identity: isPlainObj(raw.identity) && raw.identity.pub && raw.identity.priv && raw.identity.id ? raw.identity : null,
       friends,
-      privacy: normalizePrivacy(raw.privacy),
+      privacy: priv,
       snaps,
     };
   } catch {
@@ -212,11 +254,20 @@ export function setFriendPrivacy(id, nextOrNull) {
   saveState();
   emit({ privacy: true, friendId: id });
 }
+export function updateFriendMeta(id, patch = {}) {
+  const f = state.friends.find((x) => x.id === id);
+  if (!f || !isPlainObj(patch)) return;
+  if ('alias' in patch) f.alias = cleanStr(patch.alias, 40);
+  if ('note' in patch) f.note = cleanStr(patch.note, 200);
+  if ('muted' in patch) f.muted = Boolean(patch.muted);
+  saveState();
+  emit({ meta: true, friendId: id });
+}
 
 export const hasFriends = () => state.friends.length > 0;
 export function getFriends() {
   return [...state.friends]
-    .sort((a, b) => (a.status === b.status ? (a.name || '').localeCompare(b.name || '', 'de') : a.status === 'ok' ? -1 : 1))
+    .sort((a, b) => (a.status === b.status ? (a.alias || a.name || '').localeCompare(b.alias || b.name || '', 'de') : a.status === 'ok' ? -1 : 1))
     .map((f) => ({ ...f, snap: state.snaps[f.id] || null }));
 }
 export function getFriend(id) {
@@ -260,17 +311,7 @@ export function importSocialState(raw) {
     if (Array.isArray(clean.friends)) {
       state.friends = clean.friends
         .filter((f) => isPlainObj(f) && typeof f.id === 'string' && typeof f.uid === 'string' && typeof f.pub === 'string')
-        .map((f) => ({
-          id: cleanStr(f.id, 80),
-          uid: cleanStr(f.uid, 128),
-          key: typeof f.key === 'string' ? f.key : '',
-          pub: typeof f.pub === 'string' ? f.pub : '',
-          name: cleanStr(f.name, 60),
-          since: Number.isFinite(f.since) ? f.since : Date.now(),
-          status: f.status === 'ok' ? 'ok' : 'pending',
-          lost: Boolean(f.lost),
-          privacy: isPlainObj(f.privacy) ? normalizePrivacy(f.privacy, state.privacy) : null,
-        }));
+        .map((f) => normFriendRec(f, state.privacy));
     }
     changed = true;
   }
@@ -413,6 +454,9 @@ async function handleInbox(docSnap) {
           key: typeof p.key === 'string' ? p.key : '',
           pub: m.pub,
           name: cleanStr(p.name, 60),
+          alias: '',
+          note: '',
+          muted: false,
           since: Date.now(),
           status: 'ok',
           lost: false,
@@ -564,8 +608,9 @@ export async function createInvite(profileName = '', buildSnapFn = null) {
   const ok = await ensureConnected(buildSnapFn);
   if (!ok) throw new Error(lastError || 'Keine Verbindung. Versuch es noch einmal.');
   const ident = await ensureIdentity();
+  const priv = getGlobalPrivacy();
   const code = C.newInviteCode();
-  const payload = { uid, pub: ident.pub, key: ident.key, id: ident.id, name: cleanStr(profileName, 60) };
+  const payload = { uid, pub: ident.pub, key: ident.key, id: ident.id, name: cleanStr(priv.displayName || profileName, 60) };
   await F.setDoc(F.doc(base.fs, 'tcg_invites', await C.inviteId(code)), {
     owner: uid,
     data: Bytes(await C.sealJson(await C.codeKey(code), payload)),
@@ -574,12 +619,25 @@ export async function createInvite(profileName = '', buildSnapFn = null) {
   return { code, days: INVITE_DAYS, name: payload.name };
 }
 
+export async function revokeInvites() {
+  const ok = await ensureConnected();
+  if (!ok || !uid) throw new Error(lastError || 'Keine Verbindung.');
+  const inv = await F.getDocs(F.query(F.collection(base.fs, 'tcg_invites'), F.where('owner', '==', uid)));
+  let n = 0;
+  for (const d of inv.docs || []) {
+    await F.deleteDoc(d.ref);
+    n += 1;
+  }
+  return n;
+}
+
 export async function acceptInvite(rawInput, profileName = '', buildSnapFn = null) {
   const code = C.cleanCode(rawInput);
   if (!code) throw new Error('Der Code muss 8 Zeichen lang sein (z. B. ABCD EFGH).');
   const ok = await ensureConnected(buildSnapFn);
   if (!ok) throw new Error(lastError || 'Keine Verbindung. Versuch es noch einmal.');
   const ident = await ensureIdentity();
+  const priv = getGlobalPrivacy();
   let snap;
   try {
     snap = await F.getDoc(F.doc(base.fs, 'tcg_invites', await C.inviteId(code)));
@@ -593,7 +651,7 @@ export async function acceptInvite(rawInput, profileName = '', buildSnapFn = nul
   const p = await C.openJson(await C.codeKey(code), bytesOf(d.data));
   if (p.uid === uid || p.id === ident.id) throw new Error('Das ist deine eigene Einladung. Schick sie an einen Freund.');
   const known = state.friends.find((f) => f.id === p.id);
-  if (known && known.status === 'ok') return { friendId: p.id, name: known.name || p.name, already: true };
+  if (known && known.status === 'ok') return { friendId: p.id, name: known.alias || known.name || p.name, already: true };
 
   const rec = {
     id: cleanStr(p.id, 80),
@@ -601,10 +659,13 @@ export async function acceptInvite(rawInput, profileName = '', buildSnapFn = nul
     key: typeof p.key === 'string' ? p.key : '',
     pub: p.pub,
     name: cleanStr(p.name, 60),
+    alias: known?.alias || '',
+    note: known?.note || '',
+    muted: Boolean(known?.muted),
     since: Date.now(),
     status: 'pending',
     lost: false,
-    privacy: null,
+    privacy: known?.privacy || null,
   };
   if (known) Object.assign(known, rec);
   else state.friends.push(rec);
@@ -614,7 +675,7 @@ export async function acceptInvite(rawInput, profileName = '', buildSnapFn = nul
   await sendTo(rec, 'hello', {
     id: ident.id,
     key: ident.key,
-    name: cleanStr(profileName, 60),
+    name: cleanStr(priv.displayName || profileName, 60),
     proof: await C.inviteProof(p.key),
   });
   listenFriend(rec);
