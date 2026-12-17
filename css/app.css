@@ -1325,10 +1325,12 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .badge-card.locked .badge-name { color: var(--ink-2); }
 
 .badge-art {
-  position: relative; width: 100%; aspect-ratio: 1; border-radius: 14px; overflow: hidden;
-  border: 2px solid color-mix(in srgb, var(--tier-c, var(--line)) 55%, transparent); background: #F5F3EE;
+  position: relative; width: 100%; aspect-ratio: 1; display: grid; place-items: center; overflow: hidden;
 }
-.badge-art img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.badge-art img {
+  width: 90%; height: 90%; object-fit: contain; display: block;
+  filter: drop-shadow(0 3px 6px rgba(22, 27, 36, .18));
+}
 .badge-roman {
   position: absolute; top: 5px; left: 5px; padding: 2px 6px; border-radius: 999px;
   background: var(--tier-c, var(--accent)); color: #FFFFFF; font: 800 10px/1.1 var(--body); letter-spacing: .04em;
@@ -1353,11 +1355,13 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 
 .badge-sheet { display: grid; justify-items: center; text-align: center; gap: 10px; }
 .badge-sheet-art {
-  position: relative; width: 196px; height: 196px; border-radius: 24px; overflow: hidden;
-  border: 3px solid var(--tier-c, var(--line)); background: #F5F3EE; box-shadow: var(--card-shadow);
+  position: relative; width: 196px; height: 196px; display: grid; place-items: center; overflow: hidden;
 }
-.badge-sheet-art.locked .badge-sheet-img { filter: grayscale(1); opacity: .5; }
-.badge-sheet-img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.badge-sheet-art.locked .badge-sheet-img { filter: grayscale(1) drop-shadow(0 4px 10px rgba(22, 27, 36, .12)); opacity: .5; }
+.badge-sheet-img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
+  filter: drop-shadow(0 8px 18px color-mix(in srgb, var(--tier-c, #161B24) 26%, rgba(0, 0, 0, .25)));
+}
 .badge-sheet-lock {
   position: absolute; inset-x: 12px; bottom: 10px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   padding: 5px 10px; border-radius: 999px; background: rgba(22, 27, 36, .82); color: #FFFFFF; font-size: 12px; font-weight: 600;
@@ -1505,30 +1509,38 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .privacy-body p { margin: 0; }
 .privacy-body strong { color: var(--ink); }
 
-/* ---------- Ausgerüstete Abzeichen am Profil & Freunde (2.11.0) */
+/* ---------- Freigestellte Shiny-Embleme am Profil & Freunde (2.11.1) */
 
-.eq-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
-.eq-strip.compact { justify-content: flex-start; margin-top: 3px; margin-bottom: 2px; gap: 5px; }
-.eq-pill {
-  appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px;
-  border-radius: 999px; background: var(--surface); border: 1.5px solid color-mix(in srgb, var(--tier-c, var(--accent)) 55%, var(--line));
-  font: inherit; font-size: 12px; font-weight: 650; color: var(--ink); line-height: 1;
+.emblem-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 10px; }
+.emblem-strip.compact { justify-content: flex-start; margin-top: 4px; margin-bottom: 2px; gap: 6px; }
+.emblem-pin {
+  position: relative; appearance: none; border: 0; background: none; padding: 0;
+  width: 44px; height: 44px; display: inline-grid; place-items: center; overflow: hidden; border-radius: 50%;
 }
-button.eq-pill { cursor: pointer; }
-button.eq-pill:active { transform: scale(.97); }
-.eq-pill img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; background: #F5F3EE; }
-.eq-roman {
-  font-size: 10px; font-weight: 800; padding: 2px 5px; border-radius: 999px;
-  background: var(--tier-c, var(--accent)); color: #FFFFFF; letter-spacing: .03em;
+button.emblem-pin { cursor: pointer; transition: transform .14s ease; }
+button.emblem-pin:active { transform: scale(.93); }
+.emblem-pin img {
+  width: 100%; height: 100%; object-fit: contain; display: block;
+  filter: drop-shadow(0 3px 8px color-mix(in srgb, var(--tier-c, #161B24) 28%, rgba(0, 0, 0, .22)));
 }
-.eq-lbl { white-space: nowrap; max-width: 118px; overflow: hidden; text-overflow: ellipsis; }
-.eq-strip.compact .eq-pill { padding: 2px 6px 2px 2px; gap: 4px; }
-.eq-strip.compact .eq-pill img { width: 18px; height: 18px; }
-.eq-strip.compact .eq-roman { font-size: 9px; padding: 1px 4px; }
+.emblem-strip.compact .emblem-pin { width: 24px; height: 24px; }
+.emblem-strip.compact .emblem-pin img { filter: drop-shadow(0 1px 3px rgba(0, 0, 0, .2)); }
 
-.eq-cta-wrap { margin-top: 6px; text-align: center; }
-.eq-cta { font-size: 13px; display: inline-flex; align-items: center; gap: 5px; }
-.eq-cta svg { width: 14px; height: 14px; }
+.emblem-shine {
+  position: absolute; inset: -30%; pointer-events: none;
+  background: linear-gradient(115deg, transparent 36%, rgba(255, 255, 255, .52) 48%, rgba(255, 255, 255, .14) 56%, transparent 64%);
+  transform: translateX(-120%);
+  animation: emblemShine 4.5s ease-in-out infinite;
+}
+.emblem-pin:nth-child(2) .emblem-shine { animation-delay: .8s; }
+.emblem-pin:nth-child(3) .emblem-shine { animation-delay: 1.6s; }
+@keyframes emblemShine {
+  0%, 62% { transform: translateX(-120%); }
+  88%, 100% { transform: translateX(120%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .emblem-shine { display: none; }
+}
 
 .eq-sec { margin-top: 16px; }
 .eq-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
@@ -1545,7 +1557,7 @@ button.eq-pill:active { transform: scale(.97); }
   appearance: none; border: 0; background: none; padding: 0; margin: 0; width: 100%; cursor: pointer;
   display: grid; justify-items: center; gap: 5px; font: inherit; color: inherit;
 }
-.eq-slot-open img { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; background: #F5F3EE; }
+.eq-slot-open img { width: 42px; height: 42px; object-fit: contain; filter: drop-shadow(0 2px 5px rgba(0, 0, 0, .18)); }
 .eq-slot-open span { display: grid; gap: 1px; width: 100%; }
 .eq-slot-open b { font-size: 11.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .eq-slot-open small { font-size: 10px; color: var(--tier-c, var(--ink-2)); font-weight: 700; }

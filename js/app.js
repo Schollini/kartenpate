@@ -16,7 +16,7 @@ import * as Trade from './trade.js';
 import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 
-export const APP_VERSION = '2.11.0';
+export const APP_VERSION = '2.11.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -3332,6 +3332,7 @@ function viewProfile() {
   const sets = new Set(cards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':')));
   const evalBadges = evalAllBadges();
   const eqBadges = equippedBadges(evalBadges);
+  const unlockedBadges = evalBadges.filter((b) => b.unlocked).length;
   // Vitrinen untereinander: Pokémon, One Piece, Yu-Gi-Oh!
   const filled = Games.GAMES.map((g) => ({ g, show: showcaseIds(g.id).map(byId) })).filter((x) => x.show.length);
   const open = Games.GAMES.filter((g) => gameAll(g.id).length && !showcaseIds(g.id).length);
@@ -3352,13 +3353,15 @@ function viewProfile() {
     }
   }
   return `
-    <div class="top-bar profile-bar"><span></span>
-      <a class="round-btn" href="#/einstellungen" aria-label="Einstellungen">${icon.gear}</a></div>
+    <div class="top-bar profile-bar">
+      <a class="round-btn" href="#/abzeichen" aria-label="Abzeichen (${unlockedBadges} von ${evalBadges.length})" title="Abzeichen (${unlockedBadges}/${evalBadges.length})">${icon.star}</a>
+      <a class="round-btn" href="#/einstellungen" aria-label="Einstellungen">${icon.gear}</a>
+    </div>
     <div class="profile-head">
       <button class="avatar" type="button" data-act="profile-edit" aria-label="Profil bearbeiten">${p.avatar ? `<img class="avatar-img" src="${esc(p.avatar)}" alt="">` : initial ? esc(initial) : icon.user}<span class="avatar-edit" aria-hidden="true">${icon.edit}</span></button>
       <h1>${esc(name || 'Dein Profil')}</h1>
       <p>${first ? `Sammelt seit ${esc(fmtDate(first, { month: 'long', year: 'numeric' }))}` : 'Noch keine Karten gescannt'}</p>
-      ${Badges.equippedStripHtml(eqBadges, { clickable: true, emptyCta: true, hasAnyUnlocked: evalBadges.some((b) => b.unlocked), icon })}
+      ${Badges.equippedStripHtml(eqBadges, { clickable: true })}
       ${name && p.avatar ? '' : `<button class="link-btn" type="button" data-act="profile-edit">${name ? 'Profilbild hinzufügen' : 'Namen und Profilbild eintragen'}</button>`}
     </div>
     <div class="stats">
@@ -3366,7 +3369,6 @@ function viewProfile() {
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
-    ${Badges.profileBadgesHtml(evalBadges, { icon })}
     ${showcase}`;
 }
 
@@ -3406,6 +3408,8 @@ function viewSettings() {
   const themeName = { '': 'Wie das Gerät', light: 'Hell', dark: 'Dunkel' }[prefs.theme] || 'Wie das Gerät';
   const bk = backupStatus();
   const sSum = Sales.salesSummary(Sales.getSales(ls));
+  const bEval = evalAllBadges();
+  const bUnlocked = bEval.filter((b) => b.unlocked).length;
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
     <header class="page-hero"><div><h1 class="display">Einstellungen</h1></div></header>
@@ -3415,6 +3419,7 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
       <a class="set-row" href="#/verkaeufe"><span class="k">${icon.tag}Verkäufe &amp; Gewinn</span><span class="v">${sSum.count ? `${plural(sSum.count, 'Verkauf', 'Verkäufe')} · ${esc(signMoney(sSum.totalProfit, 'EUR'))}` : 'Noch keine'}${icon.chevron}</span></a>
+      <a class="set-row" href="#/abzeichen"><span class="k">${icon.star}Abzeichen</span><span class="v">${bUnlocked} von ${bEval.length}${icon.chevron}</span></a>
       <a class="set-row" href="#/freunde"><span class="k">${icon.users}Freunde &amp; Privatsphäre</span><span class="v">${FriendsNet.hasFriends() ? `${FriendsNet.getFriends().length} verbunden` : 'Einrichten'}${icon.chevron}</span></a>
       <button class="set-row" type="button" data-act="welcome"><span class="k">${icon.info}Einführung ansehen</span><span class="v">${icon.chevron}</span></button>
     </div>
@@ -4144,6 +4149,7 @@ app.addEventListener('click', async (e) => {
         icon,
         isEquipped: eq.includes(b.id),
         equippedCount: eq.length,
+        showHallLink: page !== 'abzeichen',
         onToggleEquip: (bid, opts = {}) => {
           const curEv = evalAllBadges();
           const res = Badges.toggleEquipBadge(equippedBadges(curEv), bid, curEv, opts);
