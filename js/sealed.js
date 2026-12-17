@@ -23,18 +23,28 @@ export const CONDITIONS = [
 ];
 export const conditionName = (k) => CONDITIONS.find(([c]) => c === k)?.[1] || '';
 
-const catalogs = new Map(); // game → { items, updated, at }
+const catalogs = new Map(); // game → { items, updated, at, fresh }
+const inflight = new Map(); // key → Promise
+const FRESH_TTL = 60000;
 
-// Katalog laden; fresh: ohne Browser-Zwischenspeicher (für das tägliche Aktualisieren)
-export async function catalog(game, { fresh = false } = {}) {
+// Katalog laden; fresh: ohne Browser-Zwischenspeicher (für das tägliche Aktualisieren), force: 60s-Cache umgehen
+export async function catalog(game, { fresh = false, force = false } = {}) {
   const hit = catalogs.get(game);
-  if (hit && !fresh) return hit;
-  const res = await fetch(`data/sealed-${game}.json`, { cache: fresh ? 'no-cache' : 'default' });
-  if (!res.ok) throw new Error('Der Sealed-Katalog ist gerade nicht erreichbar. Versuch es später noch einmal.');
-  const data = await res.json();
-  const out = { items: data.items || [], updated: data.updated || '', cardmarket: data.cardmarket || '' };
-  catalogs.set(game, out);
-  return out;
+  if (!force && hit && (!fresh || (hit.fresh && Date.now() - hit.at < FRESH_TTL))) return hit;
+  const key = `${game}:${fresh ? 1 : 0}`;
+  if (!force && inflight.has(key)) return inflight.get(key);
+  const p = (async () => {
+    const res = await fetch(`data/sealed-${game}.json`, { cache: fresh || force ? 'no-cache' : 'default' });
+    if (!res.ok) throw new Error('Der Sealed-Katalog ist gerade nicht erreichbar. Versuch es später noch einmal.');
+    const data = await res.json();
+    const out = { items: data.items || [], updated: data.updated || '', cardmarket: data.cardmarket || '', at: Date.now(), fresh: Boolean(fresh || force) };
+    catalogs.set(game, out);
+    return out;
+  })().finally(() => {
+    if (inflight.get(key) === p) inflight.delete(key);
+  });
+  if (!force) inflight.set(key, p);
+  return p;
 }
 
 const plain = (s) => String(s || '').normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase()
@@ -159,9 +169,9 @@ export function priceOf(x) {
 export const imageOf = (x, size = 'low') => (x?.g ? `https://tcgplayer-cdn.tcgplayer.com/product/${x.g}_${size === 'high' ? 'in_1000x1000' : '200w'}.jpg` : '');
 
 // Aktuellen Preis für ein gespeichertes Produkt (frisch geladener Katalog)
-export async function freshPrice(item) {
+export async function freshPrice(item, { force = false } = {}) {
   if (!item?.cmId) return null;
-  const { items } = await catalog(item.game, { fresh: true });
+  const { items } = await catalog(item.game, { fresh: true, force });
   const x = items.find((y) => y.i === item.cmId);
   return x ? { price: priceOf(x), image: imageOf(x), imageLarge: imageOf(x, 'high') } : null;
 }

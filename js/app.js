@@ -11,7 +11,7 @@ import * as Games from './games.js';
 import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 
-export const APP_VERSION = '2.6.3';
+export const APP_VERSION = '2.6.4';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -512,7 +512,8 @@ function dayChange() {
     if (last.d > since) since = last.d;
   }
   if (!then) return null;
-  const y = new Date(Date.now() - DAY).toISOString().slice(0, 10);
+  const d = new Date(Date.now() - DAY);
+  const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   return { diff: now - then, pct: (now - then) / then, label: since === y ? 'seit gestern' : `seit ${fmtDate(since, { day: 'numeric', month: 'numeric' })}` };
 }
 function valueCard() {
@@ -1865,9 +1866,9 @@ function closeBatch() {
 // Alle Preise neu laden (höchstens 4 Anfragen gleichzeitig)
 let refreshing = false;
 // Neuen Preis einer Karte holen, je nach Spiel aus der passenden Datenbank
-async function fetchFresh(c) {
+async function fetchFresh(c, { force = false } = {}) {
   if (isSealed(c)) {
-    const f = await Sealed.freshPrice(c);
+    const f = await Sealed.freshPrice(c, { force });
     if (!f?.price) return false;
     c.priceData = f.price;
     if (f.image && !c.image) Object.assign(c, { image: f.imageLarge, imageSmall: f.image });
@@ -2238,7 +2239,7 @@ async function refreshOne(id) {
   const c = byId(id);
   if (!c?.tcgId && !(isSealed(c) && c.cmId)) return;
   try {
-    if (!(await fetchFresh(c))) throw new Error(isSealed(c) ? 'Für dieses Produkt gibt es gerade keinen neuen Preis.' : 'Für diese Karte gibt es gerade keinen neuen Preis.');
+    if (!(await fetchFresh(c, { force: true }))) throw new Error(isSealed(c) ? 'Für dieses Produkt gibt es gerade keinen neuen Preis.' : 'Für diese Karte gibt es gerade keinen neuen Preis.');
     await DB.putCard(c);
     render();
     toast(c.price ? `Aktueller Preis: ${fmtPrice(c.price.value, c.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
@@ -3058,7 +3059,8 @@ function viewSettings() {
       <button class="set-row danger" type="button" data-act="wipe"><span class="k">${icon.trash}Alle Karten löschen</span></button>
       <div class="set-row static"><span class="k">${icon.info}Version</span><span class="v">${APP_VERSION}</span></div>
     </div>
-    <p class="muted small" style="margin-top:18px">Alle Karten und Fotos bleiben auf diesem Gerät. Zum Erkennen geht nur das eine Foto an Google Gemini. Die Preise kommen aus dem Cardmarket-Preisführer, über die freie Kartendatenbank TCGdex.</p>`;
+    <p class="muted small" style="margin-top:18px">Alle Karten und Fotos bleiben auf diesem Gerät. Zum Erkennen geht nur das eine Foto an Google Gemini. Die Preise kommen aus dem Cardmarket-Preisführer, über die freie Kartendatenbank TCGdex.</p>
+    <p class="muted small" style="margin-top:8px">Cultor TCG · © 2026 Schollini · Alle Rechte vorbehalten (siehe LICENSE).</p>`;
 }
 
 function openKeySheet(afterSave) {
@@ -3584,7 +3586,7 @@ app.addEventListener('click', async (e) => {
       if (img?.currentSrc || img?.src) viewImage(img.currentSrc || img.src, 'Karte');
       break;
     }
-    case 'refresh-one': el.disabled = true; await refreshOne(arg); break;
+    case 'refresh-one': el.disabled = true; try { await refreshOne(arg); } finally { el.disabled = false; } break;
     case 'own-photo':
       ownTarget = arg;
       ownInput.click();
@@ -3772,7 +3774,7 @@ async function start() {
   checkUpdate();
   // Preise einmal am Tag still im Hintergrund auffrischen
   const last = Date.parse(prefs.pricesAt || '') || 0;
-  if (navigator.onLine && (cards.some((c) => c.tcgId) || wishes().length) && Date.now() - last > 20 * 3600000) refreshPrices({ silent: true });
+  if (navigator.onLine && (cards.some((c) => c.tcgId || (isSealed(c) && c.cmId)) || wishes().length) && Date.now() - last > 20 * 3600000) refreshPrices({ silent: true });
 }
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

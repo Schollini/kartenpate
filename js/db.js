@@ -17,9 +17,14 @@ function open() {
       }
       if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-    req.onblocked = () => reject(new Error('Die App ist noch in einem anderen Fenster offen. Schließ es und versuch es noch einmal.'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onversionchange = () => { db.close(); dbPromise = null; };
+      db.onclose = () => { dbPromise = null; };
+      resolve(db);
+    };
+    req.onerror = () => { dbPromise = null; reject(req.error); };
+    req.onblocked = () => { dbPromise = null; reject(new Error('Die App ist noch in einem anderen Fenster offen. Schließ es und versuch es noch einmal.')); };
   });
   return dbPromise;
 }

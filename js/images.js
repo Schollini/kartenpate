@@ -118,12 +118,27 @@ function squareToQuad(q) {
   };
 }
 
+function cropQuadRegion(img, quad, maxSide = 2200) {
+  const W = img.naturalWidth;
+  const H = img.naturalHeight;
+  const xs = quad.map((p) => p.x);
+  const ys = quad.map((p) => p.y);
+  const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 4);
+  const y0 = Math.max(0, Math.floor(Math.min(...ys)) - 4);
+  const x1 = Math.min(W, Math.ceil(Math.max(...xs)) + 4);
+  const y1 = Math.min(H, Math.ceil(Math.max(...ys)) + 4);
+  const scale = Math.min(1, maxSide / Math.max(x1 - x0, y1 - y0));
+  const region = document.createElement('canvas');
+  region.width = Math.max(1, Math.round((x1 - x0) * scale));
+  region.height = Math.max(1, Math.round((y1 - y0) * scale));
+  region.getContext('2d', { willReadFrequently: true }).drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, region.width, region.height);
+  const local = quad.map((p) => ({ x: (p.x - x0) * scale, y: (p.y - y0) * scale }));
+  return { region, local };
+}
+
 function warp(img, quad, W, H) {
-  const src = document.createElement('canvas');
-  src.width = img.naturalWidth;
-  src.height = img.naturalHeight;
-  src.getContext('2d', { willReadFrequently: true }).drawImage(img, 0, 0);
-  return warpFrom(src, quad, W, H);
+  const { region, local } = cropQuadRegion(img, quad);
+  return warpFrom(region, local, W, H);
 }
 
 function warpFrom(src, quad, W, H) {
@@ -242,18 +257,7 @@ function cutOne(img, ai, minArea) {
   const quad = cornersToQuad(ai?.corners, W, H, minArea);
   if (quad) {
     // Nur den Bereich um die Karte lesen, nicht das ganze Foto (spart Speicher auf dem iPhone)
-    const xs = quad.map((p) => p.x);
-    const ys = quad.map((p) => p.y);
-    const x0 = Math.max(0, Math.floor(Math.min(...xs)) - 4);
-    const y0 = Math.max(0, Math.floor(Math.min(...ys)) - 4);
-    const x1 = Math.min(W, Math.ceil(Math.max(...xs)) + 4);
-    const y1 = Math.min(H, Math.ceil(Math.max(...ys)) + 4);
-    const scale = Math.min(1, 2200 / Math.max(x1 - x0, y1 - y0));
-    const region = document.createElement('canvas');
-    region.width = Math.max(1, Math.round((x1 - x0) * scale));
-    region.height = Math.max(1, Math.round((y1 - y0) * scale));
-    region.getContext('2d', { willReadFrequently: true }).drawImage(img, x0, y0, x1 - x0, y1 - y0, 0, 0, region.width, region.height);
-    const local = quad.map((p) => ({ x: (p.x - x0) * scale, y: (p.y - y0) * scale }));
+    const { region, local } = cropQuadRegion(img, quad);
     const side = Math.hypot(local[0].x - local[3].x, local[0].y - local[3].y);
     const outH = Math.round(Math.max(700, Math.min(1260, side)));
     return warpFrom(region, local, Math.round(outH * 63 / 88), outH);
