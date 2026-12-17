@@ -38,47 +38,103 @@ export async function shareOrDownload(file) {
   return 'downloaded';
 }
 
+const isPlainObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const safeDataImg = (v) => (typeof v === 'string' && /^data:image\/(?!svg\+xml\b)[a-z0-9.+-]+[;,]/i.test(v) ? v : '');
+const safeHttpUrl = (v) => {
+  if (typeof v !== 'string' || !v) return '';
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : '';
+  } catch {
+    return '';
+  }
+};
+const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+function stripProto(v, depth = 0) {
+  if (depth > 8 || v === null || typeof v === 'function' || typeof v === 'symbol') return null;
+  if (typeof v !== 'object') return v;
+  if (Array.isArray(v)) return v.map((x) => stripProto(x, depth + 1));
+  const out = {};
+  for (const [k, val] of Object.entries(v)) {
+    if (!BAD_KEYS.has(k)) out[k] = stripProto(val, depth + 1);
+  }
+  return out;
+}
+function sanitizeCard(raw) {
+  if (!isPlainObj(raw) || typeof raw.id !== 'string' || !raw.id.trim() || raw.id.length > 120) return null;
+  const { photo, thumb, ...rest } = raw;
+  const clean = stripProto(rest);
+  if (!isPlainObj(clean)) return null;
+  for (const k of ['image', 'imageSmall', 'imageLarge', 'url']) {
+    if (k in clean && typeof clean[k] === 'string' && clean[k]) {
+      clean[k] = safeHttpUrl(clean[k]) || safeDataImg(clean[k]);
+    }
+  }
+  return { card: clean, photo: safeDataImg(photo), thumb: safeDataImg(thumb) };
+}
+function sanitizeList(list, mapItem) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const item of list) {
+    if (!isPlainObj(item) || typeof item.id !== 'string' || !item.id.trim() || item.id.length > 120) continue;
+    const clean = stripProto(item);
+    if (isPlainObj(clean)) out.push(mapItem ? mapItem(clean) : clean);
+  }
+  return out;
+}
+
 // Vorhandene Karten bleiben erhalten, nur neue kommen dazu
 export async function importBackup(file) {
   let data;
   try { data = JSON.parse(await file.text()); } catch { throw new Error('Die Datei ist keine Cultor-TCG-Sicherung.'); }
-  if (data?.app !== 'kartenpate' || !Array.isArray(data.cards)) throw new Error('Die Datei ist keine Cultor-TCG-Sicherung.');
+  if (!isPlainObj(data) || data.app !== 'kartenpate' || !Array.isArray(data.cards)) throw new Error('Die Datei ist keine Cultor-TCG-Sicherung.');
   const existing = new Set((await DB.allCards()).map((c) => c.id));
   let added = 0;
-  for (const c of data.cards) {
-    if (!c?.id || existing.has(c.id)) continue;
-    const { photo, thumb, ...data } = c;
-    await DB.putCard(data);
+  for (const raw of data.cards) {
+    const parsed = sanitizeCard(raw);
+    if (!parsed || existing.has(parsed.card.id)) continue;
+    existing.add(parsed.card.id);
+    await DB.putCard(parsed.card);
     // Eigenes Kartenbild mitnehmen, wenn es eins gibt
-    if (typeof photo === 'string' && photo.startsWith('data:image/')) await DB.putPhoto(c.id, photo, thumb).catch(() => {});
+    if (parsed.photo) await DB.putPhoto(parsed.card.id, parsed.photo, parsed.thumb || '').catch(() => {});
     added += 1;
   }
-  if (data.profile && typeof data.profile === 'object') {
+  if (isPlainObj(data.profile)) {
     try {
-      const own = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {};
+      const parsedOwn = JSON.parse(localStorage.getItem('karten.profile') || '{}');
+      const own = isPlainObj(parsedOwn) ? parsedOwn : {};
       const merged = { ...own };
-      if (!own.name && data.profile.name) merged.name = data.profile.name;
+      if (!own.name && typeof data.profile.name === 'string') merged.name = data.profile.name.slice(0, 80);
       // Vitrine: früher eine Liste, heute je Spiel eine Liste
-      const has = (sc) => (Array.isArray(sc) ? sc.length : sc && typeof sc === 'object' ? Object.values(sc).some((l) => Array.isArray(l) && l.length) : false);
-      if (!has(own.showcase) && has(data.profile.showcase)) merged.showcase = data.profile.showcase;
-      if (!own.avatar && typeof data.profile.avatar === 'string' && data.profile.avatar.startsWith('data:image/')) merged.avatar = data.profile.avatar;
+      const has = (sc) => (Array.isArray(sc) ? sc.length : isPlainObj(sc) ? Object.values(sc).some((l) => Array.isArray(l) && l.length) : false);
+      if (!has(own.showcase) && has(data.profile.showcase)) merged.showcase = stripProto(data.profile.showcase);
+      const avatar = safeDataImg(data.profile.avatar);
+      if (!own.avatar && avatar) merged.avatar = avatar;
       localStorage.setItem('karten.profile', JSON.stringify(merged));
     } catch { /* egal */ }
   }
   // Alben dazunehmen, die es hier noch nicht gibt
   if (Array.isArray(data.albums) && data.albums.length) {
     try {
-      const own = JSON.parse(localStorage.getItem('karten.albums') || '[]') || [];
-      const ids = new Set(own.map((a) => a.id));
-      localStorage.setItem('karten.albums', JSON.stringify([...own, ...data.albums.filter((a) => a?.id && !ids.has(a.id))]));
+      const parsedOwn = JSON.parse(localStorage.getItem('karten.albums') || '[]');
+      const own = Array.isArray(parsedOwn) ? parsedOwn : [];
+      const ids = new Set(own.map((a) => a?.id));
+      const next = sanitizeList(data.albums).filter((a) => !ids.has(a.id));
+      localStorage.setItem('karten.albums', JSON.stringify([...own, ...next]));
     } catch { /* egal */ }
   }
   // Wunschliste dazunehmen
   if (Array.isArray(data.wishlist) && data.wishlist.length) {
     try {
-      const own = JSON.parse(localStorage.getItem('karten.wishlist') || '[]') || [];
-      const ids = new Set(own.map((w) => w.id));
-      localStorage.setItem('karten.wishlist', JSON.stringify([...own, ...data.wishlist.filter((w) => w?.id && !ids.has(w.id))]));
+      const parsedOwn = JSON.parse(localStorage.getItem('karten.wishlist') || '[]');
+      const own = Array.isArray(parsedOwn) ? parsedOwn : [];
+      const ids = new Set(own.map((w) => w?.id));
+      const next = sanitizeList(data.wishlist, (w) => {
+        if (typeof w.image === 'string' && w.image) w.image = safeHttpUrl(w.image) || safeDataImg(w.image);
+        if (typeof w.url === 'string' && w.url) w.url = safeHttpUrl(w.url);
+        return w;
+      }).filter((w) => !ids.has(w.id));
+      localStorage.setItem('karten.wishlist', JSON.stringify([...own, ...next]));
     } catch { /* egal */ }
   }
   return { added, skipped: data.cards.length - added };

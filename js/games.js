@@ -15,16 +15,43 @@ export const gameName = (id) => GAMES.find((g) => g.id === id)?.name || 'Pokémo
 
 export class GameError extends Error {}
 
-async function getJson(url) {
+async function fetchJson(url, { retry429 = false } = {}) {
   let res;
   try {
     res = await fetch(url);
   } catch {
     throw new GameError('Keine Verbindung zur Kartendatenbank. Prüf deine Internetverbindung.');
   }
+  if (retry429 && res.status === 429) {
+    await new Promise((r) => setTimeout(r, 1500));
+    try {
+      res = await fetch(url);
+    } catch {
+      throw new GameError('Keine Verbindung zur Kartendatenbank. Prüf deine Internetverbindung.');
+    }
+  }
   if (res.status === 404 || res.status === 400) return null;
   if (!res.ok) throw new GameError(`Die Kartendatenbank antwortet gerade nicht (${res.status}).`);
   try { return await res.json(); } catch { return null; }
+}
+const getJson = (url) => fetchJson(url);
+
+// Yu-Gi-Oh! erlaubt max. 20 Anfragen/Sekunde → mindestens 120 ms Abstand und 1x 429-Retry
+let ygoQueue = Promise.resolve();
+let ygoLastAt = 0;
+function getYgoJson(url) {
+  const next = async () => {
+    const wait = Math.max(0, 120 - (Date.now() - ygoLastAt));
+    if (wait) await new Promise((r) => setTimeout(r, wait));
+    try {
+      return await fetchJson(url, { retry429: true });
+    } finally {
+      ygoLastAt = Date.now();
+    }
+  };
+  const p = ygoQueue.then(next, next);
+  ygoQueue = p.catch(() => {});
+  return p;
 }
 const num = (v) => {
   const n = typeof v === 'string' ? parseFloat(v) : v;
@@ -44,7 +71,7 @@ export function ygoSets() {
       const c = JSON.parse(localStorage.getItem(YGO_SETS) || 'null');
       if (c && Date.now() - c.at < 7 * 86400000 && c.sets) return new Map(Object.entries(c.sets));
     } catch { /* neu laden */ }
-    const list = (await getJson('https://db.ygoprodeck.com/api/v7/cardsets.php')) || [];
+    const list = (await getYgoJson('https://db.ygoprodeck.com/api/v7/cardsets.php')) || [];
     const sets = {};
     for (const x of list) {
       if (!x?.set_code) continue;
@@ -216,12 +243,12 @@ function ygoDetail(card, print = null, lang = '') {
 
 async function ygoCardById(id, lang = '') {
   const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
-  const d = await getJson(`${YGO}/cardinfo.php?id=${encodeURIComponent(id)}${l}`);
+  const d = await getYgoJson(`${YGO}/cardinfo.php?id=${encodeURIComponent(id)}${l}`);
   return d?.data?.[0] || null;
 }
 
 async function ygoByCode(code, lang = '') {
-  const info = await getJson(`${YGO}/cardsetsinfo.php?setcode=${encodeURIComponent(code)}`);
+  const info = await getYgoJson(`${YGO}/cardsetsinfo.php?setcode=${encodeURIComponent(code)}`);
   if (!info?.id) return null;
   const card = (await ygoCardById(info.id, lang)) || (await ygoCardById(info.id));
   if (!card) return null;
@@ -240,8 +267,8 @@ export async function searchYugioh(query, lang = '') {
     if (d) return [d];
   }
   const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
-  let d = await getJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}${l}&num=40&offset=0`);
-  if (!d?.data?.length && l) d = await getJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}&num=40&offset=0`);
+  let d = await getYgoJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}${l}&num=40&offset=0`);
+  if (!d?.data?.length && l) d = await getYgoJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}&num=40&offset=0`);
   return (d?.data || []).map((c) => ygoDetail(c, null, lang));
 }
 
