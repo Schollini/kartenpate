@@ -13,9 +13,11 @@ export async function createBackup(appVersion) {
   try { albums = JSON.parse(localStorage.getItem('karten.albums') || '[]') || []; } catch { /* leer */ }
   let wishlist = [];
   try { wishlist = JSON.parse(localStorage.getItem('karten.wishlist') || '[]') || []; } catch { /* leer */ }
+  let trades = [];
+  try { trades = JSON.parse(localStorage.getItem('karten.trades') || '[]') || []; } catch { /* leer */ }
   const social = FriendsNet.exportSocialState();
   // „app“ bleibt aus Kompatibilität „kartenpate“, damit ältere und neuere Versionen die Datei lesen können
-  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, wishlist, ...(social ? { social } : {}), cards: out });
+  const json = JSON.stringify({ app: 'kartenpate', version: appVersion, exportedAt: new Date().toISOString(), profile, albums, wishlist, ...(trades.length ? { trades } : {}), ...(social ? { social } : {}), cards: out });
   const stamp = new Date().toISOString().slice(0, 10);
   return new File([json], `Cultor-TCG-Sicherung-${stamp}.json`, { type: 'application/json' });
 }
@@ -137,6 +139,15 @@ export async function importBackup(file) {
         return w;
       }).filter((w) => !ids.has(w.id));
       localStorage.setItem('karten.wishlist', JSON.stringify([...own, ...next]));
+    } catch { /* egal */ }
+  }
+  if (Array.isArray(data.trades) && data.trades.length) {
+    try {
+      const parsedOwn = JSON.parse(localStorage.getItem('karten.trades') || '[]');
+      const own = Array.isArray(parsedOwn) ? parsedOwn : [];
+      const ids = new Set(own.map((t) => t?.id));
+      const next = sanitizeList(data.trades).filter((t) => !ids.has(t.id));
+      localStorage.setItem('karten.trades', JSON.stringify([...own, ...next].slice(0, 50)));
     } catch { /* egal */ }
   }
   if (data.social) {

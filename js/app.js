@@ -12,8 +12,9 @@ import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 import * as FriendsNet from './friends-net.js';
 import * as FriendsUI from './friends-ui.js';
+import * as Trade from './trade.js';
 
-export const APP_VERSION = '2.7.3';
+export const APP_VERSION = '2.8.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -397,6 +398,29 @@ function friendsCtx() {
     conditionName,
     wishDupOf,
     addWishFromFriend,
+    addFriendCardToTrade: (friend, card) => {
+      const eur = card?.price?.value != null ? Games.toEur(card.price.value, card.price.currency) : null;
+      Trade.addFriendCardToTrade(friend, card, eur);
+      location.hash = friend?.id ? `#/tausch/${encodeURIComponent(friend.id)}` : '#/tausch';
+    },
+    openSheet,
+    closeSheet,
+    toast,
+    render,
+  };
+}
+function tradeCtx() {
+  return {
+    cards,
+    albums: albums(),
+    qtyOf,
+    gameOf,
+    value,
+    thumbSrc,
+    cardImg,
+    fmtMoney,
+    fmtDate,
+    parseEuro,
     openSheet,
     closeSheet,
     toast,
@@ -411,7 +435,7 @@ function renderTabbar(page) {
   const tabs = [
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' },
     { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
-    { href: '#/freunde', label: 'Freunde', ic: icon.users, on: page === 'freunde' || page === 'freund' },
+    { href: '#/freunde', label: 'Freunde', ic: icon.users, on: ['freunde', 'freund', 'tausch'].includes(page) },
     { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
@@ -429,6 +453,7 @@ function render() {
   else if (page === 'karte') html = viewCard(arg);
   else if (page === 'freunde') html = FriendsUI.viewFriends(friendsCtx());
   else if (page === 'freund') html = FriendsUI.viewFriendDetail(arg, friendsCtx());
+  else if (page === 'tausch') html = Trade.viewTrade(arg, tradeCtx());
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'set') html = viewSet(arg);
@@ -2887,6 +2912,56 @@ async function reassign(id, d) {
   toast('Karte neu zugeordnet');
 }
 
+async function addReceivedCardFromTrade(item) {
+  const qty = Math.max(1, Math.round(Number(item.qty) || 1));
+  const c = { id: uuid(), createdAt: new Date().toISOString(), qty, ai: null, language: item.detail?.lang || '' };
+  if (item.detail) {
+    assignDetail(c, item.detail);
+    applyPrice(c, { resetHistory: true });
+  } else if (item.raw) {
+    const r = item.raw;
+    Object.assign(c, {
+      game: r.game || item.game || 'pokemon',
+      kind: r.kind === 'sealed' ? 'sealed' : 'card',
+      tcgId: r.tcgId || '',
+      ygoId: r.ygoId || null,
+      code: r.code || '',
+      cmId: r.cmId || null,
+      name: r.name || item.name,
+      setName: r.setName || '',
+      localId: r.localId || '',
+      rarity: r.rarity || '',
+      condition: r.condition || '',
+      sealedType: r.sealedType || '',
+      image: r.image || '',
+      imageSmall: r.imageSmall || '',
+      priceData: r.price || (item.eur != null ? { value: item.eur, currency: 'EUR' } : null),
+      price: r.price || (item.eur != null ? { value: item.eur, currency: 'EUR' } : null),
+      priceAt: r.price || item.eur != null ? new Date().toISOString() : '',
+    });
+  } else {
+    Object.assign(c, {
+      game: item.game || 'pokemon',
+      name: item.name || 'Karte',
+      setName: item.setName || '',
+      priceData: item.eur != null ? { value: item.eur, currency: 'EUR' } : null,
+      price: item.eur != null ? { value: item.eur, currency: 'EUR' } : null,
+      priceAt: item.eur != null ? new Date().toISOString() : '',
+    });
+  }
+  const same = dupKey(c) ? cards.find((x) => dupKey(x) === dupKey(c)) : null;
+  if (same) {
+    same.qty = qtyOf(same) + qty;
+    await DB.putCard(same);
+    return;
+  }
+  await DB.putCard(c);
+  if (gameOf(c) === 'pokemon' && c.tcgId && !c.pricing) {
+    const d = await TCG.loadCard(c.tcgId, prefs.lang).catch(() => null);
+    if (d) { assignDetail(c, d); applyPrice(c, { resetHistory: true }); await DB.putCard(c); }
+  }
+}
+
 // ---------- Profil und Einstellungen
 
 // ---------- Vitrine (Lieblingskarten in eigener Reihenfolge)
@@ -3725,6 +3800,62 @@ app.addEventListener('click', async (e) => {
         toast('Freunde-Daten gelöscht');
       }
       break;
+
+    case 'tr-add-own': Trade.openPickOwnSheet(tradeCtx()); break;
+    case 'tr-add-friend': Trade.openPickFriendSheet(tradeCtx()); break;
+    case 'tr-add-manual': Trade.openManualGetSheet(tradeCtx()); break;
+    case 'tr-add-search':
+      openSearchSheet({
+        title: 'Karte im Tausch erhalten',
+        onPick: (d) => {
+          const tmp = { game: d.game || 'pokemon' };
+          assignDetail(tmp, d);
+          applyPrice(tmp);
+          Trade.addGetItem({
+            matchKey: `${tmp.game}:${d.id || d.code || d.name}`,
+            name: d.name,
+            game: tmp.game,
+            setName: d.set?.name || d.setName || '',
+            image: d.imageSmall || d.image || '',
+            eur: value(tmp),
+            qty: 1,
+            detail: d,
+          });
+          render();
+        },
+      });
+      break;
+    case 'tr-cash': Trade.openCashSheet(tradeCtx()); break;
+    case 'tr-price': Trade.openEditPriceSheet(el.dataset.side, el.dataset.i, tradeCtx()); break;
+    case 'tr-qty': Trade.setItemQty(el.dataset.side, el.dataset.i, el.dataset.d); render(); break;
+    case 'tr-remove': Trade.removeItem(el.dataset.side, el.dataset.i); render(); break;
+    case 'tr-partner': Trade.openPartnerSheet(tradeCtx()); break;
+    case 'tr-clear': Trade.clearDraft(); render(); break;
+    case 'tr-history-clear':
+      if (await confirmDialog('Tausch-Verlauf wirklich leeren?', { ok: 'Leeren', danger: true })) {
+        Trade.clearTradeHistory();
+        render();
+      }
+      break;
+    case 'tr-commit': {
+      const dr = Trade.getDraft();
+      if (!dr.give.length && !dr.get.length) break;
+      const gCount = dr.give.reduce((n, x) => n + x.qty, 0);
+      const rCount = dr.get.reduce((n, x) => n + x.qty, 0);
+      if (!(await confirmDialog(`Tausch jetzt in deine Sammlung umbuchen? (${gCount} abgegeben, ${rCount} erhalten)`, { ok: 'Umbuchen' }))) break;
+      await Trade.applyTradeToCollection(dr, {
+        byId,
+        qtyOf,
+        putCard: (c) => DB.putCard(c),
+        deleteCard: (id) => removeCard(id, { undo: false }),
+        addReceivedCard: addReceivedCardFromTrade,
+      });
+      await loadCards();
+      Trade.clearDraft();
+      render();
+      toast('Tausch in deine Sammlung umgebucht');
+      break;
+    }
 
     case 'export': exportData(); break;
     case 'import': importInput.click(); break;

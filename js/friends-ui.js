@@ -355,6 +355,7 @@ export function viewFriends(ctx) {
       <button class="btn primary" type="button" data-act="fr-invite">${icon.qr}Einladen</button>
       <button class="btn outline" type="button" data-act="fr-accept">${icon.plus}Code eingeben</button>
     </div>
+    <a class="btn ghost block fr-trade-btn" href="#/tausch">${icon.swap}Fairer Tausch-Rechner (offline am Tisch)</a>
     <button class="fr-priv-bar${priv.sharing ? '' : ' off'}" type="button" data-act="fr-privacy">
       <span class="fr-pb-head">${icon.lock}<b>${priv.sharing ? 'Du teilst:' : 'Teilen pausiert'}</b><span>Anpassen</span></span>
       <span class="fr-pb-list">${esc(summary.join(' · '))}</span>
@@ -489,6 +490,7 @@ export function viewFriendDetail(id, ctx) {
       ${f.privacy ? '<p class="fr-custom-note">Eigene Privatsphäre-Regeln aktiv</p>' : ''}
     </div>
     ${f.note ? `<div class="fr-note-box"><b>Private Notiz:</b> ${esc(f.note)}</div>` : ''}
+    <a class="btn primary block fr-trade-btn" href="#/tausch/${encodeURIComponent(f.id)}">${icon.swap}Mit ${esc(displayName)} tauschen</a>
     ${body}`;
 }
 
@@ -796,12 +798,17 @@ export function openFriendCardSheet(fid, idx, ctx) {
     </div>
     <div class="sheet-actions">
       <button class="btn outline" type="button" data-close>Schließen</button>
+      ${typeof ctx.addFriendCardToTrade === 'function' ? `<button class="btn outline" type="button" data-trade>${icon.swap}Tauschen</button>` : ''}
       ${c.kind !== 'sealed' && typeof ctx.addWishFromFriend === 'function'
         ? (alreadyWish
           ? '<button class="btn outline" type="button" disabled>Schon auf Wunschliste</button>'
           : '<button class="btn primary" type="button" data-wish>Auf Wunschliste</button>')
         : ''}
     </div>`, (form) => {
+    form.querySelector('[data-trade]')?.addEventListener('click', () => {
+      ctx.closeSheet();
+      ctx.addFriendCardToTrade(f, c);
+    });
     form.querySelector('[data-wish]')?.addEventListener('click', () => {
       ctx.addWishFromFriend(c);
       ctx.closeSheet();
