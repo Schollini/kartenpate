@@ -12,7 +12,7 @@ const GAMES_SET = new Set(GAMES_LIST);
 const KINDS_SET = new Set(['card', 'sealed']);
 const CURS_SET = new Set(['EUR', 'USD']);
 const PRIV_BOOL_KEYS = [
-  'sharing', 'avatar', 'showcase', 'dups', 'wishes',
+  'sharing', 'avatar', 'badges', 'showcase', 'dups', 'wishes',
   'sealed', 'collection', 'sets', 'prices', 'condition', 'showQty', 'stats',
 ];
 const BAD_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
@@ -37,6 +37,7 @@ export function defaultPrivacy() {
     sharing: true,
     displayName: '',
     avatar: true,
+    badges: true,
     games: [...GAMES_LIST],
     showcase: true,
     dups: true,
@@ -155,6 +156,12 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
     profile: {
       name: cleanStr(prof.name, 60) || cleanStr(fallbackName, 60),
       avatar: safeDataImg(prof.avatar),
+      ...(sharing && Array.isArray(prof.badges)
+        ? (() => {
+          const b = [...new Set(prof.badges.filter((id) => typeof id === 'string' && /^[a-z0-9-]{2,32}$/.test(id)))].slice(0, 3);
+          return b.length ? { badges: b } : {};
+        })()
+        : {}),
     },
     showcase,
     dups,

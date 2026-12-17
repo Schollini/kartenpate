@@ -1504,3 +1504,59 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .privacy-body { padding: 0 16px 14px; display: grid; gap: 10px; font-size: 13.5px; line-height: 1.45; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 12px; }
 .privacy-body p { margin: 0; }
 .privacy-body strong { color: var(--ink); }
+
+/* ---------- Ausgerüstete Abzeichen am Profil & Freunde (2.11.0) */
+
+.eq-strip { display: flex; flex-wrap: wrap; justify-content: center; gap: 6px; margin-top: 10px; }
+.eq-strip.compact { justify-content: flex-start; margin-top: 3px; margin-bottom: 2px; gap: 5px; }
+.eq-pill {
+  appearance: none; display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px 4px 4px;
+  border-radius: 999px; background: var(--surface); border: 1.5px solid color-mix(in srgb, var(--tier-c, var(--accent)) 55%, var(--line));
+  font: inherit; font-size: 12px; font-weight: 650; color: var(--ink); line-height: 1;
+}
+button.eq-pill { cursor: pointer; }
+button.eq-pill:active { transform: scale(.97); }
+.eq-pill img { width: 22px; height: 22px; border-radius: 50%; object-fit: cover; background: #F5F3EE; }
+.eq-roman {
+  font-size: 10px; font-weight: 800; padding: 2px 5px; border-radius: 999px;
+  background: var(--tier-c, var(--accent)); color: #FFFFFF; letter-spacing: .03em;
+}
+.eq-lbl { white-space: nowrap; max-width: 118px; overflow: hidden; text-overflow: ellipsis; }
+.eq-strip.compact .eq-pill { padding: 2px 6px 2px 2px; gap: 4px; }
+.eq-strip.compact .eq-pill img { width: 18px; height: 18px; }
+.eq-strip.compact .eq-roman { font-size: 9px; padding: 1px 4px; }
+
+.eq-cta-wrap { margin-top: 6px; text-align: center; }
+.eq-cta { font-size: 13px; display: inline-flex; align-items: center; gap: 5px; }
+.eq-cta svg { width: 14px; height: 14px; }
+
+.eq-sec { margin-top: 16px; }
+.eq-slots { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.eq-slot {
+  position: relative; border-radius: 14px; min-height: 82px; padding: 8px;
+  display: grid; align-items: center; justify-items: center; text-align: center;
+}
+.eq-slot.empty { border: 1.5px dashed var(--line); color: var(--ink-2); font-size: 12px; gap: 2px; align-content: center; }
+.eq-slot.empty small { font-size: 11px; opacity: .85; }
+.eq-slot.on {
+  background: var(--surface); border: 1.5px solid color-mix(in srgb, var(--tier-c, var(--accent)) 55%, var(--line));
+}
+.eq-slot-open {
+  appearance: none; border: 0; background: none; padding: 0; margin: 0; width: 100%; cursor: pointer;
+  display: grid; justify-items: center; gap: 5px; font: inherit; color: inherit;
+}
+.eq-slot-open img { width: 42px; height: 42px; border-radius: 10px; object-fit: cover; background: #F5F3EE; }
+.eq-slot-open span { display: grid; gap: 1px; width: 100%; }
+.eq-slot-open b { font-size: 11.5px; line-height: 1.15; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.eq-slot-open small { font-size: 10px; color: var(--tier-c, var(--ink-2)); font-weight: 700; }
+.eq-slot-x { position: absolute; top: 3px; right: 3px; width: 24px; height: 24px; color: var(--ink-2); }
+.eq-slot-x svg { width: 13px; height: 13px; }
+
+.badge-card.is-equipped { box-shadow: 0 0 0 2px color-mix(in srgb, var(--tier-c, var(--accent)) 35%, transparent); }
+.badge-eq-mark {
+  position: absolute; top: 5px; right: 5px; width: 20px; height: 20px; border-radius: 50%;
+  background: var(--tier-c, var(--accent)); color: #FFFFFF; display: grid; place-items: center;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
+}
+.badge-eq-mark svg { width: 11px; height: 11px; }
+.badge-sheet-eq { width: 100%; margin-top: 2px; }

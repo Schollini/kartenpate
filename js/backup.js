@@ -116,6 +116,9 @@ export async function importBackup(file) {
       if (!has(own.showcase) && has(data.profile.showcase)) merged.showcase = stripProto(data.profile.showcase);
       const avatar = safeDataImg(data.profile.avatar);
       if (!own.avatar && avatar) merged.avatar = avatar;
+      if ((!Array.isArray(own.badges) || !own.badges.length) && Array.isArray(data.profile.badges)) {
+        merged.badges = data.profile.badges.filter((id) => typeof id === 'string' && /^[a-z0-9-]{2,32}$/.test(id)).slice(0, 3);
+      }
       localStorage.setItem('karten.profile', JSON.stringify(merged));
     } catch { /* egal */ }
   }

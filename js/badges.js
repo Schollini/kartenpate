@@ -1,6 +1,7 @@
 // Sammler-Abzeichen (36 Stufen-Badges: 6 Disziplinen × 6 Prestige-Ränge)
 
 export const BADGES_KEY = 'karten.badgesSeen';
+export const MAX_EQUIPPED = 3;
 
 function escHtml(v) {
   return String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -93,6 +94,70 @@ export const BADGES = [
   makeBadge('hold-1y50', 'hold', 5, 'Langfrist-Archiv', 'img/badges/diamond-hands.jpg', 50, 'Stück ≥ 1 J.', '50 Exemplare über 1 Jahr gehalten.'),
   makeBadge('hold-1y250', 'hold', 6, 'Diamanthände', 'img/badges/diamond-hands.jpg', 250, 'Stück ≥ 1 J.', '250 Exemplare über 1 Jahr gehalten.'),
 ];
+
+export const BADGE_BY_ID = new Map(BADGES.map((b) => [b.id, b]));
+
+/**
+ * Validiert ausgerüstete Badge-IDs (max. 3, keine Duplikate; optional nur freigeschaltete).
+ */
+export function normalizeEquipped(rawIds, evaluated = null) {
+  if (!Array.isArray(rawIds)) return [];
+  const unlockedSet = Array.isArray(evaluated)
+    ? new Set(evaluated.filter((b) => b.unlocked).map((b) => b.id))
+    : null;
+  const out = [];
+  for (const id of rawIds) {
+    if (typeof id !== 'string' || !BADGE_BY_ID.has(id) || out.includes(id)) continue;
+    if (unlockedSet && !unlockedSet.has(id)) continue;
+    out.push(id);
+    if (out.length >= MAX_EQUIPPED) break;
+  }
+  return out;
+}
+
+/**
+ * Rüstet ein freigeschaltetes Abzeichen aus oder legt es ab (max. 3 Plätze).
+ */
+export function toggleEquipBadge(currentIds, badgeId, evaluated = null, { replaceOldest = false } = {}) {
+  const cur = normalizeEquipped(currentIds, evaluated);
+  if (!BADGE_BY_ID.has(badgeId)) return { ids: cur, status: 'locked' };
+  if (Array.isArray(evaluated)) {
+    const item = evaluated.find((b) => b.id === badgeId);
+    if (!item?.unlocked) return { ids: cur, status: 'locked' };
+  }
+  const idx = cur.indexOf(badgeId);
+  if (idx >= 0) {
+    return { ids: cur.filter((x) => x !== badgeId), status: 'unequipped' };
+  }
+  if (cur.length < MAX_EQUIPPED) {
+    return { ids: [...cur, badgeId], status: 'equipped' };
+  }
+  if (replaceOldest) {
+    return { ids: [...cur.slice(1), badgeId], status: 'replaced' };
+  }
+  return { ids: cur, status: 'full' };
+}
+
+/**
+ * Zeigt bis zu 3 ausgerüstete Abzeichen als Pins auf dem eigenen oder fremden Profil.
+ */
+export function equippedStripHtml(ids, { clickable = true, emptyCta = false, hasAnyUnlocked = false, compact = false, icon = null } = {}) {
+  const eq = normalizeEquipped(ids).map((id) => BADGE_BY_ID.get(id)).filter(Boolean);
+  if (!eq.length) {
+    if (emptyCta && hasAnyUnlocked) {
+      return `<div class="eq-cta-wrap"><a class="link-btn eq-cta" href="#/abzeichen">${icon?.star || ''}Bis zu ${MAX_EQUIPPED} Abzeichen am Profil ausrüsten</a></div>`;
+    }
+    return '';
+  }
+  return `<div class="eq-strip${compact ? ' compact' : ''}" aria-label="Ausgerüstete Abzeichen">
+    ${eq.map((b) => {
+      const inner = `<img src="${escHtml(b.img)}" alt="" loading="lazy" decoding="async"><span class="eq-roman" aria-hidden="true">${escHtml(b.tierRoman)}</span>${compact ? '' : `<span class="eq-lbl">${escHtml(b.name)}</span>`}`;
+      return clickable
+        ? `<button class="eq-pill tier-${escHtml(b.tierKey)}" type="button" data-act="badge-open" data-id="${escHtml(b.id)}" title="${escHtml(b.name)} (${escHtml(b.tierLabel)})">${inner}</button>`
+        : `<span class="eq-pill tier-${escHtml(b.tierKey)}" title="${escHtml(b.name)} (${escHtml(b.tierLabel)})">${inner}</span>`;
+    }).join('')}
+  </div>`;
+}
 
 function fmtDe(n) {
   return Math.round(Number(n) || 0).toLocaleString('de-DE');
@@ -230,11 +295,12 @@ export function checkNewUnlocks(evaluated, ls) {
   return fresh;
 }
 
-function badgeCardHtml(b, icon, { compact = false } = {}) {
-  return `<button class="badge-card tier-${escHtml(b.tierKey)}${b.unlocked ? ' on' : ' locked'}" type="button" data-act="badge-open" data-id="${escHtml(b.id)}" aria-label="${escHtml(b.name)} (${escHtml(b.tierLabel)}${b.unlocked ? ', freigeschaltet' : ', noch gesperrt'})">
+function badgeCardHtml(b, icon, { compact = false, equipped = false } = {}) {
+  return `<button class="badge-card tier-${escHtml(b.tierKey)}${b.unlocked ? ' on' : ' locked'}${equipped ? ' is-equipped' : ''}" type="button" data-act="badge-open" data-id="${escHtml(b.id)}" aria-label="${escHtml(b.name)} (${escHtml(b.tierLabel)}${equipped ? ', ausgerüstet' : b.unlocked ? ', freigeschaltet' : ', noch gesperrt'})">
     <span class="badge-art">
       <img src="${escHtml(b.img)}" alt="" loading="lazy" decoding="async">
       <span class="badge-roman" aria-hidden="true">${escHtml(b.tierRoman)}</span>
+      ${equipped ? `<span class="badge-eq-mark" title="Am Profil ausgerüstet" aria-hidden="true">${icon?.star || '★'}</span>` : ''}
       ${b.unlocked ? '' : `<span class="badge-lock" aria-hidden="true">${icon?.lock || ''}</span>`}
     </span>
     <span class="badge-name">${escHtml(b.name)}</span>
@@ -272,25 +338,45 @@ export function profileBadgesHtml(evaluated, { icon } = {}) {
 /**
  * Vollansicht aller 36 Abzeichen (#/abzeichen), gruppiert in 6 Disziplinen × 6 Stufen.
  */
-export function viewBadges(evaluated, { filter = 'all', icon } = {}) {
+export function viewBadges(evaluated, { filter = 'all', equipped = [], icon } = {}) {
   if (typeof document !== 'undefined') document.title = 'Abzeichen · Cultor TCG';
   const list = Array.isArray(evaluated) ? evaluated : [];
+  const eqIds = normalizeEquipped(equipped, list);
+  const eqSet = new Set(eqIds);
   const unlockedCount = list.filter((b) => b.unlocked).length;
   const pct = list.length ? Math.round((unlockedCount / list.length) * 100) : 0;
 
   const filtered = list.filter((b) => (filter === 'unlocked' ? b.unlocked : filter === 'locked' ? !b.unlocked : true));
+
+  const slotsHtml = [0, 1, 2].map((idx) => {
+    const id = eqIds[idx];
+    const b = id ? BADGE_BY_ID.get(id) : null;
+    if (!b) return `<div class="eq-slot empty"><span>Platz ${idx + 1}</span><small>${unlockedCount ? 'Unten wählen' : 'Noch gesperrt'}</small></div>`;
+    return `<div class="eq-slot on tier-${escHtml(b.tierKey)}">
+      <button class="eq-slot-open" type="button" data-act="badge-open" data-id="${escHtml(b.id)}">
+        <img src="${escHtml(b.img)}" alt="">
+        <span><b>${escHtml(b.name)}</b><small>${escHtml(b.tierLabel)} · ${escHtml(b.tierRoman)}</small></span>
+      </button>
+      <button class="icon-btn eq-slot-x" type="button" data-act="badge-unequip" data-id="${escHtml(b.id)}" aria-label="${escHtml(b.name)} vom Profil ablegen">${icon?.close || '×'}</button>
+    </div>`;
+  }).join('');
 
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon?.back || ''}</button></div>
     <header class="page-hero"><div>
       <p class="eyebrow">Ruhmeshalle · 6 Disziplinen</p>
       <h1 class="display">Abzeichen</h1>
-      <p class="hero-sub">${unlockedCount} von ${list.length} freigeschaltet (${pct} %) – von Bronze (I) bis Diamant (VI).</p>
+      <p class="hero-sub">${unlockedCount} von ${list.length} freigeschaltet (${pct} %) – bis zu ${MAX_EQUIPPED} kannst du am Profil zur Schau stellen.</p>
     </div></header>
 
     <div class="badge-overall lg" aria-hidden="true"><span style="width:${pct}%"></span></div>
 
-    <div class="pills sort-pills" role="group" aria-label="Abzeichen filtern" style="margin-top:14px">
+    <section class="eq-sec">
+      <h2 class="sub-title">Ausgerüstet am Profil <span class="count">${eqIds.length} von ${MAX_EQUIPPED}</span></h2>
+      <div class="eq-slots">${slotsHtml}</div>
+    </section>
+
+    <div class="pills sort-pills" role="group" aria-label="Abzeichen filtern" style="margin-top:16px">
       <button class="pill" type="button" data-act="badge-filter" data-f="all" aria-pressed="${filter === 'all'}">Alle (${list.length})</button>
       <button class="pill" type="button" data-act="badge-filter" data-f="unlocked" aria-pressed="${filter === 'unlocked'}">Freigeschaltet (${unlockedCount})</button>
       <button class="pill" type="button" data-act="badge-filter" data-f="locked" aria-pressed="${filter === 'locked'}">Offen (${list.length - unlockedCount})</button>
@@ -304,7 +390,7 @@ export function viewBadges(evaluated, { filter = 'all', icon } = {}) {
       return `<section class="badge-cat">
         <h2 class="sub-title">${escHtml(cat.name)} <span class="count">${catDone} von ${catAll.length}</span></h2>
         <div class="badge-grid">
-          ${catItems.map((b) => badgeCardHtml(b, icon)).join('')}
+          ${catItems.map((b) => badgeCardHtml(b, icon, { equipped: eqSet.has(b.id) })).join('')}
         </div>
       </section>`;
     }).join('') || `<div class="empty"><p>In dieser Ansicht gibt es gerade keine Abzeichen.</p></div>`}`;
@@ -366,6 +452,16 @@ async function renderShareCardBlob(badge) {
  */
 export function openBadgeSheet(badge, ctx) {
   if (!badge) return;
+  const isEq = Boolean(ctx.isEquipped);
+  const eqCount = Number(ctx.equippedCount) || 0;
+  const canEquip = badge.unlocked && typeof ctx.onToggleEquip === 'function';
+  const eqBtnHtml = !canEquip ? ''
+    : isEq
+      ? `<button class="btn outline block" type="button" data-equip-btn>${ctx.icon?.star || ''}Vom Profil ablegen</button>`
+      : eqCount < MAX_EQUIPPED
+        ? `<button class="btn primary block" type="button" data-equip-btn>${ctx.icon?.star || ''}Am Profil ausrüsten (${eqCount}/${MAX_EQUIPPED})</button>`
+        : `<button class="btn primary block" type="button" data-equip-btn data-replace="1">${ctx.icon?.star || ''}Gegen ältestes tauschen (${MAX_EQUIPPED}/${MAX_EQUIPPED})</button>`;
+
   ctx.openSheet(`
     <div class="badge-sheet">
       <div class="badge-sheet-art tier-${escHtml(badge.tierKey)}${badge.unlocked ? '' : ' locked'}">
@@ -377,16 +473,23 @@ export function openBadgeSheet(badge, ctx) {
       <h2 class="sheet-title">${escHtml(badge.name)}</h2>
       <p class="sheet-sub">${escHtml(badge.desc)}</p>
       ${badge.unlocked
-        ? '<span class="badge-pill ok">Freigeschaltet</span>'
+        ? `<span class="badge-pill ok">${isEq ? 'Am Profil ausgerüstet' : 'Freigeschaltet'}</span>`
         : `<div class="badge-prog">
             <div class="badge-prog-track"><span class="badge-prog-fill" style="width:${badge.pct}%"></span></div>
             <span class="muted small">${escHtml(badge.hint)}</span>
           </div>`}
+      ${eqBtnHtml ? `<div class="badge-sheet-eq">${eqBtnHtml}</div>` : ''}
       <div class="sheet-actions${badge.unlocked ? '' : ' single'}">
-        ${badge.unlocked ? `<button class="btn primary" type="button" data-share-badge>${ctx.icon?.share || ''}Als Bild teilen / sichern</button>` : ''}
+        ${badge.unlocked ? `<button class="btn outline" type="button" data-share-badge>${ctx.icon?.share || ''}Als Bild teilen / sichern</button>` : ''}
         <button class="btn outline" type="button" data-close>Schließen</button>
       </div>
     </div>`, (form) => {
+    const eqBtn = form.querySelector('[data-equip-btn]');
+    if (eqBtn) {
+      eqBtn.addEventListener('click', () => {
+        ctx.onToggleEquip(badge.id, { replaceOldest: eqBtn.dataset.replace === '1' });
+      });
+    }
     const shareBtn = form.querySelector('[data-share-badge]');
     if (!shareBtn) return;
     shareBtn.addEventListener('click', async () => {

@@ -4,21 +4,22 @@ import * as Games from './games.js';
 import { icon } from './icons.js';
 import { qrcode } from './vendor/qrcode.mjs';
 import * as FriendsNet from './friends-net.js';
+import * as Badges from './badges.js';
 
 const esc = (v) => String(v ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
 export const PRIVACY_PRESETS = {
   trade: {
     label: 'Nur Tauschen',
-    patch: { sharing: true, showcase: false, dups: true, wishes: true, sealed: false, collection: false, sets: false, prices: false, condition: true, showQty: true, stats: false },
+    patch: { sharing: true, badges: false, showcase: false, dups: true, wishes: true, sealed: false, collection: false, sets: false, prices: false, condition: true, showQty: true, stats: false },
   },
   friends: {
     label: 'Freunde',
-    patch: { sharing: true, showcase: true, dups: true, wishes: true, sealed: false, collection: false, sets: false, prices: false, condition: true, showQty: true, stats: false },
+    patch: { sharing: true, badges: true, showcase: true, dups: true, wishes: true, sealed: false, collection: false, sets: false, prices: false, condition: true, showQty: true, stats: false },
   },
   all: {
     label: 'Alles',
-    patch: { sharing: true, showcase: true, dups: true, wishes: true, sealed: true, collection: true, sets: true, prices: true, condition: true, showQty: true, stats: true },
+    patch: { sharing: true, badges: true, showcase: true, dups: true, wishes: true, sealed: true, collection: true, sets: true, prices: true, condition: true, showQty: true, stats: true },
   },
   none: {
     label: 'Nichts',
@@ -113,6 +114,10 @@ export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
   const byId = new Map(cards.map((c) => [c.id, c]));
 
   const profileOut = { name, avatar };
+  if (p.badges) {
+    const eqBadges = Badges.normalizeEquipped(ctx.equippedBadges || prof.badges || []);
+    if (eqBadges.length) profileOut.badges = eqBadges;
+  }
   if (p.stats) {
     const visibleCards = cards.filter((c) => allowedGames.has(gameOf(c)) && withinCap(c));
     const onlyCards = visibleCards.filter((c) => c.kind !== 'sealed');
@@ -248,6 +253,7 @@ export function privacySummary(priv, ownAlbums = []) {
     parts.push(priv.games.length ? priv.games.map((id) => Games.gameName(id)).join(', ') : 'Kein Spiel');
   }
   if (priv.showcase) parts.push('Vitrine');
+  if (priv.badges) parts.push('Abzeichen');
   if (priv.dups) parts.push('Doppelte');
   const validAlbums = (priv.albumIds || []).filter((id) => ownAlbums.some((a) => a.id === id));
   if (validAlbums.length) parts.push(validAlbums.length === 1 ? '1 Album' : `${validAlbums.length} Alben`);
@@ -330,6 +336,7 @@ export function viewFriends(ctx) {
         ${avatarHtml(displayName, avatar)}
         <span class="fr-info">
           <b>${esc(displayName)}${f.privacy ? ` <span class="fr-priv-dot" title="Eigene Privatsphäre-Regeln">${icon.lock}</span>` : ''}</b>
+          ${f.status === 'ok' && snap?.sharing !== false && snap?.profile?.badges?.length ? Badges.equippedStripHtml(snap.profile.badges, { clickable: false, compact: true }) : ''}
           <span class="fr-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</span>
           ${matchCount ? `<span class="fr-match-pill">${matchCount} Tausch-Treffer</span>` : ''}
         </span>
@@ -487,6 +494,7 @@ export function viewFriendDetail(id, ctx) {
       ${avatarHtml(displayName, snap?.profile?.avatar || '', true)}
       <h1>${esc(displayName)}</h1>
       ${statBits.length ? `<p>${esc(statBits.join(' · '))}</p>` : ''}
+      ${f.status === 'ok' && snap?.sharing !== false && snap?.profile?.badges?.length ? Badges.equippedStripHtml(snap.profile.badges, { clickable: false }) : ''}
       ${f.privacy ? '<p class="fr-custom-note">Eigene Privatsphäre-Regeln aktiv</p>' : ''}
     </div>
     ${f.note ? `<div class="fr-note-box"><b>Private Notiz:</b> ${esc(f.note)}</div>` : ''}
@@ -640,6 +648,7 @@ export function openPrivacySheet(ctx, friendId = null) {
       <div class="fr-priv-group">
         ${switchRow('sharing', 'Teilen aktiv', 'Aus pausiert sofort alle Freigaben', cur.sharing)}
         ${switchRow('avatar', 'Profilbild zeigen', 'Dein Name wird immer angezeigt', cur.avatar)}
+        ${switchRow('badges', 'Ausgerüstete Abzeichen zeigen', 'Deine bis zu 3 Pins am Profil', cur.badges)}
         ${switchRow('stats', 'Karten- & Set-Anzahl zeigen', 'Zähler ohne Geldwert', cur.stats)}
       </div>
       ${!isFriend ? `<label class="field" style="margin-top:8px"><span>Anzeigename für Freunde (optional)</span>
@@ -691,6 +700,7 @@ export function openPrivacySheet(ctx, friendId = null) {
         sharing: form.sharing.checked,
         displayName: !isFriend && form.displayName ? form.displayName.value : cur.displayName,
         avatar: form.avatar.checked,
+        badges: form.badges.checked,
         games: Games.GAMES.map((gm) => gm.id).filter((id) => form[`game_${id}`]?.checked),
         showcase: form.showcase.checked,
         dups: form.dups.checked,
@@ -717,6 +727,7 @@ export function openPrivacySheet(ctx, friendId = null) {
       const snap = buildSnapshotFor(f || null, ctx, p);
       const scN = Object.values(snap.showcase || {}).reduce((n, l) => n + l.length, 0);
       const bits = [];
+      if (snap.profile?.badges?.length) bits.push(`Abzeichen ${snap.profile.badges.length}`);
       if (scN) bits.push(`Vitrine ${scN}`);
       if (snap.dups.length) bits.push(`Doppelte ${snap.dups.length}`);
       if (snap.albums.length) bits.push(`${snap.albums.length} ${snap.albums.length === 1 ? 'Album' : 'Alben'}`);

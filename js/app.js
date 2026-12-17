@@ -16,7 +16,7 @@ import * as Trade from './trade.js';
 import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 
-export const APP_VERSION = '2.10.0';
+export const APP_VERSION = '2.11.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -403,6 +403,7 @@ function friendsCtx() {
     albums: albums(),
     wishes: wishes(),
     profile: prefs.profile,
+    equippedBadges: equippedBadges(),
     showcaseIds,
     qtyOf,
     gameOf,
@@ -503,6 +504,12 @@ function evalAllBadges() {
     holdingInfo: Sales.holdingInfo,
   });
 }
+function equippedBadges(evaluated = evalAllBadges()) {
+  return Badges.normalizeEquipped(prefs.profile.badges || [], evaluated);
+}
+function setEquippedBadges(ids) {
+  prefs.profile = { ...prefs.profile, badges: Badges.normalizeEquipped(ids) };
+}
 function notifyNewBadges() {
   const fresh = Badges.checkNewUnlocks(evalAllBadges(), ls);
   if (!fresh.length) return;
@@ -538,7 +545,10 @@ function render() {
   else if (page === 'freund') html = FriendsUI.viewFriendDetail(arg, friendsCtx());
   else if (page === 'tausch') html = Trade.viewTrade(arg, tradeCtx());
   else if (page === 'verkaeufe') html = Sales.viewSales(salesCtx());
-  else if (page === 'abzeichen') html = Badges.viewBadges(evalAllBadges(), { filter: badgeFilter, icon });
+  else if (page === 'abzeichen') {
+    const ev = evalAllBadges();
+    html = Badges.viewBadges(ev, { filter: badgeFilter, equipped: equippedBadges(ev), icon });
+  }
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'set') html = viewSet(arg);
@@ -3320,6 +3330,8 @@ function viewProfile() {
   const initial = name ? name.trim()[0].toUpperCase() : '';
   const first = cards.length ? cards[cards.length - 1].createdAt : '';
   const sets = new Set(cards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':')));
+  const evalBadges = evalAllBadges();
+  const eqBadges = equippedBadges(evalBadges);
   // Vitrinen untereinander: Pokémon, One Piece, Yu-Gi-Oh!
   const filled = Games.GAMES.map((g) => ({ g, show: showcaseIds(g.id).map(byId) })).filter((x) => x.show.length);
   const open = Games.GAMES.filter((g) => gameAll(g.id).length && !showcaseIds(g.id).length);
@@ -3346,6 +3358,7 @@ function viewProfile() {
       <button class="avatar" type="button" data-act="profile-edit" aria-label="Profil bearbeiten">${p.avatar ? `<img class="avatar-img" src="${esc(p.avatar)}" alt="">` : initial ? esc(initial) : icon.user}<span class="avatar-edit" aria-hidden="true">${icon.edit}</span></button>
       <h1>${esc(name || 'Dein Profil')}</h1>
       <p>${first ? `Sammelt seit ${esc(fmtDate(first, { month: 'long', year: 'numeric' }))}` : 'Noch keine Karten gescannt'}</p>
+      ${Badges.equippedStripHtml(eqBadges, { clickable: true, emptyCta: true, hasAnyUnlocked: evalBadges.some((b) => b.unlocked), icon })}
       ${name && p.avatar ? '' : `<button class="link-btn" type="button" data-act="profile-edit">${name ? 'Profilbild hinzufügen' : 'Namen und Profilbild eintragen'}</button>`}
     </div>
     <div class="stats">
@@ -3353,7 +3366,7 @@ function viewProfile() {
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
-    ${Badges.profileBadgesHtml(evalAllBadges(), { icon })}
+    ${Badges.profileBadgesHtml(evalBadges, { icon })}
     ${showcase}`;
 }
 
@@ -4120,8 +4133,41 @@ app.addEventListener('click', async (e) => {
     }
 
     case 'badge-open': {
-      const b = evalAllBadges().find((x) => x.id === (el.dataset.id || arg));
-      if (b) Badges.openBadgeSheet(b, { openSheet, closeSheet, toast, icon });
+      const ev = evalAllBadges();
+      const b = ev.find((x) => x.id === (el.dataset.id || arg));
+      if (!b) break;
+      const eq = equippedBadges(ev);
+      Badges.openBadgeSheet(b, {
+        openSheet,
+        closeSheet,
+        toast,
+        icon,
+        isEquipped: eq.includes(b.id),
+        equippedCount: eq.length,
+        onToggleEquip: (bid, opts = {}) => {
+          const curEv = evalAllBadges();
+          const res = Badges.toggleEquipBadge(equippedBadges(curEv), bid, curEv, opts);
+          if (res.status === 'locked') { toast('Dieses Abzeichen ist noch gesperrt.'); return; }
+          if (res.status === 'full') { toast(`Maximal ${Badges.MAX_EQUIPPED} Abzeichen gleichzeitig ausrüstbar.`); return; }
+          setEquippedBadges(res.ids);
+          closeSheet();
+          render();
+          toast(res.status === 'unequipped'
+            ? 'Abzeichen vom Profil abgelegt'
+            : res.status === 'replaced'
+              ? 'Abzeichen am Profil getauscht'
+              : 'Abzeichen am Profil ausgerüstet');
+        },
+      });
+      break;
+    }
+    case 'badge-unequip': {
+      const bid = el.dataset.id || arg;
+      const cur = equippedBadges();
+      if (!cur.includes(bid)) break;
+      setEquippedBadges(cur.filter((x) => x !== bid));
+      render();
+      toast('Abzeichen vom Profil abgelegt');
       break;
     }
     case 'badge-filter':
