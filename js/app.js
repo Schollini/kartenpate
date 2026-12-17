@@ -6,15 +6,16 @@ import * as Img from './images.js';
 import * as Backup from './backup.js';
 import { icon } from './icons.js';
 import { esc, fmtMoney, fmtDate, todayISO, toast, openSheet, closeSheet, confirmDialog, viewImage } from './ui.js';
-import { lineChart, bindCharts } from './charts.js';
+import { lineChart, dailyDeltaBars, bindCharts } from './charts.js';
 import * as Games from './games.js';
 import * as Sealed from './sealed.js';
 import { showWelcome, welcomed } from './welcome.js';
 import * as FriendsNet from './friends-net.js';
 import * as FriendsUI from './friends-ui.js';
 import * as Trade from './trade.js';
+import * as Sales from './sales.js';
 
-export const APP_VERSION = '2.8.0';
+export const APP_VERSION = '2.9.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -427,6 +428,41 @@ function tradeCtx() {
     render,
   };
 }
+function salesCtx() {
+  return {
+    ls,
+    byId,
+    value,
+    buyOf,
+    qtyOf,
+    gameOf,
+    isSealed,
+    esc,
+    fmtDate,
+    todayISO,
+    parseEuro,
+    openSheet,
+    closeSheet,
+    toast,
+    render,
+    icon,
+    applySaleInventory: async (id, sellQty) => {
+      const c = byId(id);
+      if (!c) return;
+      const avail = qtyOf(c);
+      if (sellQty >= avail) {
+        await removeCard(id, { undo: false });
+        location.hash = '#/sammlung';
+      } else {
+        c.qty = avail - sellQty;
+        await DB.putCard(c);
+        await loadCards();
+        scheduleFriendsPublish();
+        render();
+      }
+    },
+  };
+}
 function scheduleFriendsPublish() {
   if (FriendsNet.hasFriends()) FriendsNet.schedulePublish((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
 }
@@ -436,7 +472,7 @@ function renderTabbar(page) {
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' },
     { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
     { href: '#/freunde', label: 'Freunde', ic: icon.users, on: ['freunde', 'freund', 'tausch'].includes(page) },
-    { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine'].includes(page) },
+    { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine', 'verkaeufe'].includes(page) },
   ];
   tabbar.innerHTML = tabs.map((t) => `<a href="${t.href}" ${t.on ? 'aria-current="page"' : ''}>${t.ic}<span>${t.label}</span></a>`).join('');
 }
@@ -454,6 +490,7 @@ function render() {
   else if (page === 'freunde') html = FriendsUI.viewFriends(friendsCtx());
   else if (page === 'freund') html = FriendsUI.viewFriendDetail(arg, friendsCtx());
   else if (page === 'tausch') html = Trade.viewTrade(arg, tradeCtx());
+  else if (page === 'verkaeufe') html = Sales.viewSales(salesCtx());
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'set') html = viewSet(arg);
@@ -589,15 +626,16 @@ function valueCard() {
 
 // Größter Gewinner und Verlierer
 function moversStrip() {
-  const moves = cards.map((c) => ({ c, m: priceChange(c, 'last') || priceChange(c, '7') })).filter((x) => x.m && Math.abs(x.m.pct) >= 0.005);
+  const moves = cards.map((c) => ({ c, m: priceChange(c, '1') || priceChange(c, 'last') || priceChange(c, '7') })).filter((x) => x.m && Math.abs(x.m.pct) >= 0.005);
   if (!moves.length) return '';
   moves.sort((a, b) => b.m.pct - a.m.pct);
   const top = moves[0].m.pct > 0 ? moves[0] : null;
   const low = moves[moves.length - 1].m.pct < 0 ? moves[moves.length - 1] : null;
   const item = (x) => {
     const up = x.m.pct > 0;
+    const eurDiff = Games.toEur(x.m.diff, x.m.currency);
     return `<a class="mv-card" href="#/karte/${esc(x.c.id)}"><span class="mv-img">${cardImg(thumbSrc(x.c))}</span>
-      <span class="mv-info"><b>${esc(x.c.name)}</b><span class="move ${up ? 'up' : 'down'}"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${esc(fmtPct(x.m.pct))}</span><small>${esc(fmtPrice(x.m.to, x.m.currency))}</small></span></a>`;
+      <span class="mv-info"><b>${esc(x.c.name)}</b><span class="move ${up ? 'up' : 'down'}"><span aria-hidden="true">${up ? '▲' : '▼'}</span> ${esc(fmtPct(x.m.pct))} · ${esc(signMoney(eurDiff, 'EUR'))}</span><small>${esc(fmtPrice(x.m.to, x.m.currency))}</small></span></a>`;
   };
   return `<section class="start-sec"><h2 class="sec-head"><span>Zuletzt bewegt</span><a href="#/sammlung" data-act="open-collection" data-view="kurse">Kurse</a></h2>
     <div class="mv-row">${[top, low].filter(Boolean).map(item).join('')}</div></section>`;
@@ -614,21 +652,47 @@ function wishHitsNotice() {
     <a class="link-btn" href="${hits.length === 1 ? `#/wunsch/${esc(w.id)}` : '#/sammlung'}" ${hits.length === 1 ? '' : `data-act="open-wishes" data-game="${esc(gameOf(w))}"`}>Ansehen</a></div></div>`;
 }
 
-// Erinnerung an die Sicherung: Die Sammlung liegt nur auf diesem Gerät
+// Backup-Ampel & Erinnerung: Die Sammlung liegt nur auf diesem Gerät
 const DAY = 86400000;
+function backupStatus() {
+  const total = countOf(cards);
+  const atIso = ls.get('karten.backupAt', '');
+  const at = Date.parse(atIso) || 0;
+  const savedCount = Number(ls.get('karten.backupCount', '0')) || 0;
+  const days = at ? Math.max(0, Math.floor((Date.now() - at) / DAY)) : null;
+  const createdAfter = at ? cards.filter((c) => Date.parse(c.createdAt || '') > at).length : total;
+  const newCount = at ? Math.max(createdAfter, Math.max(0, total - savedCount)) : total;
+  if (!total) return { level: 'empty', days, newCount: 0, at: '', short: 'Noch keine Karten' };
+  if (!at) return { level: total >= 3 ? 'bad' : 'warn', days: null, newCount: total, at: '', short: 'Noch nie' };
+  let level = 'ok';
+  if (days >= 30 || newCount >= 15) level = 'bad';
+  else if (days >= 14 || newCount >= 5) level = 'warn';
+  const datePart = fmtDate(atIso, { day: 'numeric', month: 'numeric' });
+  const short = level === 'ok'
+    ? `Aktuell (${datePart})`
+    : newCount >= 5
+      ? `${newCount} neu seit ${datePart}`
+      : `Vor ${days} Tagen`;
+  return { level, days, newCount, at: atIso, short };
+}
 function backupDue() {
   if (countOf(cards) < 3) return false;
-  const at = Date.parse(ls.get('karten.backupAt', '')) || 0;
   const snooze = Date.parse(ls.get('karten.backupSnooze', '')) || 0;
   if (Date.now() - snooze < 7 * DAY) return false;
-  const newest = cards.reduce((m, c) => (c.createdAt > m ? c.createdAt : m), '');
-  if (at && Date.parse(newest) <= at) return false; // seitdem nichts Neues
-  return !at || Date.now() - at > 14 * DAY;
+  const st = backupStatus();
+  return !st.at || st.days >= 30 || st.newCount >= 15;
 }
 function backupNotice() {
   if (!backupDue()) return '';
-  const at = ls.get('karten.backupAt', '');
-  return `<div class="notice backup-notice">${icon.shield}<div><p>Deine ${plural(countOf(cards), 'Karte', 'Karten')} liegen nur auf diesem Gerät. ${at ? `Letzte Sicherung am ${esc(fmtDate(at))}.` : 'Du hast noch keine Sicherung.'} Entfernst du die App vom Home-Bildschirm, können die Daten weg sein.</p>
+  const st = backupStatus();
+  const reason = !st.at
+    ? 'Du hast noch keine Sicherung.'
+    : st.days >= 30 && st.newCount > 0
+      ? `Letzte Sicherung vor ${st.days} Tagen (${st.newCount} neue Einträge).`
+      : st.days >= 30
+        ? `Letzte Sicherung vor ${st.days} Tagen.`
+        : `${st.newCount} neue Einträge seit der letzten Sicherung.`;
+  return `<div class="notice backup-notice">${icon.shield}<div><p>Deine ${plural(countOf(cards), 'Karte', 'Karten')} liegen nur auf diesem Gerät. ${esc(reason)} Mit 1 Tipp sichern.</p>
     <div class="notice-btns"><button class="link-btn" type="button" data-act="export">Jetzt sichern</button><button class="link-btn quiet" type="button" data-act="backup-later">Später</button></div></div></div>`;
 }
 
@@ -840,6 +904,47 @@ function choiceBtn(d, act, idx) {
 
 // ---------- Preis anzeigen
 
+function priceMomentumBlock(c, overrideCurVal = null) {
+  const p = c?.price;
+  if (!p || !Number.isFinite(p.value)) return '';
+  const cur = p.currency;
+  const wins = [
+    ['1 Tag', priceChange(c, '1')],
+    ['7 Tage', priceChange(c, '7')],
+    ['30 Tage', priceChange(c, '30')],
+    ['Verlauf', priceChange(c, 'scan')],
+  ].filter(([, m]) => m);
+
+  const cardsHtml = wins.length ? `<div class="momentum-row">${wins.map(([lbl, m]) => {
+    const dir = Math.abs(m.pct) < 0.0005 ? 'flat' : m.pct > 0 ? 'up' : 'down';
+    const arrow = dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●';
+    const eurDiff = Games.toEur(m.diff, m.currency);
+    return `<div class="mom-card ${dir}">
+      <span class="mom-lbl">${esc(lbl)}</span>
+      <span class="mom-val">${arrow} ${esc(signMoney(eurDiff, 'EUR'))}</span>
+      <span class="mom-pct">${esc(fmtPct(m.pct))}</span>
+    </div>`;
+  }).join('')}</div>` : '';
+
+  const curVal = overrideCurVal ?? p.value;
+  const pool = [p.low, p.avg30, p.avg7, p.avg1, p.mid, p.high, curVal].filter((v) => Number.isFinite(v) && v > 0);
+  let rangeHtml = '';
+  if (pool.length >= 2) {
+    const min = Math.min(...pool);
+    const max = Math.max(...pool);
+    if (max - min >= 0.02) {
+      const pctPos = Math.max(3, Math.min(97, Math.round(((curVal - min) / (max - min)) * 100)));
+      const day = priceChange(c, '1') || priceChange(c, '7') || priceChange(c, '30');
+      const barCls = day ? (day.pct > 0.0005 ? 'up' : day.pct < -0.0005 ? 'down' : '') : '';
+      rangeHtml = `<div class="range-box" aria-label="Preisspanne von ${esc(fmtPrice(min, cur))} bis ${esc(fmtPrice(max, cur))}">
+        <div class="range-labels"><span>Tief ${esc(fmtPrice(min, cur))}</span><span>Spanne</span><span>Hoch ${esc(fmtPrice(max, cur))}</span></div>
+        <div class="range-track"><span class="range-fill ${barCls}" style="width:${pctPos}%"></span><span class="range-dot ${barCls}" style="left:${pctPos}%"></span></div>
+      </div>`;
+    }
+  }
+  return cardsHtml + rangeHtml;
+}
+
 function priceBlock(c) {
   const p = c.price;
   if (!p) {
@@ -857,14 +962,12 @@ function priceBlock(c) {
     : p.source === 'cardmarket'
       ? [['Ab', p.low, cur], ['Ø 7 Tage', p.avg7, cur], ['Ø 30 Tage', p.avg30, cur]]
       : [['Niedrig', p.low, cur], ['Mittel', p.mid, cur], ['Hoch', p.high, cur]];
-  const hist = (c.history || []).filter((h) => h.c === cur);
+  const dayM = priceChange(c, '1') || priceChange(c, 'scan');
   let change = '';
-  if (hist.length > 1) {
-    const first = hist[0];
-    const diff = Games.toEur(p.value - first.v, cur);
-    if (Math.abs(diff) >= 0.01) {
-      change = `<span class="price-change ${diff > 0 ? 'up' : 'down'}">${diff > 0 ? '+' : '−'}${esc(fmtMoney(Math.abs(diff)))} seit ${esc(fmtDate(first.d, { day: 'numeric', month: 'numeric' }))}</span>`;
-    }
+  if (dayM && Math.abs(dayM.pct) >= 0.0005) {
+    const dir = dayM.pct > 0 ? 'up' : 'down';
+    const eurDiff = Games.toEur(dayM.diff, dayM.currency);
+    change = `<span class="price-change ${dir}">${dayM.pct > 0 ? '▲ +' : '▼ −'}${esc(fmtMoney(Math.abs(eurDiff)))} (${esc(fmtPct(dayM.pct))})</span>`;
   }
   const stand = fmtDate(p.updated || c.priceAt);
   const source = game === 'pokemon' ? `${p.source === 'cardmarket' ? 'Cardmarket-Preisführer' : 'TCGplayer'}, über TCGdex`
@@ -873,6 +976,7 @@ function priceBlock(c) {
   return `<div class="price-block">
     <div class="price-main"><span class="price-big">${esc(fmtPrice(p.value, cur))}</span>${change}</div>
     <div class="price-label">${label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
+    ${priceMomentumBlock(c)}
     ${facts.length ? `<dl class="price-facts">${facts.map(([k, v, fc]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtPrice(v, fc || cur)) : '–'}</dd></div>`).join('')}</dl>` : ''}
     <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${source}${esc(fxNote)}</p>
   </div>`;
@@ -2015,8 +2119,9 @@ const pctFmt = new Intl.NumberFormat('de-DE', { style: 'percent', maximumFractio
 const fmtPct = (v) => pctFmt.format(v).replace('-', '−');
 const signMoney = (v, cur) => `${v > 0 ? '+' : v < 0 ? '−' : '±'}${fmtMoney(Math.abs(v), cur)}`;
 
-// Vergleichszeiträume: eigene Aufzeichnung oder Cardmarket-Durchschnitte
+// Vergleichszeiträume: Vortag (avg1/Verlauf), letzte Aktualisierung oder Cardmarket-Durchschnitte
 const PERIODS = [
+  ['1', 'Heute / 1T'],
   ['last', 'Seit letztem Mal'],
   ['7', '7 Tage'],
   ['30', '30 Tage'],
@@ -2028,7 +2133,13 @@ function priceChange(c, period) {
   const p = c.price;
   if (!p?.value) return null;
   let from = null;
-  if (period === 'last') from = c.prev?.c === p.currency ? c.prev.v : null;
+  if (period === '1') {
+    if (Number.isFinite(p.avg1) && p.avg1 > 0) from = p.avg1;
+    else {
+      const h = (c.history || []).filter((x) => x.c === p.currency && Number.isFinite(x.v));
+      if (h.length >= 2) from = h[h.length - 2].v;
+    }
+  } else if (period === 'last') from = c.prev?.c === p.currency ? c.prev.v : null;
   else if (period === 'scan') {
     const h = (c.history || []).filter((x) => x.c === p.currency);
     from = h.length > 1 ? h[0].v : null;
@@ -2049,6 +2160,7 @@ function movePill(m) {
 
 function periodNote(period) {
   return {
+    1: 'Heutiger Trendpreis im Vergleich zum Vortages-Schnitt oder deinem vorherigen Verlaufspunkt.',
     last: 'Vergleich mit dem Preis vor deiner letzten Aktualisierung.',
     7: 'Heutiger Trendpreis gegenüber dem Durchschnitt der letzten 7 Tage auf Cardmarket.',
     30: 'Heutiger Trendpreis gegenüber dem Durchschnitt der letzten 30 Tage auf Cardmarket.',
@@ -2056,11 +2168,48 @@ function periodNote(period) {
   }[period];
 }
 
-function moverRow(c, m) {
+function moverRow(c, m, maxAbsPct = 0.05) {
+  const eurDiff = Games.toEur(m.diff, m.currency);
+  const dir = Math.abs(m.pct) < 0.0005 ? 'flat' : m.pct > 0 ? 'up' : 'down';
+  const barW = dir === 'flat' ? 0 : Math.max(10, Math.min(100, Math.round((Math.abs(m.pct) / Math.max(0.01, maxAbsPct)) * 100)));
   return `<a class="mover" href="#/karte/${esc(c.id)}">
     <span class="mover-img">${cardImg(thumbSrc(c))}</span>
-    <span class="mover-info"><b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span></span>
+    <span class="mover-info"><b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span>
+      ${dir !== 'flat' ? `<span class="mover-bar-wrap"><span class="mover-bar-track"><span class="mover-bar ${dir}" style="width:${barW}%"></span></span><span class="mover-diff ${dir}">${esc(signMoney(eurDiff, 'EUR'))}</span></span>` : ''}
+    </span>
     <span class="mover-num"><b>${esc(fmtPrice(m.to, m.currency))}</b>${movePill(m)}</span></a>`;
+}
+
+function portfolioChartHtml(own) {
+  if (!own.length || prefs.hideValue) return '';
+  const dateSet = new Set();
+  for (const c of own) {
+    for (const h of c.history || []) {
+      if (h?.d && Number.isFinite(h.v)) dateSet.add(h.d);
+    }
+  }
+  const dates = [...dateSet].sort().slice(-30);
+  if (dates.length < 2) return '';
+  const pts = dates.map((d) => {
+    let total = 0;
+    for (const c of own) {
+      const n = qtyOf(c);
+      if (c.ownValue > 0 && isSealed(c)) { total += c.ownValue * n; continue; }
+      const hList = (c.history || []).filter((h) => Number.isFinite(h.v) && h.d <= d);
+      const hit = hList.length ? hList[hList.length - 1] : null;
+      const curVal = hit ? Games.toEur(hit.v, hit.c || 'EUR') : (value(c) || 0);
+      total += curVal * n;
+    }
+    return { v: +total.toFixed(2), label: fmtDate(d, { day: 'numeric', month: 'numeric', year: '2-digit' }), short: fmtDate(d, { day: 'numeric', month: 'numeric' }) };
+  });
+  const first = pts[0].v;
+  const last = pts[pts.length - 1].v;
+  const diff = last - first;
+  const pct = first > 0 ? diff / first : 0;
+  return `<div class="hist-block">
+    <div class="hist-head"><span>Depot-Verlauf</span>${movePill({ pct })}</div>
+    ${lineChart(pts, { currency: 'EUR', aria: 'Sammlungswert im Verlauf' })}
+  </div>`;
 }
 
 function moversHtml() {
@@ -2068,12 +2217,15 @@ function moversHtml() {
   const rows = own.map((c) => ({ c, m: priceChange(c, movePeriod) })).filter((x) => x.m);
   const up = rows.filter((x) => x.m.pct >= 0.0005).sort((a, b) => b.m.pct - a.m.pct);
   const down = rows.filter((x) => x.m.pct <= -0.0005).sort((a, b) => a.m.pct - b.m.pct);
+  const maxAbs = Math.max(0.05, ...rows.map((x) => Math.abs(x.m.pct)));
   const flat = rows.length - up.length - down.length;
   const missing = own.length - rows.length;
   const from = rows.reduce((s, x) => s + Games.toEur(x.m.from, x.m.currency) * qtyOf(x.c), 0);
   const to = rows.reduce((s, x) => s + Games.toEur(x.m.to, x.m.currency) * qtyOf(x.c), 0);
   const total = from ? { from, to, diff: to - from, pct: (to - from) / from, currency: 'EUR' } : null;
   const stand = prefs.pricesAt ? new Date(prefs.pricesAt).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+  const salesSum = Sales.salesSummary(Sales.getSales(ls));
+  const salesProfitCls = salesSum.totalProfit > 0.005 ? 'up' : salesSum.totalProfit < -0.005 ? 'down' : 'flat';
   return `
     <div class="move-head">
       <button class="btn primary" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${icon.refresh}${refreshing ? 'Wird aktualisiert …' : 'Kurse aktualisieren'}</button>
@@ -2085,10 +2237,15 @@ function moversHtml() {
       <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(total.diff, 'EUR'))}</span>`}${movePill(total)}</div>
     </div>` : ''}
     ${buyTotalHtml(own)}
-    <p class="muted small move-note">${esc(periodNote(movePeriod))}${prefs.game !== 'pokemon' && (movePeriod === '7' || movePeriod === '30') ? ' Für One Piece und Yu-Gi-Oh! gibt es keine Durchschnittspreise, dort klappen nur „Seit letztem Mal“ und „Seit Scan“.' : ''}</p>
-    ${!rows.length ? `<div class="empty album-empty"><p>${movePeriod === 'last' ? 'Noch kein Vergleich möglich. Tipp auf „Kurse aktualisieren“, dann siehst du hier, was sich seitdem getan hat.' : movePeriod === 'scan' ? 'Noch kein Vergleich möglich. Ab dem nächsten Tag, an dem du aktualisierst, siehst du hier die Entwicklung seit dem Scan.' : 'Für deine Karten gibt es noch keine Cardmarket-Durchschnitte.'}</p></div>` : ''}
-    ${up.length ? `<h2 class="sub-title">Gestiegen <span class="count">${up.length}</span></h2><div class="mover-list">${up.map((x) => moverRow(x.c, x.m)).join('')}</div>` : ''}
-    ${down.length ? `<h2 class="sub-title">Gefallen <span class="count">${down.length}</span></h2><div class="mover-list">${down.map((x) => moverRow(x.c, x.m)).join('')}</div>` : ''}
+    ${salesSum.count ? `<a class="move-total buy-total" href="#/verkaeufe" style="display:block;text-decoration:none;color:inherit">
+      <span class="muted small">Realisiert aus Verkäufen · ${plural(salesSum.count, 'Verkauf', 'Verkäufe')} (${salesSum.longTermCount} × ≥ 1 Jahr)</span>
+      <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(salesSum.totalProfit, 'EUR'))}</span>`}<span class="move ${salesProfitCls}">Ansehen ${icon.chevron}</span></div>
+    </a>` : ''}
+    ${portfolioChartHtml(own)}
+    <p class="muted small move-note">${esc(periodNote(movePeriod))}${prefs.game !== 'pokemon' && (movePeriod === '7' || movePeriod === '30') ? ' Für One Piece und Yu-Gi-Oh! gibt es keine Durchschnittspreise, dort klappen „Heute / 1T“, „Seit letztem Mal“ und „Seit Scan“.' : ''}</p>
+    ${!rows.length ? `<div class="empty album-empty"><p>${movePeriod === 'last' ? 'Noch kein Vergleich möglich. Tipp auf „Kurse aktualisieren“, dann siehst du hier, was sich seitdem getan hat.' : movePeriod === 'scan' || movePeriod === '1' ? 'Noch kein Vergleich möglich. Ab dem nächsten Aktualisieren siehst du hier die Veränderung pro Tag.' : 'Für deine Karten gibt es noch keine Cardmarket-Durchschnitte.'}</p></div>` : ''}
+    ${up.length ? `<h2 class="sub-title">Gestiegen <span class="count">${up.length}</span></h2><div class="mover-list">${up.map((x) => moverRow(x.c, x.m, maxAbs)).join('')}</div>` : ''}
+    ${down.length ? `<h2 class="sub-title">Gefallen <span class="count">${down.length}</span></h2><div class="mover-list">${down.map((x) => moverRow(x.c, x.m, maxAbs)).join('')}</div>` : ''}
     ${flat || missing ? `<p class="muted small" style="margin-top:14px">${[flat ? `${plural(flat, 'Karte', 'Karten')} unverändert` : '', missing ? `${plural(missing, 'Karte', 'Karten')} ohne Vergleichswert` : ''].filter(Boolean).join(', ')}.</p>` : ''}`;
 }
 
@@ -2114,6 +2271,7 @@ function mineBlock(c) {
   const cond = conditionName(c.condition);
   const b = buyOf(c);
   const unit = value(c);
+  const hold = c.buy?.date ? Sales.holdingInfo(c.buy.date) : null;
   return `<h2 class="sub-title">Meine Karte</h2>
     <div class="set-list mine">
       <div class="set-row static"><span class="k">${icon.stack}Anzahl</span>
@@ -2128,6 +2286,7 @@ function mineBlock(c) {
       <button class="set-row" type="button" data-act="buy" data-id="${esc(c.id)}"><span class="k">${icon.tag}Kaufpreis</span>
         <span class="v">${b != null ? `${esc(fmtMoney(b))}${n > 1 ? ' pro Stück' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
       ${g ? `<div class="set-row static"><span class="k">${icon.up}${g.diff >= 0 ? 'Gewinn' : 'Verlust'}</span><span class="v gain ${g.diff > 0.004 ? 'up' : g.diff < -0.004 ? 'down' : ''}">${esc(signMoney(g.diff, 'EUR'))}${g.pct != null ? ` (${esc(fmtPct(g.pct))})` : ''}</span></div>` : ''}
+      ${hold?.days !== null && hold ? `<div class="set-row static"><span class="k">${icon.shield}Haltefrist</span><span class="v"><span class="hold-tag ${hold.longTerm ? 'ok' : ''}">${esc(hold.label)}</span></span></div>` : ''}
     </div>
     ${c.conditionBy === 'ai' && cond ? `<p class="muted small mine-note">Zustand von der KI nach dem Foto geschätzt${c.conditionNote ? `: ${esc(c.conditionNote)}` : '.'} Rückseite und feine Kratzer sieht sie nicht.</p>` : ''}`;
 }
@@ -2221,6 +2380,7 @@ function priceHistoryBlock(c, { since = 'Seit du die Karte hast', start = 'Dein 
     out += `<div class="hist-block">
       <div class="hist-head"><span>${esc(since)}</span>${m ? movePill(m) : ''}</div>
       ${lineChart(pts, { currency: 'EUR', aria: `Dein Preisverlauf vom ${pts[0].label} bis ${pts[pts.length - 1].label}` })}
+      ${dailyDeltaBars(hist, { currency: cur, maxDays: 8 })}
       ${m ? `<p class="muted small">${esc(signMoney(Games.toEur(m.diff, cur), 'EUR'))} seit ${esc(fmtDate(hist[0].d))}${cur === 'USD' ? ' (umgerechnet aus Dollar)' : ''}</p>` : ''}
     </div>`;
   } else {
@@ -2300,6 +2460,7 @@ function viewCard(id) {
     <h2 class="sub-title">Angaben</h2>
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
+      <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       <a class="btn outline block" href="${esc(gameOf(c) === 'pokemon' ? TCG.cardmarketUrl(c) : Games.cardmarketSearch(gameOf(c), c.nameEn || c.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
@@ -2648,10 +2809,17 @@ function sealedPriceBlock(c) {
       <button class="btn outline small" type="button" data-act="own-value" data-id="${esc(c.id)}">${icon.tag}Eigenen Wert eintragen</button></div>`;
   }
   const facts = p ? [['Ab', p.low], ['Ø 7 Tage', p.avg7], ['Ø 30 Tage', p.avg30]] : [];
+  const dayM = p ? (priceChange(c, '1') || priceChange(c, 'scan')) : null;
+  let change = '';
+  if (dayM && Math.abs(dayM.pct) >= 0.0005) {
+    const dir = dayM.pct > 0 ? 'up' : 'down';
+    change = `<span class="price-change ${dir}">${dayM.pct > 0 ? '▲ +' : '▼ −'}${esc(fmtMoney(Math.abs(dayM.diff)))} (${esc(fmtPct(dayM.pct))})</span>`;
+  }
   return `<div class="price-block">
-    <div class="price-main"><span class="price-big">${esc(fmtMoney(own ?? p.value))}</span></div>
+    <div class="price-main"><span class="price-big">${esc(fmtMoney(own ?? p.value))}</span>${change}</div>
     <div class="price-label">${own ? 'Dein eigener Wert' : 'Trendpreis auf Cardmarket'}</div>
     ${own && p ? `<p class="price-source">Cardmarket-Trend: ${esc(fmtMoney(p.value))}</p>` : ''}
+    ${p ? priceMomentumBlock(c, own ?? p.value) : ''}
     ${p ? `<dl class="price-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtMoney(v)) : '–'}</dd></div>`).join('')}</dl>` : ''}
     <p class="price-source">${p ? `Stand ${esc(fmtDate(c.priceAt))} · Cardmarket-Preisliste, einmal am Tag abgeglichen. Gilt für das Produkt in allen Sprachen.` : 'Kein automatischer Preis.'}</p>
   </div>`;
@@ -2699,11 +2867,13 @@ function viewSealed(c) {
       <button class="set-row" type="button" data-act="own-value" data-id="${esc(c.id)}"><span class="k">${icon.edit}Eigener Wert</span>
         <span class="v">${c.ownValue > 0 ? esc(fmtMoney(c.ownValue)) : 'Optional'}${icon.chevron}</span></button>
       ${g ? `<div class="set-row static"><span class="k">${icon.up}${g.diff >= 0 ? 'Gewinn' : 'Verlust'}</span><span class="v gain ${g.diff > 0.004 ? 'up' : g.diff < -0.004 ? 'down' : ''}">${esc(signMoney(g.diff, 'EUR'))}${g.pct != null ? ` (${esc(fmtPct(g.pct))})` : ''}</span></div>` : ''}
+      ${c.buy?.date ? (() => { const hold = Sales.holdingInfo(c.buy.date); return hold.days !== null ? `<div class="set-row static"><span class="k">${icon.shield}Haltefrist</span><span class="v"><span class="hold-tag ${hold.longTerm ? 'ok' : ''}">${esc(hold.label)}</span></span></div>` : ''; })() : ''}
     </div>
     ${c.price ? priceHistoryBlock(c, { since: 'Seit du es hast', start: 'Dein eigener Verlauf beginnt am' }) : ''}
     <h2 class="sub-title">Angaben</h2>
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
+      <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.cmId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       <a class="btn outline block" href="${esc(Sealed.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
@@ -3167,6 +3337,8 @@ function viewShowcaseEdit(gameArg) {
 function viewSettings() {
   document.title = 'Einstellungen · Cultor TCG';
   const themeName = { '': 'Wie das Gerät', light: 'Hell', dark: 'Dunkel' }[prefs.theme] || 'Wie das Gerät';
+  const bk = backupStatus();
+  const sSum = Sales.salesSummary(Sales.getSales(ls));
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
     <header class="page-hero"><div><h1 class="display">Einstellungen</h1></div></header>
@@ -3175,20 +3347,54 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
+      <a class="set-row" href="#/verkaeufe"><span class="k">${icon.tag}Verkäufe &amp; Gewinn</span><span class="v">${sSum.count ? `${plural(sSum.count, 'Verkauf', 'Verkäufe')} · ${esc(signMoney(sSum.totalProfit, 'EUR'))}` : 'Noch keine'}${icon.chevron}</span></a>
       <a class="set-row" href="#/freunde"><span class="k">${icon.users}Freunde &amp; Privatsphäre</span><span class="v">${FriendsNet.hasFriends() ? `${FriendsNet.getFriends().length} verbunden` : 'Einrichten'}${icon.chevron}</span></a>
       <button class="set-row" type="button" data-act="welcome"><span class="k">${icon.info}Einführung ansehen</span><span class="v">${icon.chevron}</span></button>
     </div>
 
-    <h2 class="sub-title">Daten</h2>
+    <h2 class="sub-title">Daten &amp; Sicherung</h2>
     <div class="set-list">
-      <button class="set-row" type="button" data-act="export"><span class="k">${icon.download}Sicherung erstellen</span><span class="v">${ls.get('karten.backupAt', '') ? `Zuletzt ${esc(fmtDate(ls.get('karten.backupAt', ''), { day: 'numeric', month: 'numeric' }))}` : 'Noch nie'}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="export"><span class="k">${icon.download}Sicherung erstellen</span><span class="v"><span class="ampel-dot ${bk.level}" aria-hidden="true"></span>${esc(bk.short)}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="import"><span class="k">${icon.upload}Sicherung laden</span><span class="v">${icon.chevron}</span></button>
       ${FriendsNet.hasFriends() ? `<button class="set-row danger" type="button" data-act="fr-delete-all"><span class="k">${icon.trash}Freunde-Daten vom Server löschen</span></button>` : ''}
       <button class="set-row danger" type="button" data-act="wipe"><span class="k">${icon.trash}Alle Karten löschen</span></button>
       <div class="set-row static"><span class="k">${icon.info}Version</span><span class="v">${APP_VERSION}</span></div>
     </div>
-    <p class="muted small" style="margin-top:18px">Alle Karten und Fotos bleiben auf diesem Gerät. Zum Erkennen geht nur das eine Foto an Google Gemini. Die Preise kommen aus dem Cardmarket-Preisführer, über die freie Kartendatenbank TCGdex.</p>
-    <p class="muted small" style="margin-top:8px">Cultor TCG · © 2026 Schollini · Alle Rechte vorbehalten (siehe LICENSE).</p>`;
+    <div class="storage-note" id="storage-info"><b>Speicher-Wächter</b><span>Speicherbedarf wird berechnet …</span></div>
+
+    <details class="privacy-box">
+      <summary><span class="priv-k">${icon.lock}<span>Datenschutz &amp; Datenfluss</span></span>${icon.chevron}</summary>
+      <div class="privacy-body">
+        <p><strong>Auf deinem Gerät:</strong> Sammlung, Fotos, Kaufpreise, Verkäufe, Alben, Wunschliste und dein Gemini-Schlüssel bleiben lokal auf diesem Gerät. Es gibt kein Konto und keine Werbung.</p>
+        <p><strong>Google Gemini (KI):</strong> Nur wenn du aktiv scannst, wird das Foto mit deinem eigenen API-Schlüssel direkt an Google Gemini gesendet.</p>
+        <p><strong>Preise &amp; Katalog:</strong> Pokémon-Daten kommen über TCGdex, One Piece über optcgapi.com, Yu-Gi-Oh! über YGOPRODeck, der USD-Euro-Kurs über Frankfurter.dev.</p>
+        <p><strong>Freunde (optional):</strong> Nur freigegebene Sammlungsdaten werden vor dem Senden verschlüsselt und über Firebase geteilt. Kaufpreise, Verkäufe und Gewinne verlassen niemals dein Gerät.</p>
+      </div>
+    </details>
+    <p class="muted small" style="margin-top:12px">Cultor TCG · © 2026 Schollini · Alle Rechte vorbehalten (siehe LICENSE).</p>`;
+}
+
+async function updateStorageMonitor() {
+  const el = document.getElementById('storage-info');
+  if (!el) return;
+  try {
+    const photos = await DB.allPhotos().catch(() => []);
+    let photoBytes = 0;
+    for (const r of photos) photoBytes += (r?.full?.length || 0) + (r?.thumb?.length || 0);
+    const dataBytes = JSON.stringify(cards).length;
+    const totalMb = ((photoBytes + dataBytes) / (1024 * 1024)).toFixed(1).replace('.', ',');
+    const photoMb = (photoBytes / (1024 * 1024)).toFixed(1).replace('.', ',');
+    const est = await navigator.storage?.estimate?.().catch(() => null);
+    const persisted = await navigator.storage?.persisted?.().catch(() => null);
+    let extra = persisted === true ? ' · Speicher geschützt' : persisted === false ? ' · Tipp: regelmäßig sichern' : '';
+    if (est?.quota && Number.isFinite(est.usage)) {
+      const pct = Math.max(0.1, (est.usage / est.quota) * 100).toFixed(1).replace('.', ',');
+      extra += ` (${pct} % genutzt)`;
+    }
+    el.innerHTML = `<b>Speicher-Wächter</b><span>${countOf(cards)} Karten &amp; ${photos.length} eigene Fotos · ca. ${totalMb} MB (Fotos ${photoMb} MB)${esc(extra)}</span>`;
+  } catch {
+    el.innerHTML = `<b>Speicher-Wächter</b><span>${countOf(cards)} Einträge lokal gespeichert</span>`;
+  }
 }
 
 function openKeySheet(afterSave) {
@@ -3311,6 +3517,7 @@ async function exportData() {
     const how = await Backup.shareOrDownload(file);
     if (how !== 'aborted') {
       ls.set('karten.backupAt', new Date().toISOString());
+      ls.set('karten.backupCount', String(countOf(cards)));
       toast(how === 'shared' ? 'Sicherung erstellt' : 'Sicherung heruntergeladen');
       render();
     }
@@ -3857,6 +4064,17 @@ app.addEventListener('click', async (e) => {
       break;
     }
 
+    case 'sell': Sales.openSellSheet(salesCtx(), el.dataset.id || arg); break;
+    case 'sale-del': {
+      const sid = el.dataset.id || arg;
+      if (await confirmDialog('Diesen Verkaufseintrag löschen?', { ok: 'Löschen', danger: true })) {
+        Sales.removeSale(ls, sid);
+        render();
+        toast('Verkauf entfernt');
+      }
+      break;
+    }
+
     case 'export': exportData(); break;
     case 'import': importInput.click(); break;
     case 'wipe':
@@ -3889,6 +4107,7 @@ function afterRender(page) {
   app.querySelectorAll('[data-fan]').forEach((root) => layoutFan(root));
   if (page === 'sammlung' && collView() === 'sets') ensureSetMeta(prefs.game);
   if (page === 'set') ensureSetMeta(parseRoute().arg.split(':')[0] || 'pokemon');
+  if (page === 'einstellungen') updateStorageMonitor();
 }
 
 const takeFile = (input) => () => {

@@ -9,10 +9,12 @@ const BOTTOM = 26; // Platz für die Beschriftung unten
 const LEFT = 52; // Platz für die Preisbeschriftung links
 const RIGHT = 6;
 
+let chartSeq = 0;
+
 // points: [{ v, label, short?, x? }]  x von 0 bis 1 (sonst gleichmäßig verteilt)
-// opts: { currency, aria, axis: 'ends' | 'all' }
-export function lineChart(points, { currency = 'EUR', aria = 'Preisverlauf', axis = 'ends' } = {}) {
-  const pts = points.filter((p) => Number.isFinite(p.v));
+// opts: { currency, aria, axis: 'ends' | 'all', trend: 'auto' | 'up' | 'down' | 'flat', showBase }
+export function lineChart(points, { currency = 'EUR', aria = 'Preisverlauf', axis = 'ends', trend = 'auto', showBase = true } = {}) {
+  const pts = (points || []).filter((p) => Number.isFinite(p.v));
   if (pts.length < 2) return '';
   const vals = pts.map((p) => p.v);
   let min = Math.min(...vals);
@@ -30,16 +32,48 @@ export function lineChart(points, { currency = 'EUR', aria = 'Preisverlauf', axi
       <text x="${LEFT - 6}" y="${(sy(g) + 3.5).toFixed(1)}" text-anchor="end" class="ch-ylab">${esc(fmtMoney(g, currency))}</text>`;
   }).join('');
   const line = xy.map((p) => `${p.x.toFixed(1)},${p.y.toFixed(1)}`).join(' ');
+  const bottomY = (H - BOTTOM).toFixed(1);
+  const area = `${xy[0].x.toFixed(1)},${bottomY} ${line} ${xy[xy.length - 1].x.toFixed(1)},${bottomY}`;
+
+  const firstVal = vals[0];
+  const lastVal = vals[vals.length - 1];
+  const diff = lastVal - firstVal;
+  const dir = trend === 'up' || trend === 'down' || trend === 'flat'
+    ? trend
+    : (Math.abs(diff) < 0.005 ? 'flat' : diff > 0 ? 'up' : 'down');
+  const gradId = `chGrad${++chartSeq}`;
+  const baseY = sy(firstVal).toFixed(1);
+  const baseLine = showBase ? `<line x1="${LEFT}" x2="${W - RIGHT}" y1="${baseY}" y2="${baseY}" class="ch-base"/>` : '';
+
   const xlabs = (axis === 'all' ? xy : [xy[0], xy[xy.length - 1]]).map((p, i, arr) => {
     const anchor = axis === 'all' ? 'middle' : i === 0 ? 'start' : 'end';
     const x = axis === 'all' ? Math.min(W - RIGHT - 18, Math.max(LEFT + 4, p.x)) : arr.length === 1 ? p.x : i === 0 ? LEFT : W - RIGHT;
     return `<text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="${anchor}" class="ch-xlab">${esc(p.short || p.label)}</text>`;
   }).join('');
   const last = xy[xy.length - 1];
-  const data = xy.map((p) => ({ x: +(p.x / W).toFixed(4), y: +(p.y / H).toFixed(4), t: `${p.label} · ${fmtMoney(p.v, currency)}` }));
-  return `<div class="chart" data-points='${esc(JSON.stringify(data))}'>
+  const data = xy.map((p, i) => {
+    let tip = `${p.label} · ${fmtMoney(p.v, currency)}`;
+    if (i > 0) {
+      const d = p.v - xy[i - 1].v;
+      if (Math.abs(d) >= 0.005) {
+        const sgn = d > 0 ? '+' : '−';
+        const pct = xy[i - 1].v > 0 ? ` (${d > 0 ? '+' : ''}${((d / xy[i - 1].v) * 100).toFixed(1).replace('.', ',')} %)` : '';
+        tip += ` · ${sgn}${fmtMoney(Math.abs(d), currency)}${pct}`;
+      }
+    }
+    return { x: +(p.x / W).toFixed(4), y: +(p.y / H).toFixed(4), t: tip };
+  });
+  return `<div class="chart is-${dir}" data-points='${esc(JSON.stringify(data))}'>
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}">
+      <defs>
+        <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" class="ch-grad-top"/>
+          <stop offset="100%" class="ch-grad-bot"/>
+        </linearGradient>
+      </defs>
       ${grid}
+      ${baseLine}
+      <polygon points="${area}" fill="url(#${gradId})" class="ch-area"/>
       <polyline points="${line}" class="ch-line"/>
       ${xy.map((p) => `<circle cx="${p.x.toFixed(1)}" cy="${p.y.toFixed(1)}" r="4" class="ch-dot"/>`).join('')}
       <text x="${Math.min(last.x, W - RIGHT).toFixed(1)}" y="${Math.max(TOP - 4, last.y - 10).toFixed(1)}" text-anchor="end" class="ch-last">${esc(fmtMoney(last.v, currency))}</text>
@@ -49,6 +83,39 @@ export function lineChart(points, { currency = 'EUR', aria = 'Preisverlauf', axi
     </svg>
     <div class="ch-tip" hidden></div>
     <div class="visually-hidden"><table><caption>${esc(aria)}</caption><tbody>${pts.map((p) => `<tr><th scope="row">${esc(p.label)}</th><td>${esc(fmtMoney(p.v, currency))}</td></tr>`).join('')}</tbody></table></div>
+  </div>`;
+}
+
+/**
+ * Zeigt die letzten Tagesänderungen als grüne/rote Balken (+/− € und %).
+ */
+export function dailyDeltaBars(history, { currency = 'EUR', maxDays = 8 } = {}) {
+  if (!Array.isArray(history) || history.length < 2) return '';
+  const slice = history.slice(-(maxDays + 1));
+  const steps = [];
+  for (let i = 1; i < slice.length; i++) {
+    const prev = slice[i - 1];
+    const curr = slice[i];
+    if (!prev || !curr || prev.c !== curr.c) continue;
+    const diff = +(curr.v - prev.v).toFixed(2);
+    const pct = prev.v > 0 ? (diff / prev.v) * 100 : 0;
+    steps.push({ d: curr.d, diff, pct, v: curr.v, c: curr.c || currency });
+  }
+  if (!steps.length) return '';
+  const maxAbs = Math.max(...steps.map((s) => Math.abs(s.pct)), 1);
+  return `<div class="delta-strip" aria-label="Tägliche Kursbewegungen">
+    ${steps.map((s) => {
+      const cls = s.diff > 0.005 ? 'up' : s.diff < -0.005 ? 'down' : 'flat';
+      const h = Math.max(14, Math.round((Math.abs(s.pct) / maxAbs) * 100));
+      const pctText = Math.abs(s.pct) >= 0.05 ? `${s.pct > 0 ? '+' : ''}${s.pct.toFixed(1).replace('.', ',')}%` : '0%';
+      const dayLbl = String(s.d || '').slice(8, 10) + '.' + String(s.d || '').slice(5, 7);
+      const diffTxt = Math.abs(s.diff) >= 0.01 ? `${s.diff > 0 ? '+' : '−'}${fmtMoney(Math.abs(s.diff), s.c)}` : 'unverändert';
+      return `<div class="delta-col ${cls}" title="${esc(dayLbl)}: ${esc(diffTxt)} (${esc(pctText)})">
+        <span class="delta-val">${esc(pctText)}</span>
+        <span class="delta-track"><span class="delta-bar" style="height:${h}%"></span></span>
+        <span class="delta-day">${esc(dayLbl)}</span>
+      </div>`;
+    }).join('')}
   </div>`;
 }
 
