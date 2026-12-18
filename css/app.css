@@ -495,7 +495,7 @@ button { font: inherit; color: inherit; }
 .group-info { flex: 1; min-width: 0; display: grid; gap: 2px; }
 .group-info b { font-size: 17px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .group-info span { font-size: 14px; color: var(--ink-2); }
-.fan { position: relative; width: 86px; height: 72px; flex: none; margin-left: 2px; }
+.fan { position: relative; width: 86px; height: 72px; flex: none; margin-left: 2px; isolation: isolate; }
 .fan > span { position: absolute; top: 0; width: 50px; }
 .fan > span .card-img { box-shadow: 0 3px 10px rgba(22, 27, 36, .22); border-radius: 4px; }
 .fan > span:nth-child(1) { left: 18px; z-index: 3; }
@@ -544,7 +544,7 @@ button { font: inherit; color: inherit; }
 /* ---------- Vitrine als Fächer */
 
 .fan-show { margin-top: 4px; }
-.fan-stage { position: relative; height: calc(min(56vw, 230px) * 88 / 63 + 24px); touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; margin: 0 calc(var(--pad) * -1); }
+.fan-stage { position: relative; isolation: isolate; z-index: 0; height: calc(min(56vw, 230px) * 88 / 63 + 24px); touch-action: pan-y; user-select: none; -webkit-user-select: none; overflow: hidden; margin: 0 calc(var(--pad) * -1); }
 .fan-card {
   position: absolute; left: 50%; top: 12px; width: min(56vw, 230px);
   transform-origin: 50% 100%;
@@ -658,7 +658,7 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
   -webkit-backdrop-filter: saturate(1.6) blur(18px);
   backdrop-filter: saturate(1.6) blur(18px);
   border-top: 1px solid var(--line);
-  z-index: 10;
+  z-index: 20;
 }
 .tabbar a {
   flex: 1; min-width: 0; max-width: 96px;
