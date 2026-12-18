@@ -15,8 +15,9 @@ import * as FriendsUI from './friends-ui.js';
 import * as Trade from './trade.js';
 import * as Sales from './sales.js';
 import * as Badges from './badges.js';
+import * as CM from './cm-prices.js';
 
-export const APP_VERSION = '2.11.1';
+export const APP_VERSION = '2.12.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -825,7 +826,9 @@ function matchAi(ai) {
 // Felder einer gefundenen Karte übernehmen, je nach Spiel
 function assignDetail(card, d, finish) {
   if (d.game && d.game !== 'pokemon') {
+    const prevNameEn = card.nameEn || '';
     Object.assign(card, Games.cardFields(d));
+    if (!card.nameEn && prevNameEn) card.nameEn = prevNameEn;
   } else {
     Object.assign(card, TCG.cardFields(d), { game: 'pokemon', priceData: null });
     card.variant = TCG.defaultVariant(d, finish || card.variant);
@@ -1016,9 +1019,9 @@ function priceBlock(c) {
   const cur = p.currency;
   const game = gameOf(c);
   const label = p.source === 'cardmarket'
-    ? (game === 'yugioh' ? 'Günstigste Ausgabe auf Cardmarket' : 'Trendpreis auf Cardmarket')
+    ? (game === 'yugioh' && !p.productId ? 'Günstigste Ausgabe auf Cardmarket' : 'Trendpreis auf Cardmarket')
     : 'Marktpreis auf TCGplayer (USA)';
-  // Pokémon: feste Kennzahlen aus dem Preisführer; One Piece und Yu-Gi-Oh!: was die Datenbank liefert
+  // Feste Kennzahlen aus dem Cardmarket-Preisführer oder was die Datenbank liefert
   const facts = p.facts
     ? p.facts.filter(([, v]) => v)
     : p.source === 'cardmarket'
@@ -1033,15 +1036,81 @@ function priceBlock(c) {
   }
   const stand = fmtDate(p.updated || c.priceAt);
   const source = game === 'pokemon' ? `${p.source === 'cardmarket' ? 'Cardmarket-Preisführer' : 'TCGplayer'}, über TCGdex`
-    : game === 'onepiece' ? 'TCGplayer, über optcgapi.com' : 'TCGplayer und Cardmarket, über YGOPRODeck';
+    : p.source === 'cardmarket' && p.productId
+      ? `Cardmarket-Preisliste (täglich abgeglichen)${p.cmExp ? ` · ${p.cmExp}` : ''}`
+      : game === 'onepiece' ? 'TCGplayer, über optcgapi.com' : 'TCGplayer und Cardmarket, über YGOPRODeck';
   const fxNote = cur === 'USD' ? ` · ${fmtMoney(p.value, 'USD')}, umgerechnet mit 1 $ = ${Games.usdToEur().toLocaleString('de-DE', { maximumFractionDigits: 4 })} €` : '';
   return `<div class="price-block">
     <div class="price-main"><span class="price-big">${esc(fmtPrice(p.value, cur))}</span>${change}</div>
     <div class="price-label">${label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
     ${priceMomentumBlock(c)}
     ${facts.length ? `<dl class="price-facts">${facts.map(([k, v, fc]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtPrice(v, fc || cur)) : '–'}</dd></div>`).join('')}</dl>` : ''}
-    <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${source}${esc(fxNote)}</p>
+    <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${esc(source)}${esc(fxNote)}</p>
   </div>`;
+}
+
+function cmEditionButton(c) {
+  const game = gameOf(c);
+  if ((game !== 'onepiece' && game !== 'yugioh') || isSealed(c) || !c.tcgId) return '';
+  const exp = c.price?.cmExp || c.cmExp || '';
+  return `<button class="link-btn cm-pick-btn" type="button" data-act="cm-edition" data-id="${esc(c.id)}"${c.wish ? ' data-wish="1"' : ''}>${icon.edit}Cardmarket-Ausgabe wählen${exp ? ` (${esc(exp)})` : ''}</button>`;
+}
+
+async function openCmEditionSheet(c, isWish = false) {
+  const { candidates } = await CM.candidatesFor(c);
+  if (!candidates.length) {
+    toast('Für diese Karte gibt es keinen Eintrag im Cardmarket-Katalog.');
+    return;
+  }
+  const showFilter = candidates.length > 10;
+  const rowsHtml = (list) => list.map((x) => {
+    const active = c.cmId === x.id;
+    const sub = [`Cardmarket #${x.id}`, x.price.low ? `Ab ${fmtMoney(x.price.low)}` : ''].filter(Boolean).join(' · ');
+    return `<button class="cm-ed-row${active ? ' active' : ''}" type="button" data-cmid="${x.id}">
+      <span class="cm-ed-info"><b>${esc(x.expName || 'Sonstige Ausgabe')}</b><span>${esc(sub)}</span></span>
+      <span class="cm-ed-price">${esc(fmtMoney(x.price.value))}</span>
+    </button>`;
+  }).join('');
+  openSheet(`
+    <h2 class="sheet-title">Cardmarket-Ausgabe</h2>
+    <p class="sheet-sub">${esc(c.name)} hat ${candidates.length === 1 ? 'einen Eintrag' : `${candidates.length} Ausgaben`} auf Cardmarket (z. B. Normal, Parallel oder Reprint).</p>
+    ${showFilter ? '<input type="search" name="filter" class="cm-ed-filter" placeholder="Set oder Preis filtern …" autocomplete="off">' : ''}
+    <div class="cm-ed-list" data-edlist>${rowsHtml(candidates)}</div>`, (form) => {
+    const listEl = form.querySelector('[data-edlist]');
+    const filterInput = form.querySelector('[name="filter"]');
+    filterInput?.addEventListener('input', () => {
+      const q = filterInput.value.trim().toLowerCase();
+      const filtered = q
+        ? candidates.filter((x) => x.expName.toLowerCase().includes(q) || String(x.id).includes(q) || String(x.price.value).includes(q.replace(',', '.')))
+        : candidates;
+      listEl.innerHTML = filtered.length ? rowsHtml(filtered) : '<p class="muted small">Keine passende Ausgabe.</p>';
+    });
+    listEl.addEventListener('click', async (e) => {
+      const btn = e.target.closest('[data-cmid]');
+      if (!btn) return;
+      const cmId = Number(btn.dataset.cmid);
+      const chosen = candidates.find((x) => x.id === cmId);
+      if (!chosen) return;
+      if (isWish) {
+        updateWish(c.id, (w) => {
+          w.cmId = chosen.id;
+          w.cmExp = chosen.expName;
+          w.priceData = chosen.price;
+          applyPrice(w, { resetHistory: true });
+        });
+      } else {
+        c.cmId = chosen.id;
+        c.cmExp = chosen.expName;
+        c.priceData = chosen.price;
+        applyPrice(c, { resetHistory: true });
+        await DB.putCard(c);
+        await loadCards();
+      }
+      closeSheet();
+      render();
+      toast('Cardmarket-Ausgabe übernommen');
+    });
+  });
 }
 
 function variantPills(c, act) {
@@ -1797,6 +1866,7 @@ function viewWish(id) {
     <p class="detail-sub">${esc([w.setName, numberLabel(w), w.rarity].filter(Boolean).join(' · '))}</p>
     ${owned.length ? `<p class="muted small">Davon hast du schon ${plural(countOf(owned), 'Exemplar', 'Exemplare')} in der Sammlung.</p>` : ''}
     ${priceBlock(w)}
+    ${cmEditionButton(w)}
     ${variantPills(w, 'wish-variant')}
     <div class="set-list mine">
       <button class="set-row" type="button" data-act="wish-target"><span class="k">${icon.tag}Zielpreis</span>
@@ -1806,7 +1876,7 @@ function viewWish(id) {
     <div class="btn-col">
       <button class="btn primary block" type="button" data-act="wish-own">${icon.check}Hab ich jetzt · in die Sammlung</button>
       ${w.tcgId ? `<button class="btn outline block" type="button" data-act="wish-refresh">${icon.refresh}Preis aktualisieren</button>` : ''}
-      <a class="btn outline block" href="${esc(gameOf(w) === 'pokemon' ? TCG.cardmarketUrl(w) : Games.cardmarketSearch(gameOf(w), w.nameEn || w.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      <a class="btn outline block" href="${esc(gameOf(w) === 'pokemon' ? TCG.cardmarketUrl(w) : Games.cardmarketSearch(gameOf(w), (gameOf(w) === 'onepiece' ? w.code : '') || w.nameEn || w.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
       <button class="link-btn danger" type="button" data-act="wish-remove">${icon.trash}Von der Wunschliste nehmen</button>
     </div>`;
 }
@@ -2119,9 +2189,13 @@ async function fetchFresh(c, { force = false } = {}) {
     c.pricing = d.pricing || null;
     c.variantsDetailed = TCG.variantsInfo(d);
   } else {
-    const p = await Games.freshPrice(c);
+    const res = await Games.freshPrice(c, { force });
+    const p = res?.price ?? res;
     if (!p) return false;
     c.priceData = p;
+    if (res?.cmId) c.cmId = res.cmId;
+    if (res?.cmExp !== undefined) c.cmExp = res.cmExp;
+    if (res?.nameEn && !c.nameEn) c.nameEn = res.nameEn;
   }
   applyPrice(c, { track: true });
   return true;
@@ -2154,7 +2228,7 @@ async function refreshPrices({ silent = false } = {}) {
   saveWishes(wishes().map((w) => {
     const f = fresh.get(w.id);
     if (!f) return w;
-    const next = { ...w, pricing: f.pricing, variantsDetailed: f.variantsDetailed, priceData: f.priceData, price: f.price, priceAt: f.priceAt, history: f.history, prev: f.prev };
+    const next = { ...w, pricing: f.pricing, variantsDetailed: f.variantsDetailed, cmId: f.cmId ?? w.cmId, cmExp: f.cmExp ?? w.cmExp, nameEn: f.nameEn || w.nameEn, priceData: f.priceData, price: f.price, priceAt: f.priceAt, history: f.history, prev: f.prev };
     if (wishHit(next)) { if (!next.hitAt) { next.hitAt = new Date().toISOString(); hitsNow.push(next); } } else next.hitAt = '';
     return next;
   }));
@@ -2515,6 +2589,7 @@ function viewCard(id) {
     <h1 class="detail-title">${esc(c.name)}</h1>
     <p class="detail-sub">${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</p>
     ${priceBlock(c)}
+    ${cmEditionButton(c)}
     ${variantPills(c, 'variant')}
     ${mineBlock(c)}
     ${dupsOf(c).length ? `<div class="notice dup-notice">${icon.stack}<div><p>Diese Karte ist noch ${dupsOf(c).length === 1 ? 'ein weiteres Mal' : `${dupsOf(c).length} weitere Male`} einzeln eingetragen.</p>
@@ -2526,7 +2601,7 @@ function viewCard(id) {
       <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
-      <a class="btn outline block" href="${esc(gameOf(c) === 'pokemon' ? TCG.cardmarketUrl(c) : Games.cardmarketSearch(gameOf(c), c.nameEn || c.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      <a class="btn outline block" href="${esc(gameOf(c) === 'pokemon' ? TCG.cardmarketUrl(c) : Games.cardmarketSearch(gameOf(c), (gameOf(c) === 'onepiece' ? c.code : '') || c.nameEn || c.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
       <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird zugeschnitten …' : ownPhotos.has(c.id) ? 'Eigenes Bild ersetzen' : 'Eigenes Bild einfügen'}</button>
       ${ownPhotos.has(c.id) ? `<button class="btn outline block" type="button" data-act="own-remove">${icon.cards}Wieder Katalogbild verwenden</button>` : ''}
       <button class="btn outline block" type="button" data-act="reassign">${icon.edit}Andere Karte zuordnen</button>
@@ -3439,7 +3514,7 @@ function viewSettings() {
       <div class="privacy-body">
         <p><strong>Auf deinem Gerät:</strong> Sammlung, Fotos, Kaufpreise, Verkäufe, Alben, Wunschliste und dein Gemini-Schlüssel bleiben lokal auf diesem Gerät. Es gibt kein Konto und keine Werbung.</p>
         <p><strong>Google Gemini (KI):</strong> Nur wenn du aktiv scannst, wird das Foto mit deinem eigenen API-Schlüssel direkt an Google Gemini gesendet.</p>
-        <p><strong>Preise &amp; Katalog:</strong> Pokémon-Daten kommen über TCGdex, One Piece über optcgapi.com, Yu-Gi-Oh! über YGOPRODeck, der USD-Euro-Kurs über Frankfurter.dev.</p>
+        <p><strong>Preise &amp; Katalog:</strong> Marktpreise in Euro kommen von Cardmarket (Pokémon über TCGdex, One Piece, Yu-Gi-Oh! und Sealed über den täglichen Abgleich); Kartendaten und Bilder liefern TCGdex, optcgapi.com, YGOPRODeck und tcgcsv.com, der Fallback-Dollarkurs Frankfurter.dev.</p>
         <p><strong>Freunde (optional):</strong> Nur freigegebene Sammlungsdaten werden vor dem Senden verschlüsselt und über Firebase geteilt. Kaufpreise, Verkäufe und Gewinne verlassen niemals dein Gerät.</p>
       </div>
     </details>
@@ -3758,11 +3833,12 @@ app.addEventListener('click', async (e) => {
       if (!w) break;
       el.disabled = true;
       try {
-        if (!(await fetchFresh(w))) throw new Error('Für diese Karte gibt es gerade keinen neuen Preis.');
-        updateWish(arg, (x) => Object.assign(x, { pricing: w.pricing, variantsDetailed: w.variantsDetailed, priceData: w.priceData, price: w.price, priceAt: w.priceAt, history: w.history, prev: w.prev }));
+        if (!(await fetchFresh(w, { force: true }))) throw new Error('Für diese Karte gibt es gerade keinen neuen Preis.');
+        updateWish(arg, (x) => Object.assign(x, { pricing: w.pricing, variantsDetailed: w.variantsDetailed, cmId: w.cmId ?? x.cmId, cmExp: w.cmExp ?? x.cmExp, nameEn: w.nameEn || x.nameEn, priceData: w.priceData, price: w.price, priceAt: w.priceAt, history: w.history, prev: w.prev }));
         render();
         toast(w.price ? `Aktueller Preis: ${fmtPrice(w.price.value, w.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
-      } catch (ex) { el.disabled = false; toast(ex.message); }
+      } catch (ex) { toast(ex.message); }
+      finally { el.disabled = false; }
       break;
     }
     case 'wish-remove': {
@@ -3995,6 +4071,12 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'refresh-one': el.disabled = true; try { await refreshOne(arg); } finally { el.disabled = false; } break;
+    case 'cm-edition': {
+      const isWish = el.dataset.wish === '1';
+      const target = isWish ? wishById(arg) : byId(arg);
+      if (target) await openCmEditionSheet(target, isWish);
+      break;
+    }
     case 'own-photo':
       ownTarget = arg;
       ownInput.click();
@@ -4340,9 +4422,15 @@ async function start() {
   if (!welcomed() && (!cards.length || !AI.hasKey())) setTimeout(() => showWelcome({ onDone: () => render() }), 450);
   warmImages();
   checkUpdate();
-  // Preise einmal am Tag still im Hintergrund auffrischen
+  // Preise einmal am Tag still im Hintergrund auffrischen (bei Altbestand von One Piece / Yu-Gi-Oh! einmalig auf Cardmarket umstellen)
+  const hasUnmigratedCm = cards.some((c) => !isSealed(c) && (gameOf(c) === 'onepiece' || gameOf(c) === 'yugioh') && c.tcgId && !c.cmId)
+    || wishes().some((w) => (gameOf(w) === 'onepiece' || gameOf(w) === 'yugioh') && w.tcgId && !w.cmId);
+  const needCmMig = hasUnmigratedCm && !ls.get('karten.cmMigrated', '');
   const last = Date.parse(prefs.pricesAt || '') || 0;
-  if (navigator.onLine && (cards.some((c) => c.tcgId || (isSealed(c) && c.cmId)) || wishes().length) && Date.now() - last > 20 * 3600000) refreshPrices({ silent: true });
+  if (navigator.onLine && (needCmMig || ((cards.some((c) => c.tcgId || (isSealed(c) && c.cmId)) || wishes().length) && Date.now() - last > 20 * 3600000))) {
+    if (needCmMig) ls.set('karten.cmMigrated', '1');
+    refreshPrices({ silent: true });
+  }
 }
 
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

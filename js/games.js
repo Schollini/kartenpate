@@ -1,9 +1,7 @@
-// One Piece und Yu-Gi-Oh!: Kartendaten, Preise und Bilder, dazu der Dollarkurs.
-//
-// One Piece: optcgapi.com (frei, Preise vom TCGplayer-Markt in US-Dollar, je Version).
-// Yu-Gi-Oh!: db.ygoprodeck.com (frei, Preis je Ausgabe vom TCGplayer in US-Dollar,
-// dazu der günstigste Cardmarket-Preis aller Ausgaben in Euro). Höchstens 20 Anfragen pro Sekunde.
-// Pokémon läuft weiter über tcg.js (TCGdex, Cardmarket).
+// One Piece und Yu-Gi-Oh!: Kartendaten und Bilder über optcgapi.com / YGOPRODeck,
+// Marktpreise in Euro aus dem täglichen Cardmarket-Abgleich (js/cm-prices.js),
+// mit TCGplayer/YGOPRODeck als Fallback. Pokémon läuft über tcg.js (TCGdex, Cardmarket).
+import * as CM from './cm-prices.js';
 
 export const GAMES = [
   { id: 'pokemon', name: 'Pokémon', short: 'Pokémon', cardmarket: 'Pokemon' },
@@ -123,14 +121,7 @@ export const toEur = (value, currency) => (currency === 'USD' ? value * usdToEur
 const OP = 'https://optcgapi.com/api';
 
 // „op01-120“, „OP01 120“ → „OP01-120“; „P-001“, „ST01-001“, „EB01-001“, „PRB01-001“
-export function normOpCode(v) {
-  const t = String(v || '').toUpperCase().replace(/\s+/g, '').replace(/_/g, '-');
-  const m = t.match(/^(OP|ST|EB|PRB)-?(\d{1,2})-?(\d{1,3})$/);
-  if (m) return `${m[1]}${m[2].padStart(2, '0')}-${m[3].padStart(3, '0')}`;
-  const p = t.match(/^P-?(\d{1,3})$/);
-  if (p) return `P-${p[1].padStart(3, '0')}`;
-  return /^[A-Z]{1,3}\d{0,2}-\d{3}$/.test(t) ? t : '';
-}
+export const normOpCode = CM.normOpCode;
 
 function opDetail(x) {
   const code = x.card_set_id || '';
@@ -157,7 +148,7 @@ async function opVersions(code) {
   const kind = code.startsWith('ST') ? ['decks'] : code.startsWith('P-') ? ['promos'] : ['sets', 'decks', 'promos'];
   for (const k of kind) {
     const list = await getJson(`${OP}/${k}/card/${encodeURIComponent(code)}/`);
-    if (Array.isArray(list) && list.length) return list.map(opDetail);
+    if (Array.isArray(list) && list.length) return CM.enrichList(list.map(opDetail), { usdToEur });
   }
   return [];
 }
@@ -173,7 +164,7 @@ export async function searchOnePiece(query) {
     if (Array.isArray(list)) out.push(...list.map(opDetail));
     if (out.length > 60) break;
   }
-  return out.slice(0, 60);
+  return CM.enrichList(out.slice(0, 60), { usdToEur });
 }
 
 // Versionen zur erkannten Karte. Klar ist es nur, wenn es genau eine gibt (sonst normal/Parallel wählen).
@@ -191,10 +182,19 @@ export async function findOnePiece(ai) {
   return { best: list.length === 1 ? list[0] : null, candidates: list, sure: byCode && list.length === 1 };
 }
 
-export async function freshOnePiece(card) {
+export async function freshOnePiece(card, { force = false } = {}) {
+  if (card?.cmId) {
+    const hit = await CM.freshCard(card, { fresh: true, force, usdToEur });
+    if (hit) return { price: hit.price, cmId: hit.cmId, cmExp: hit.cmExp };
+  }
+  if (card?.price?.value > 0) {
+    const cmOnly = await CM.freshCard(card, { fresh: true, force, usdToEur });
+    if (cmOnly) return { price: cmOnly.price, cmId: cmOnly.cmId, cmExp: cmOnly.cmExp };
+  }
   const list = await opVersions(card.code || card.localId);
   const same = list.find((d) => d.id === card.tcgId) || list.find((d) => d.name === card.name);
-  return same?.price || null;
+  if (same?.price) return { price: same.price, cmId: same.cmId || null, cmExp: same.cmExp || '' };
+  return CM.freshCard(card, { fresh: true, force, usdToEur });
 }
 
 // ---------- Yu-Gi-Oh!
@@ -222,13 +222,14 @@ function ygoDetail(card, print = null, lang = '') {
     ygoId: card.id,
     code: print?.set_code || '',
     name: card.name || '',
-    nameEn: card.name_en || '',
+    nameEn: card.name_en || (!lang ? (card.name || '') : ''),
     lang,
     setId: print?.set_code?.split('-')[0] || '',
     setName: print?.set_name || '',
     rarity: print?.set_rarity || '',
     image: img.image_url || '',
     imageSmall: img.image_url_small || img.image_url || '',
+    _exactRef: !print || !!printPrice,
     price: value ? {
       source: 'tcgplayer', currency: 'USD', value,
       facts: [[print ? 'Diese Ausgabe' : 'Günstigste Ausgabe', value, 'USD'], ['Ab auf Cardmarket', cm, 'EUR']],
@@ -250,12 +251,18 @@ async function ygoCardById(id, lang = '') {
 async function ygoByCode(code, lang = '') {
   const info = await getYgoJson(`${YGO}/cardsetsinfo.php?setcode=${encodeURIComponent(code)}`);
   if (!info?.id) return null;
-  const card = (await ygoCardById(info.id, lang)) || (await ygoCardById(info.id));
+  let card = lang ? await ygoCardById(info.id, lang) : null;
+  let actualLang = lang;
+  if (!card) {
+    card = await ygoCardById(info.id);
+    actualLang = '';
+  }
   if (!card) return null;
   const print = (card.card_sets || []).find((s) => s.set_code === code && s.set_rarity === info.set_rarity)
     || (card.card_sets || []).find((s) => s.set_code === code)
     || { set_code: code, set_name: info.set_name, set_rarity: info.set_rarity, set_price: info.set_price };
-  return ygoDetail(card, print, lang);
+  const [detail] = await CM.enrichList([ygoDetail(card, print, actualLang)], { usdToEur });
+  return detail;
 }
 
 export async function searchYugioh(query, lang = '') {
@@ -267,9 +274,13 @@ export async function searchYugioh(query, lang = '') {
     if (d) return [d];
   }
   const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
+  let actualLang = l ? lang : '';
   let d = await getYgoJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}${l}&num=40&offset=0`);
-  if (!d?.data?.length && l) d = await getYgoJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}&num=40&offset=0`);
-  return (d?.data || []).map((c) => ygoDetail(c, null, lang));
+  if (!d?.data?.length && l) {
+    d = await getYgoJson(`${YGO}/cardinfo.php?fname=${encodeURIComponent(q)}&num=40&offset=0`);
+    actualLang = '';
+  }
+  return CM.enrichList((d?.data || []).map((c) => ygoDetail(c, null, actualLang)), { usdToEur });
 }
 
 export async function findYugioh(ai) {
@@ -288,13 +299,33 @@ export async function findYugioh(ai) {
   return { best: exact.length === 1 ? exact[0] : null, candidates: [...exact, ...list.filter((d) => !exact.includes(d))].slice(0, 24), sure: false };
 }
 
-export async function freshYugioh(card) {
-  if (card.code) {
+export async function freshYugioh(card, { force = false } = {}) {
+  const hasEn = !!(card?.nameEn || !card?.lang || card.lang === 'en');
+  if (card?.cmId && hasEn) {
+    const hit = await CM.freshCard(card, { fresh: true, force, usdToEur });
+    if (hit) return { price: hit.price, cmId: hit.cmId, cmExp: hit.cmExp };
+  }
+  if (!hasEn || !card?.setName) {
+    if (card?.code) {
+      const d = await ygoByCode(card.code, card.lang || '');
+      if (d?.price) return { price: d.price, cmId: d.cmId || null, cmExp: d.cmExp || '', nameEn: d.nameEn || '' };
+    }
+    const c = await ygoCardById(card.ygoId || card.tcgId);
+    if (c) {
+      const [d] = await CM.enrichList([ygoDetail(c, null)], { usdToEur, fresh: true, force });
+      if (d?.price) return { price: d.price, cmId: d.cmId || null, cmExp: d.cmExp || '', nameEn: d.nameEn || '' };
+    }
+  }
+  const cmOnly = await CM.freshCard(card, { fresh: true, force, usdToEur });
+  if (cmOnly) return { price: cmOnly.price, cmId: cmOnly.cmId, cmExp: cmOnly.cmExp };
+  if (card?.code) {
     const d = await ygoByCode(card.code, card.lang || '');
-    if (d) return d.price;
+    if (d?.price) return { price: d.price, cmId: d.cmId || null, cmExp: d.cmExp || '', nameEn: d.nameEn || '' };
   }
   const c = await ygoCardById(card.ygoId || card.tcgId);
-  return c ? ygoDetail(c, null).price : null;
+  if (!c) return null;
+  const d = ygoDetail(c, null);
+  return d.price ? { price: d.price, cmId: null, cmExp: '', nameEn: d.nameEn || '' } : null;
 }
 
 // ---------- Gemeinsam
@@ -305,6 +336,8 @@ export function cardFields(d) {
     game: d.game,
     tcgId: d.id,
     ygoId: d.ygoId || null,
+    cmId: d.cmId || null,
+    cmExp: d.cmExp || '',
     code: d.code || '',
     lang: d.lang || 'en',
     name: d.name || '',
@@ -324,9 +357,9 @@ export function cardFields(d) {
   };
 }
 
-export async function freshPrice(card) {
-  if (card.game === 'onepiece') return freshOnePiece(card);
-  if (card.game === 'yugioh') return freshYugioh(card);
+export async function freshPrice(card, opts = {}) {
+  if (card.game === 'onepiece') return freshOnePiece(card, opts);
+  if (card.game === 'yugioh') return freshYugioh(card, opts);
   return null;
 }
 

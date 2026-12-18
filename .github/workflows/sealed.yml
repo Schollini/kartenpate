@@ -1,4 +1,4 @@
-name: Sealed-Preise aktualisieren
+name: Cardmarket-Preise aktualisieren
 # Einmal am Tag (nach der neuen Cardmarket-Preisliste) und auf Knopfdruck
 on:
   schedule:
@@ -20,13 +20,14 @@ jobs:
         with:
           node-version: 22
       - run: node tools/sealed.mjs
+      - run: node tools/singles.mjs
       - name: Speichern, wenn sich etwas geändert hat
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add data
           if git diff --cached --quiet; then echo "Keine Änderungen"; exit 0; fi
-          git commit -q -m "Sealed-Preise aktualisieren"
+          git commit -q -m "Cardmarket-Preise aktualisieren"
           git pull -q --rebase origin main
           git push -q origin HEAD:main
           # Seiten neu veröffentlichen (Pushes dieses Ablaufs lösen das nicht immer selbst aus)
