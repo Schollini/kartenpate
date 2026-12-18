@@ -194,7 +194,15 @@ export function fromCatalog(x, game, extra = {}) {
   };
 }
 
+export const cardmarketSearchUrl = (item) => {
+  const path = { pokemon: 'Pokemon', onepiece: 'OnePiece', yugioh: 'YuGiOh' }[item?.game] || 'Pokemon';
+  return `https://www.cardmarket.com/de/${path}/Products/Search?searchString=${encodeURIComponent(item?.name || '')}`;
+};
+
 export const cardmarketUrl = (item) => {
-  const path = { pokemon: 'Pokemon', onepiece: 'OnePiece', yugioh: 'YuGiOh' }[item.game] || 'Pokemon';
-  return `https://www.cardmarket.com/de/${path}/Products/Search?searchString=${encodeURIComponent(item.name || '')}`;
+  const path = { pokemon: 'Pokemon', onepiece: 'OnePiece', yugioh: 'YuGiOh' }[item?.game] || 'Pokemon';
+  const id = Number(item?.cmId);
+  return Number.isSafeInteger(id) && id > 0
+    ? `https://www.cardmarket.com/de/${path}/Products?idProduct=${id}`
+    : cardmarketSearchUrl(item);
 };

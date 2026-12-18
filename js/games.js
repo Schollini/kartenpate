@@ -363,7 +363,26 @@ export async function freshPrice(card, opts = {}) {
   return null;
 }
 
+export function cardmarketProductId(card) {
+  const id = Number(card?.cmId || card?.price?.productId || card?.priceData?.productId);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
 export const cardmarketSearch = (game, name) => {
   const g = GAMES.find((x) => x.id === game) || GAMES[0];
   return `https://www.cardmarket.com/de/${g.cardmarket}/Products/Search?searchString=${encodeURIComponent(name || '')}`;
+};
+
+export const cardmarketArtworkSearch = (card) => {
+  const g = gameOf(card);
+  const raw = card?.nameEn || card?.name || '';
+  const q = g === 'onepiece' ? (raw.replace(/\s*\([^)]*\)/g, '').trim() || card?.code || raw) : raw;
+  return cardmarketSearch(g, q);
+};
+
+export const cardmarketUrl = (card) => {
+  const g = GAMES.find((x) => x.id === gameOf(card)) || GAMES[0];
+  const id = cardmarketProductId(card);
+  if (id) return `https://www.cardmarket.com/de/${g.cardmarket}/Products?idProduct=${id}`;
+  return cardmarketSearch(g.id, (g.id === 'onepiece' ? card?.code : '') || card?.nameEn || card?.name);
 };

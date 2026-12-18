@@ -17,7 +17,7 @@ import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 
-export const APP_VERSION = '2.12.0';
+export const APP_VERSION = '2.12.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1056,6 +1056,15 @@ function cmEditionButton(c) {
   return `<button class="link-btn cm-pick-btn" type="button" data-act="cm-edition" data-id="${esc(c.id)}"${c.wish ? ' data-wish="1"' : ''}>${icon.edit}Cardmarket-Ausgabe wählen${exp ? ` (${esc(exp)})` : ''}</button>`;
 }
 
+function cardmarketLinksHtml(c) {
+  const isPkm = gameOf(c) === 'pokemon';
+  const hasDirect = isPkm ? !!TCG.cardmarketProductId(c) : !!Games.cardmarketProductId(c);
+  const mainUrl = isPkm ? TCG.cardmarketUrl(c) : Games.cardmarketUrl(c);
+  const searchUrl = isPkm ? TCG.cardmarketSearchUrl(c) : Games.cardmarketArtworkSearch(c);
+  return `<a class="btn outline block" href="${esc(mainUrl)}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+    ${hasDirect ? `<a class="link-btn" href="${esc(searchUrl)}" target="_blank" rel="noopener">${icon.search}Ähnliche Karten &amp; Artworks suchen</a>` : ''}`;
+}
+
 async function openCmEditionSheet(c, isWish = false) {
   const { candidates } = await CM.candidatesFor(c);
   if (!candidates.length) {
@@ -1876,7 +1885,7 @@ function viewWish(id) {
     <div class="btn-col">
       <button class="btn primary block" type="button" data-act="wish-own">${icon.check}Hab ich jetzt · in die Sammlung</button>
       ${w.tcgId ? `<button class="btn outline block" type="button" data-act="wish-refresh">${icon.refresh}Preis aktualisieren</button>` : ''}
-      <a class="btn outline block" href="${esc(gameOf(w) === 'pokemon' ? TCG.cardmarketUrl(w) : Games.cardmarketSearch(gameOf(w), (gameOf(w) === 'onepiece' ? w.code : '') || w.nameEn || w.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      ${cardmarketLinksHtml(w)}
       <button class="link-btn danger" type="button" data-act="wish-remove">${icon.trash}Von der Wunschliste nehmen</button>
     </div>`;
 }
@@ -2601,7 +2610,7 @@ function viewCard(id) {
       <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
       <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
-      <a class="btn outline block" href="${esc(gameOf(c) === 'pokemon' ? TCG.cardmarketUrl(c) : Games.cardmarketSearch(gameOf(c), (gameOf(c) === 'onepiece' ? c.code : '') || c.nameEn || c.name))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+      ${cardmarketLinksHtml(c)}
       <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird zugeschnitten …' : ownPhotos.has(c.id) ? 'Eigenes Bild ersetzen' : 'Eigenes Bild einfügen'}</button>
       ${ownPhotos.has(c.id) ? `<button class="btn outline block" type="button" data-act="own-remove">${icon.cards}Wieder Katalogbild verwenden</button>` : ''}
       <button class="btn outline block" type="button" data-act="reassign">${icon.edit}Andere Karte zuordnen</button>

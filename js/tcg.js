@@ -355,4 +355,14 @@ export function cardFields(d) {
   };
 }
 
-export const cardmarketUrl = (card) => `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${enc(card.nameEn || card.name || '')}`;
+export function cardmarketProductId(card) {
+  const id = Number(card?.price?.productId || card?.pricing?.cardmarket?.idProduct);
+  return Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export const cardmarketSearchUrl = (card) => `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${enc(card?.nameEn || card?.name || '')}`;
+
+export const cardmarketUrl = (card) => {
+  const id = cardmarketProductId(card);
+  return id ? `https://www.cardmarket.com/de/Pokemon/Products?idProduct=${id}` : cardmarketSearchUrl(card);
+};
