@@ -112,14 +112,19 @@ export function showWelcome({ onDone, start = 0 } = {}) {
     const nameInput = form.querySelector('input[name="name"]');
     nameInput?.addEventListener('input', () => { name = nameInput.value; });
     const err = form.querySelector('[data-err]');
-    const save = async (key) => {
+    const save = async (rawKey) => {
       const btn = form.querySelector('[data-save]');
+      const keyInput = form.querySelector('input[name="key"]');
+      const key = AI.cleanKey(rawKey);
+      if (key && keyInput) keyInput.value = key;
       err.textContent = '';
-      if (!key) { err.textContent = 'Füg zuerst den Schlüssel ein.'; form.querySelector('input[name="key"]')?.focus(); return; }
+      if (!key) { err.textContent = 'Füg zuerst den Schlüssel ein.'; keyInput?.focus(); return; }
       if (btn) { btn.disabled = true; btn.textContent = 'Wird geprüft …'; }
       try {
-        await AI.testKey(key);
-        AI.setKey(key);
+        const verified = await AI.testKey(key, {
+          onStatus: (n, max) => { if (btn) btn.textContent = `Wird aktiviert … (${n}/${max})`; },
+        });
+        AI.setKey(verified);
         draw();
       } catch (ex) {
         err.textContent = /ungültig/.test(ex.message) ? 'Dieser Schlüssel ist ungültig. Kopier ihn noch einmal vollständig aus AI Studio.' : ex.message;

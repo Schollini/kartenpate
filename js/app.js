@@ -17,7 +17,7 @@ import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 
-export const APP_VERSION = '2.12.2';
+export const APP_VERSION = '2.12.3';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -3571,13 +3571,18 @@ function openKeySheet(afterSave) {
     ${AI.hasKey() ? '<button class="link-btn danger" type="button" data-remove>Schlüssel entfernen</button>' : ''}`, (form) => {
     const err = form.querySelector('[data-err]');
     const submit = form.querySelector('[type="submit"]');
-    const save = async (key) => {
+    const save = async (rawKey) => {
+      const key = AI.cleanKey(rawKey);
+      if (key) form.key.value = key;
       err.textContent = '';
+      if (!key) { err.textContent = 'Füg zuerst den Schlüssel ein.'; return; }
       submit.disabled = true;
       submit.textContent = 'Wird geprüft …';
       try {
-        await AI.testKey(key);
-        AI.setKey(key);
+        const verified = await AI.testKey(key, {
+          onStatus: (n, max) => { submit.textContent = `Wird aktiviert … (${n}/${max})`; },
+        });
+        AI.setKey(verified);
         closeSheet();
         toast('Schlüssel gespeichert. Los geht’s!');
         render();
@@ -3590,9 +3595,7 @@ function openKeySheet(afterSave) {
     };
     form.addEventListener('submit', (e) => {
       e.preventDefault();
-      const key = form.key.value.trim();
-      if (!key) { err.textContent = 'Füg zuerst den Schlüssel ein.'; return; }
-      save(key);
+      save(form.key.value);
     });
     form.querySelector('[data-pp]')?.addEventListener('click', () => save(fromPflanzpate));
     form.querySelector('[data-remove]')?.addEventListener('click', () => { AI.setKey(''); closeSheet(); render(); toast('Schlüssel entfernt'); });
