@@ -17,7 +17,7 @@ import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 
-export const APP_VERSION = '2.12.3';
+export const APP_VERSION = '2.12.4';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4448,5 +4448,7 @@ async function start() {
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   navigator.serviceWorker.register('./sw.js').catch(() => {});
 }
+
+document.addEventListener('dblclick', (e) => e.preventDefault(), { passive: false });
 
 start();

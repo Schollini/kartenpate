@@ -100,7 +100,7 @@
 
 * { box-sizing: border-box; }
 [hidden] { display: none !important; }
-html { -webkit-text-size-adjust: 100%; }
+html { -webkit-text-size-adjust: 100%; touch-action: manipulation; }
 body {
   margin: 0;
   background: var(--paper);
@@ -110,7 +110,9 @@ body {
   -webkit-tap-highlight-color: transparent;
   overscroll-behavior-y: none;
   padding-bottom: calc(84px + var(--safe-bottom));
+  touch-action: manipulation;
 }
+button, a, label, input, select, textarea { touch-action: manipulation; }
 body.no-tabbar { padding-bottom: 0; }
 #app {
   max-width: 640px;
