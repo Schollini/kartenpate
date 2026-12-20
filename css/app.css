@@ -1494,6 +1494,8 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .fr-cs-info { display: grid; gap: 6px; min-width: 0; }
 .fr-cs-info .sheet-title { margin: 0; font-size: 20px; }
 .fr-cs-price { margin: 0; font: 700 20px/1.1 var(--display); }
+.fr-cs-cm { display: grid; gap: 2px; margin-bottom: 12px; }
+.fr-cs-cm-alt { justify-self: center; font-size: 14px; min-height: 36px; padding: 6px 4px; }
 
 /* ---------- Kursbalken, Tagesbewegung, Verkäufe, Ampel & Datenschutz (2.9.0) */
 

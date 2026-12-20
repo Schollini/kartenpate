@@ -45,13 +45,14 @@ export function cardIdentityKey(c) {
 // Einkaufspreise, Gewinn, Zielpreise, private Notizen, KI-Daten und lokale Fototexte werden NIE kopiert.
 export function packCard(c, { includePrice = false, includeCondition = true, extra = null } = {}) {
   if (!c) return null;
+  const rawCmId = Number(c.cmId || c.price?.productId || c.pricing?.cardmarket?.idProduct);
   const out = {
     game: c.game || 'pokemon',
     kind: c.kind === 'sealed' ? 'sealed' : 'card',
     tcgId: typeof c.tcgId === 'string' ? c.tcgId : (c.tcgId != null ? String(c.tcgId) : ''),
     ygoId: Number.isFinite(Number(c.ygoId)) && Number(c.ygoId) > 0 ? Math.round(Number(c.ygoId)) : null,
     code: typeof c.code === 'string' ? c.code : '',
-    cmId: Number.isFinite(Number(c.cmId)) && Number(c.cmId) > 0 ? Math.round(Number(c.cmId)) : null,
+    cmId: Number.isFinite(rawCmId) && rawCmId > 0 ? Math.round(rawCmId) : null,
     name: String(c.name || '').slice(0, 120),
     setName: String(c.setName || '').slice(0, 120),
     localId: String(c.localId || '').slice(0, 40),
@@ -1022,6 +1023,9 @@ export function openFriendCardSheet(fid, idx, ctx) {
   const imgSrc = FriendsNet.friendCardImages(c, 'high');
   const meta = [Games.gameName(c.game), c.setName, c.localId, c.rarity, c.condition ? ctx.conditionName(c.condition) : ''].filter(Boolean);
   const alreadyWish = typeof ctx.wishDupOf === 'function' ? ctx.wishDupOf(c) : null;
+  const cm = typeof ctx.cardmarketLinks === 'function'
+    ? ctx.cardmarketLinks(c)
+    : { mainUrl: Games.cardmarketUrl(c), searchUrl: Games.cardmarketArtworkSearch(c), hasDirect: !!Games.cardmarketProductId(c) };
 
   ctx.openSheet(`
     <div class="fr-card-sheet">
@@ -1033,6 +1037,11 @@ export function openFriendCardSheet(fid, idx, ctx) {
         ${c.price ? `<p class="fr-cs-price">${esc(ctx.fmtPrice(c.price.value, c.price.currency))}</p>` : ''}
       </div>
     </div>
+    ${cm?.mainUrl ? `
+      <div class="fr-cs-cm">
+        <a class="btn outline block" href="${esc(cm.mainUrl)}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+        ${cm.hasDirect && cm.searchUrl ? `<a class="link-btn fr-cs-cm-alt" href="${esc(cm.searchUrl)}" target="_blank" rel="noopener">${icon.search}Ähnliche Karten &amp; Artworks suchen</a>` : ''}
+      </div>` : ''}
     <div class="sheet-actions">
       <button class="btn outline" type="button" data-close>Schließen</button>
       ${typeof ctx.addFriendCardToTrade === 'function' ? `<button class="btn outline" type="button" data-trade>${icon.swap}Tauschen</button>` : ''}

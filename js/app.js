@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.3';
+export const APP_VERSION = '2.15.4';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -417,6 +417,7 @@ function friendsCtx() {
     fanShowHtml,
     conditionName,
     wishDupOf,
+    cardmarketLinks: cardmarketLinkInfo,
     addWishFromFriend,
     addFriendCardToTrade: (friend, card) => {
       const eur = card?.price?.value != null ? Games.toEur(card.price.value, card.price.currency) : null;
@@ -1247,13 +1248,26 @@ function cmEditionButton(c) {
   return `<button class="link-btn cm-pick-btn" type="button" data-act="cm-edition" data-id="${esc(c.id)}"${c.wish ? ' data-wish="1"' : ''}>${icon.edit}Cardmarket-Ausgabe wählen${exp ? ` (${esc(exp)})` : ''}</button>`;
 }
 
-function cardmarketLinksHtml(c) {
+function cardmarketLinkInfo(c) {
+  if (isSealed(c)) {
+    const id = Number(c?.cmId);
+    return {
+      mainUrl: Sealed.cardmarketUrl(c),
+      searchUrl: '',
+      hasDirect: Number.isSafeInteger(id) && id > 0,
+    };
+  }
   const isPkm = gameOf(c) === 'pokemon';
   const hasDirect = isPkm ? !!TCG.cardmarketProductId(c) : !!Games.cardmarketProductId(c);
   const mainUrl = isPkm ? TCG.cardmarketUrl(c) : Games.cardmarketUrl(c);
   const searchUrl = isPkm ? TCG.cardmarketSearchUrl(c) : Games.cardmarketArtworkSearch(c);
+  return { mainUrl, searchUrl, hasDirect };
+}
+
+function cardmarketLinksHtml(c) {
+  const { mainUrl, searchUrl, hasDirect } = cardmarketLinkInfo(c);
   return `<a class="btn outline block" href="${esc(mainUrl)}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
-    ${hasDirect ? `<a class="link-btn" href="${esc(searchUrl)}" target="_blank" rel="noopener">${icon.search}Ähnliche Karten &amp; Artworks suchen</a>` : ''}`;
+    ${hasDirect && searchUrl ? `<a class="link-btn" href="${esc(searchUrl)}" target="_blank" rel="noopener">${icon.search}Ähnliche Karten &amp; Artworks suchen</a>` : ''}`;
 }
 
 async function openCmEditionSheet(c, isWish = false) {

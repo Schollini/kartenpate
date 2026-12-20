@@ -377,7 +377,7 @@ export function cardFields(d) {
 }
 
 export function cardmarketProductId(card) {
-  const id = Number(card?.price?.productId || card?.pricing?.cardmarket?.idProduct);
+  const id = Number(card?.price?.productId || card?.pricing?.cardmarket?.idProduct || card?.cmId);
   return Number.isSafeInteger(id) && id > 0 ? id : null;
 }
 
