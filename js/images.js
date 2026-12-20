@@ -161,23 +161,24 @@ const mapUV = (m, u, v) => {
 const GROW = 1.16; // 8 % je Seite größer suchen
 const SAFE = 0.03; // ohne klare Kante: so viel Sicherheitsrand nach außen (Anteil der Kartenbreite/-höhe)
 
-// Sucht zwischen a (außen) und b (innen) nach der Kartenkante. Bei mehreren deutlichen Linien
-// zählt die äußerste: lieber etwas Hintergrund als ein abgeschnittener Kartenrand.
-function edgeAt(profile, a, b) {
-  const lo = Math.min(a, b);
-  const hi = Math.max(a, b);
+// Mögliche Kartenkanten zwischen a und b: deutliche Linien (höchstens 5, die stärksten), mit Stärke 0 bis 1.
+// Leer, wenn es dort keine klare Kante gibt.
+function edgeCandidates(profile, a, b) {
+  const lo = Math.max(1, Math.min(a, b));
+  const hi = Math.min(profile.length - 2, Math.max(a, b));
   let bestVal = 0;
   for (let i = lo; i <= hi; i += 1) bestVal = Math.max(bestVal, profile[i]);
   const sorted = [...profile].sort((x, y) => x - y);
   const median = sorted[Math.floor(sorted.length / 2)] || 0;
-  if (bestVal < 10 || bestVal < median * 2.2) return null; // keine klare Kante
-  const step = a <= b ? 1 : -1;
-  for (let i = a; i !== b + step; i += step) {
-    const isPeak = profile[i] >= bestVal * 0.6 && profile[i] >= (profile[i - 1] || 0) && profile[i] >= (profile[i + 1] || 0);
-    if (isPeak) return i;
+  if (bestVal < 10 || bestVal < median * 2.2) return [];
+  const out = [];
+  for (let i = lo; i <= hi; i += 1) {
+    if (profile[i] >= bestVal * 0.2 && profile[i] >= profile[i - 1] && profile[i] >= profile[i + 1]) out.push({ i, s: profile[i] / bestVal });
   }
-  return null;
+  return out.sort((x, y) => y.s - x.s).slice(0, 5);
 }
+
+const CARD_RATIO = 88 / 63;
 
 export function refineQuad(img, quad) {
   try {
@@ -205,25 +206,55 @@ export function refineQuad(img, quad) {
       row[y] = s / (W * 0.7);
     }
     const ai = (1 - 1 / GROW) / 2; // wo die KI-Kante im vergrößerten Ausschnitt liegt
-    const inner = ai + 0.01; // nach innen höchstens so weit
+    const inner = ai + 0.12; // auch nach innen suchen: die KI setzt die Ecken manchmal zu weit außen
     const safe = Math.max(0, ai - SAFE / GROW); // Rückfall: großzügig nach außen
-    const L = edgeAt(col, 1, Math.round(inner * W));
-    const R = edgeAt(col, W - 2, Math.round((1 - inner) * W));
-    const T = edgeAt(row, 1, Math.round(inner * H));
-    const B = edgeAt(row, H - 2, Math.round((1 - inner) * H));
     const pad = 0.006; // die Kantenlinie selbst noch mitnehmen
-    let u0 = L == null ? safe : Math.max(0, L / W - pad);
-    let u1 = R == null ? 1 - safe : Math.min(1, (R + 1) / W + pad);
-    let v0 = T == null ? safe : Math.max(0, T / H - pad);
-    let v1 = B == null ? 1 - safe : Math.min(1, (B + 1) / H + pad);
-    const ratio = ((v1 - v0) * H) / ((u1 - u0) * W);
-    const want = H / W; // vergrößerter Ausschnitt hat ungefähr Kartenform
-    if (ratio < want * 0.85 || ratio > want * 1.15) {
-      // Gefundene Kanten passen nicht zusammen: überall den Sicherheitsrand nehmen
-      u0 = safe; v0 = safe; u1 = 1 - safe; v1 = 1 - safe;
-    }
+    const side = (list, fallback, toUnit) => (list.length ? list.map((c) => ({ p: toUnit(c.i), s: c.s })) : [{ p: fallback, s: 0.5 }]);
+    const Ls = side(edgeCandidates(col, 1, Math.round(inner * W)), safe, (i) => Math.max(0, i / W - pad));
+    const Rs = side(edgeCandidates(col, W - 2, Math.round((1 - inner) * W)), 1 - safe, (i) => Math.min(1, (i + 1) / W + pad));
+    const Ts = side(edgeCandidates(row, 1, Math.round(inner * H)), safe, (i) => Math.max(0, i / H - pad));
+    const Bs = side(edgeCandidates(row, H - 2, Math.round((1 - inner) * H)), 1 - safe, (i) => Math.min(1, (i + 1) / H + pad));
+    // Alle Kombinationen prüfen: die Karte muss das Seitenverhältnis einer Karte haben (63 × 88).
+    // Von den passenden gewinnt die mit den deutlichsten Kanten, bei Gleichstand die größere
+    // (lieber Rand als abgeschnitten). So fällt z. B. die Kante einer Mappenhülle heraus.
     const m = squareToQuad(big);
-    return [mapUV(m, u0, v0), mapUV(m, u1, v0), mapUV(m, u1, v1), mapUV(m, u0, v1)];
+    const dist = (p, q) => Math.hypot(p.x - q.x, p.y - q.y);
+    const full = dist(mapUV(m, 0, 0), mapUV(m, 1, 0)) * dist(mapUV(m, 0, 0), mapUV(m, 0, 1));
+    let best = null;
+    let closest = null;
+    for (const l of Ls) for (const r of Rs) for (const t of Ts) for (const b of Bs) {
+      const q = [mapUV(m, l.p, t.p), mapUV(m, r.p, t.p), mapUV(m, r.p, b.p), mapUV(m, l.p, b.p)];
+      const w = (dist(q[0], q[1]) + dist(q[3], q[2])) / 2;
+      const h = (dist(q[0], q[3]) + dist(q[1], q[2])) / 2;
+      const err = Math.abs(h / w / CARD_RATIO - 1);
+      const area = w * h;
+      const score = l.s + r.s + t.s + b.s + (area / full) * 0.6 - err * 4;
+      if (err < 0.045 && (!best || score > best.score)) best = { q, score, l, r, t, b, w };
+      if (!closest || err < closest.err) closest = { q, err, area };
+    }
+    if (best) {
+      // Heller Untergrund: Die Außenkante ist dann schwach, die Linie zwischen Kartenrand und
+      // Bild innen stark. Liegt auf allen vier Seiten eine schwächere Linie ein Stück weiter
+      // außen (so breit wie ein Kartenrand), ist das die echte Außenkante.
+      const unitW = (W * best.w) / dist(mapUV(m, 0, 0.5), mapUV(m, 1, 0.5)); // Pixel im Raster je Kartenbreite
+      const outerOf = (list, cur, dir, n) => {
+        const hits = list.filter((c) => {
+          const off = (dir * (cur.p - c.p) * n) / unitW; // Abstand nach außen, als Anteil der Kartenbreite
+          return off > 0.025 && off < 0.075;
+        });
+        return hits.length ? hits.reduce((x, y) => (dir * (cur.p - x.p) > dir * (cur.p - y.p) ? x : y)) : null;
+      };
+      const o = [outerOf(Ls, best.l, 1, W), outerOf(Rs, best.r, -1, W), outerOf(Ts, best.t, 1, H), outerOf(Bs, best.b, -1, H)];
+      if (o.every(Boolean)) {
+        return [mapUV(m, o[0].p, o[2].p), mapUV(m, o[1].p, o[2].p), mapUV(m, o[1].p, o[3].p), mapUV(m, o[0].p, o[3].p)];
+      }
+      return best.q;
+    }
+    const aiQ = [mapUV(m, ai, ai), mapUV(m, 1 - ai, ai), mapUV(m, 1 - ai, 1 - ai), mapUV(m, ai, 1 - ai)];
+    const aiArea = dist(aiQ[0], aiQ[1]) * dist(aiQ[0], aiQ[3]);
+    if (closest && closest.err < 0.1 && closest.area >= aiArea * 0.98) return closest.q;
+    // Nichts passt: überall den Sicherheitsrand nehmen
+    return [mapUV(m, safe, safe), mapUV(m, 1 - safe, safe), mapUV(m, 1 - safe, 1 - safe), mapUV(m, safe, 1 - safe)];
   } catch {
     const cx = quad.reduce((t, p) => t + p.x, 0) / 4;
     const cy = quad.reduce((t, p) => t + p.y, 0) / 4;

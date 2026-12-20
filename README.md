@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.10: Zuschnitt prüft die Kartenform
+
+Die App sucht den Rand jetzt auch nach innen (wenn die KI die Ecken zu weit außen setzt, z. B. bis in die Mappenhülle). Aus allen gefundenen Linien nimmt sie die Kombination, die das Seitenverhältnis einer Karte (63 × 88) hat und die deutlichsten Kanten. Auf hellem Untergrund erkennt sie die schwache Außenkante am gleichmäßigen Abstand zur inneren Linie.
+
 ## Neu in 2.15.9: Großzügigerer Zuschnitt
 
 Die App sucht den Kartenrand jetzt in einem breiteren Streifen (8 % statt 5 % um jede Kante) und nimmt bei mehreren Linien die äußerste. Findet sie keine klare Kante, bleibt ein Sicherheitsrand von 3 %. Lieber etwas Hintergrund als ein abgeschnittener Rand. Ohne Ecken wird der Ausschnitt auf Kartenform erweitert, damit die Anzeige nichts abschneidet.
