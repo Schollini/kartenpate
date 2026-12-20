@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.1';
+export const APP_VERSION = '2.15.2';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1601,12 +1601,13 @@ function setLogoHtml(g, game) {
 }
 
 function setRow(g, game) {
-  const pct = g.total ? Math.min(100, Math.round((g.unique / g.total) * 100)) : 0;
-  const sub = [setYear(g), g.total ? `${g.unique} von ${g.total}` : plural(countOf(g.cards), 'Karte', 'Karten'), prefs.hideValue ? '' : fmtMoney(totalValue(g.cards))].filter(Boolean).join(' · ');
+  const total = setTotalOf(g);
+  const pct = total ? Math.min(100, Math.round((g.unique / total) * 100)) : 0;
+  const sub = [setYear(g), total ? `${g.unique} von ${total} · ${pct} %` : plural(countOf(g.cards), 'Karte', 'Karten'), prefs.hideValue ? '' : fmtMoney(totalValue(g.cards))].filter(Boolean).join(' · ');
   return `<a class="set-item" href="#/set/${encodeURIComponent(g.key)}">
     <span class="set-logo-box">${setLogoHtml(g, game)}</span>
     <span class="set-info"><b>${esc(g.name)}</b><span>${esc(sub)}</span>
-      ${g.total ? `<span class="set-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span>
+      ${total ? `<span class="set-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span>
     ${icon.chevron}</a>`;
 }
 
@@ -1828,16 +1829,32 @@ function viewCollection() {
       <button class="link-btn" type="button" data-act="refresh" ${refreshing ? 'disabled' : ''}>${refreshing ? 'Wird aktualisiert …' : 'Jetzt aktualisieren'}</button></p>`}`;
 }
 
-// Ein Set mit allen Karten, nach Nummer sortiert
+// Ein Set mit allen Karten, nach Nummer sortiert; fehlende Karten ausgegraut dazwischen
 function viewSet(key) {
   const keyGame = key.split(':')[0];
   const g = setGroups(Games.GAMES.some((x) => x.id === keyGame) ? keyGame : 'pokemon').find((x) => x.key === key);
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button></div>`;
   if (!g) return `${top}<div class="empty"><h2>Set nicht gefunden</h2><p>Vielleicht sind die Karten daraus gelöscht.</p></div>`;
   document.title = `${g.name} · Cultor TCG`;
-  const pct = g.total ? Math.min(100, Math.round((g.unique / g.total) * 100)) : 0;
   const sg = keyGame && Games.GAMES.some((x) => x.id === keyGame) ? keyGame : 'pokemon';
+  if (lastSetKey !== key) { setFilter = 'all'; lastSetKey = key; }
+  ensureSetCards(g, sg);
+  const total = setTotalOf(g);
+  const pct = total ? Math.min(100, Math.round((g.unique / total) * 100)) : 0;
   const meta = metaOf(g, sg);
+  const missing = missingOf(g, sg);
+  const filter = missing ? setFilter : 'all';
+  let grid;
+  if (filter === 'have') grid = g.cards.map(tile).join('');
+  else if (filter === 'miss') grid = missing.map((m) => missTile(m, g)).join('');
+  else {
+    const rows = [...g.cards.map((c) => ({ localId: c.localId || c.code || '', html: tile(c) })), ...(missing || []).map((m) => ({ localId: m.num, html: missTile(m, g) }))];
+    grid = rows.sort(byNumber).map((r) => r.html).join('');
+  }
+  let note = '';
+  if (!missing && setCardsLoading.has(g.key)) note = '<p class="muted small set-miss-note">Fehlende Karten werden geladen …</p>';
+  else if (!missing && setCardsFailed.has(g.key)) note = '<p class="muted small set-miss-note">Die fehlenden Karten konnten gerade nicht geladen werden. Mit Internet klappt es beim nächsten Öffnen.</p>';
+  else if (missing && filter === 'miss' && !missing.length) note = '<div class="empty album-empty"><p>Dir fehlt keine Karte aus diesem Set. Glückwunsch!</p></div>';
   return `${top}
     ${meta?.logo ? `<div class="set-hero-logo">${setLogoHtml({ ...g, meta }, sg)}</div>` : ''}
     <header class="page-hero"><div>
@@ -1845,9 +1862,111 @@ function viewSet(key) {
       <h1 class="display">${esc(g.name)}</h1>
       <p class="hero-sub">${plural(countOf(g.cards), 'Karte', 'Karten')}${valuePart(g.cards)}</p>
     </div></header>
-    ${g.total ? `<div class="progress"><div class="progress-text"><b>${g.unique} von ${g.total}</b> Karten des Sets gesammelt</div>
-      <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${g.total}" aria-valuenow="${g.unique}" aria-label="Fortschritt im Set"><span style="width:${pct}%"></span></div></div>` : ''}
-    <div class="card-grid">${g.cards.map(tile).join('')}</div>`;
+    ${total ? `<div class="progress"><div class="progress-text"><b>${g.unique} von ${total}</b> Karten des Sets gesammelt · ${pct} %</div>
+      <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${total}" aria-valuenow="${g.unique}" aria-label="Fortschritt im Set"><span style="width:${pct}%"></span></div></div>` : ''}
+    ${missing ? `<div class="pills sort-pills set-filter" role="group" aria-label="Karten zeigen">${[['all', 'Alle'], ['have', `Habe ich (${g.cards.length})`], ['miss', `Fehlt mir (${missing.length})`]].map(([k, l]) => `<button class="pill" type="button" data-act="set-filter" data-f="${k}" aria-pressed="${filter === k}">${esc(l)}</button>`).join('')}</div>` : ''}
+    ${note}
+    <div class="card-grid">${grid}</div>`;
+}
+
+// ---------- Fehlende Karten im Set (Kartenliste des Sets aus der Datenbank, eine Woche gemerkt)
+
+const SET_CARDS = 'karten.setCards';
+const SET_CARDS_MAX = 12;
+let setCardsMem = null;
+let setFilter = 'all';
+let lastSetKey = '';
+const setCardsLoading = new Set();
+const setCardsFailed = new Set();
+function setCardsStore() {
+  if (!setCardsMem) { try { setCardsMem = JSON.parse(ls.get(SET_CARDS, '{}')) || {}; } catch { setCardsMem = {}; } }
+  return setCardsMem;
+}
+const setCardsOf = (g) => setCardsStore()[g.key]?.list || null;
+// Bei One Piece und Yu-Gi-Oh! kennt die Karte die Größe des Sets nicht: dann zählt die geladene Liste
+const setTotalOf = (g) => g.total || setCardsOf(g)?.length || 0;
+async function ensureSetCards(g, game) {
+  const e = setCardsStore()[g.key];
+  if ((e && Date.now() - e.at < 7 * 86400000) || setCardsLoading.has(g.key)) return;
+  if (game === 'pokemon' ? !g.setId : game === 'yugioh' ? !g.name : !g.setId) return;
+  if (!e && setCardsFailed.has(g.key)) return;
+  setCardsLoading.add(g.key);
+  try {
+    const list = game === 'pokemon' ? await TCG.setCards(g.setId, g.lang || 'de') : await Games.setCardList(game, { setId: g.setId, setName: g.name, lang: g.lang });
+    if (list.length) {
+      const all = setCardsStore();
+      all[g.key] = { at: Date.now(), list };
+      for (const k of Object.keys(all).sort((a, b) => all[b].at - all[a].at).slice(SET_CARDS_MAX)) delete all[k];
+      ls.set(SET_CARDS, JSON.stringify(all));
+    } else if (!e) setCardsFailed.add(g.key);
+  } catch { if (!e) setCardsFailed.add(g.key); }
+  setCardsLoading.delete(g.key);
+  const { page, arg } = parseRoute();
+  if (page === 'set' && arg === g.key) render();
+}
+const ownNum = (game, v) => {
+  const t = String(v || '').toUpperCase().trim();
+  if (game === 'yugioh') return Games.normYgoCode(t) || t;
+  if (game === 'onepiece') return Games.normOpCode(t) || t;
+  return TCG.normNum(t);
+};
+function missingOf(g, game) {
+  const list = setCardsOf(g);
+  if (!list) return null;
+  const have = new Set();
+  for (const c of g.cards) for (const v of [c.localId, c.code]) if (v) have.add(ownNum(game, v));
+  return list.filter((m) => m.num && !have.has(ownNum(game, m.num)));
+}
+function missTile(m, g) {
+  const src = m.d ? thumbSrc(m.d) : TCG.imageCandidates(m.image, m.id, 'low', m.lang);
+  const num = m.d ? m.num : (g.total ? `${m.num}/${g.total}` : m.num);
+  return `<button class="tile miss-tile" type="button" data-act="set-miss" data-key="${esc(g.key)}" data-num="${esc(m.num)}" aria-label="${esc(m.name)}, ${esc(num)}, fehlt dir noch">
+    <span class="tile-img">${cardImg(src)}<span class="miss-badge" aria-hidden="true">Fehlt</span></span>
+    <span class="tile-name">${esc(m.name || 'Karte')}</span>
+    <span class="tile-price">${esc(num)}</span></button>`;
+}
+// Fehlende Karte antippen: Preis, Cardmarket, Wunschliste oder doch in die Sammlung
+function openMissingSheet(key, num) {
+  const game = key.split(':')[0];
+  const g = setGroups(game).find((x) => x.key === key);
+  const m = g && setCardsOf(g)?.find((x) => x.num === num);
+  if (!m) return;
+  openSheet(`
+    <h2 class="sheet-title">Fehlt dir noch</h2>
+    <div data-body><p class="muted">Preis wird geladen …</p></div>`, async (form) => {
+    const body = form.querySelector('[data-body]');
+    let d = null;
+    try {
+      d = game === 'pokemon' ? await TCG.loadCard(m.id, m.lang || 'en') : (await CM.enrichList([{ ...m.d }], { usdToEur: Games.usdToEur }))[0];
+    } catch { d = null; }
+    if (!d) { body.innerHTML = '<p class="form-error">Die Karte konnte gerade nicht geladen werden. Prüf deine Internetverbindung.</p>'; return; }
+    const draft = wishDraft(d);
+    const wish = wishDupOf(draft);
+    const isPkm = game === 'pokemon';
+    const cmUrl = isPkm ? TCG.cardmarketUrl(draft) : Games.cardmarketUrl(draft);
+    body.innerHTML = `<div class="pick-preview">
+        <div class="pp-img">${cardImg(photoSrc(draft), draft.name)}</div>
+        <div class="pp-info"><b>${esc(draft.name)}</b><span>${esc(detailLine(d))}</span><span class="pp-price">${priceShort(draft)}</span></div>
+      </div>
+      <div class="btn-col">
+        <a class="btn primary block" href="${esc(cmUrl)}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket kaufen</a>
+        ${wish ? `<a class="btn outline block" href="#/wunsch/${esc(wish.id)}" data-close-nav>${icon.heart}Steht auf der Wunschliste · Ansehen</a>`
+          : `<button class="btn outline block" type="button" data-wish>${icon.heart}Auf die Wunschliste</button>`}
+        <button class="btn outline block" type="button" data-own>${icon.check}Hab ich doch · hinzufügen</button>
+      </div>`;
+    body.addEventListener('click', async (e) => {
+      if (e.target.closest('[data-close-nav]')) { closeSheet(); return; }
+      if (e.target.closest('[data-wish]')) { e.preventDefault(); closeSheet(); await addWish(d); return; }
+      const own = e.target.closest('[data-own]');
+      if (own) {
+        e.preventDefault();
+        own.disabled = true;
+        await addWithoutPhoto(d, { stay: true });
+        closeSheet();
+        render();
+      }
+    });
+  });
 }
 
 function viewAlbum(id) {
@@ -3560,12 +3679,13 @@ function openSearchSheet({ title = 'Karte suchen', prefill = '', game = prefs.ga
   });
 }
 
-async function addWithoutPhoto(d) {
+async function addWithoutPhoto(d, { stay = false } = {}) {
   const card = { id: uuid(), createdAt: new Date().toISOString(), ai: null, language: d.lang || '' };
   assignDetail(card, d);
   applyPrice(card);
   await DB.putCard(card);
   await loadCards();
+  if (stay) { toast(`${card.name || 'Karte'} ist jetzt in der Sammlung`); return; }
   location.hash = `#/karte/${card.id}`;
   toast('In der Sammlung gespeichert');
 }
@@ -4374,6 +4494,11 @@ app.addEventListener('click', async (e) => {
       render();
       break;
     case 'back-collection': goBack('#/sammlung'); break;
+    case 'set-filter':
+      setFilter = el.dataset.f || 'all';
+      render();
+      break;
+    case 'set-miss': openMissingSheet(el.dataset.key, el.dataset.num); break;
     case 'album-new':
       openAlbumNameSheet({ onSave: (name) => {
         const a = createAlbum(name);

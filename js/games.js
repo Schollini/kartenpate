@@ -211,10 +211,10 @@ export function normYgoCode(v) {
 }
 
 // Seltenheiten, die es zum selben Set-Code gibt (z. B. PTDN-EN034: Ultra Rare und Ultimate Rare)
-function ygoPrintsOf(card, code) {
+function ygoPrintsOf(card, code, setName = '') {
   const seen = new Set();
   return (card?.card_sets || [])
-    .filter((s) => s.set_code === code && s.set_rarity && !seen.has(s.set_rarity) && seen.add(s.set_rarity))
+    .filter((s) => (code ? s.set_code === code : s.set_name === setName) && s.set_rarity && !seen.has(`${s.set_code}|${s.set_rarity}`) && seen.add(`${s.set_code}|${s.set_rarity}`))
     .sort((a, b) => CM.ygoRarityRank(a.set_rarity) - CM.ygoRarityRank(b.set_rarity));
 }
 
@@ -358,6 +358,59 @@ export async function freshYugioh(card, { force = false } = {}) {
   if (!c) return null;
   const d = ygoDetail(c, null);
   return d.price ? { price: d.price, cmId: null, cmExp: '', nameEn: d.nameEn || '' } : null;
+}
+
+// ---------- Alle Karten eines Sets (für „Fehlt mir“ im Set)
+
+// One Piece: optcgapi liefert alle Booster- bzw. Starter-Karten in einer Liste (einmal pro Sitzung geladen)
+const opAll = new Map();
+function opAllCards(kind) {
+  if (!opAll.has(kind)) {
+    const p = getJson(`${OP}/${kind}/`).then((l) => (Array.isArray(l) ? l : []));
+    p.catch(() => opAll.delete(kind));
+    opAll.set(kind, p);
+  }
+  return opAll.get(kind);
+}
+
+// Liefert je Kartennummer EINE Ausgabe (bei One Piece die normale, bei Yu-Gi-Oh! die übliche Seltenheit)
+export async function setCardList(game, { setId = '', setName = '', lang = '' } = {}) {
+  if (game === 'onepiece') {
+    const id = String(setId || '').toUpperCase();
+    if (!id || id === 'P') return [];
+    const list = await opAllCards(id.startsWith('ST') ? 'allSTCards' : 'allSetCards');
+    const alt = (x) => /parallel|alternate|manga|\bsp\b|gold|wanted/i.test(x.card_name || '');
+    const best = new Map();
+    for (const x of list) {
+      const code = String(x.card_set_id || '').toUpperCase();
+      if (code.split('-')[0] !== id) continue;
+      const prev = best.get(code);
+      if (!prev || (alt(prev) && !alt(x))) best.set(code, x);
+    }
+    return [...best.values()].map((x) => {
+      const d = opDetail(x);
+      return { num: d.code, name: d.name.replace(/\s*\(\d+\)\s*$/, ''), d };
+    });
+  }
+  if (game === 'yugioh') {
+    if (!setName) return [];
+    const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
+    let res = await getYgoJson(`${YGO}/cardinfo.php?cardset=${encodeURIComponent(setName)}${l}`);
+    let actualLang = l ? lang : '';
+    if (!res?.data?.length && l) { res = await getYgoJson(`${YGO}/cardinfo.php?cardset=${encodeURIComponent(setName)}`); actualLang = ''; }
+    const best = new Map();
+    for (const card of res?.data || []) {
+      const prints = ygoPrintsOf(card, null, setName);
+      for (const p of prints) {
+        if (!best.has(p.set_code)) best.set(p.set_code, { card, p, rarities: prints.filter((x) => x.set_code === p.set_code).map((x) => x.set_rarity) });
+      }
+    }
+    return [...best.values()].map(({ card, p, rarities }) => {
+      const d = ygoDetail(card, p, actualLang, { rarities, mainRarity: p.set_rarity });
+      return { num: p.set_code, name: d.name, d };
+    });
+  }
+  return [];
 }
 
 // ---------- Gemeinsam

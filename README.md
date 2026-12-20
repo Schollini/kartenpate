@@ -2,6 +2,15 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.2: Fehlende Karten im Set
+
+Wunsch eines Testers: Im Set sieht man nur die Karten, die man hat. Welche noch fehlt (z. B. das eine Pikachu), musste man von Hand suchen.
+
+- **Set öffnen:** Alle Karten des Sets nach Nummer, die fehlenden ausgegraut mit „Fehlt“. Umschalter „Alle · Habe ich · Fehlt mir“.
+- **Fehlende Karte antippen:** Preis, „Auf Cardmarket kaufen“, „Auf die Wunschliste“ und „Hab ich doch · hinzufügen“ (bleibt im Set).
+- **Prozent:** In der Set-Liste und im Set steht jetzt auch der Fortschritt in Prozent.
+- Quellen ohne Kosten: Pokémon über TCGdex, One Piece über optcgapi.com (eine Ausgabe je Nummer, normale vor Parallel), Yu-Gi-Oh! über YGOPRODeck (übliche Seltenheit je Set-Code). Die Liste wird pro Set eine Woche auf dem Gerät gemerkt (höchstens 12 Sets). Bei One Piece und Yu-Gi-Oh! zählt die geladene Liste als Set-Größe.
+
 ## Neu in 2.15.1: Hinweis, dass der Stapel weiterläuft
 
 Rückmeldung: Beim Tippen auf „Scannen“ während eines Stapels schienen die Karten aus der Warteschlange zu verschwinden. Sie liefen weiter, waren aber nicht mehr zu sehen. Verlässt man jetzt den Stapel, während er noch arbeitet, sagt ein Hinweis „Der Stapel läuft im Hintergrund weiter“ mit „Öffnen“; dazu bleibt die Leiste unten („N Karten werden erkannt …“).

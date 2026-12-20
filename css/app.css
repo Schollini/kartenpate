@@ -785,6 +785,17 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
   box-shadow: 0 1px 4px rgba(0, 0, 0, .25);
 }
 .tile-qty.hit { background: var(--up); color: var(--paper); right: auto; left: 6px; font-size: 11px; }
+/* Fehlende Karten im Set: ausgegraut, antippbar */
+.miss-tile { appearance: none; background: none; border: 0; padding: 0; margin: 0; font: inherit; text-align: left; cursor: pointer; }
+.miss-tile .card-img { filter: grayscale(1); opacity: .38; box-shadow: none; }
+.miss-tile .tile-name, .miss-tile .tile-price { color: var(--ink-2); }
+.miss-badge {
+  position: absolute; top: 6px; left: 6px;
+  background: var(--paper); color: var(--ink-2); border: 1px solid var(--line, rgba(0,0,0,.15)); border-radius: 999px;
+  padding: 1px 7px; font-size: 11px; font-weight: 700;
+}
+.set-filter { margin: 14px 0 12px; }
+.set-miss-note { margin: 10px 0; }
 .tile-dup { font-size: 12px; color: var(--sun); font-weight: 600; margin-top: -4px; }
 .stepper { display: inline-flex; align-items: center; gap: 4px; }
 .stepper output { min-width: 28px; text-align: center; font-weight: 700; font-size: 18px; font-variant-numeric: tabular-nums; }

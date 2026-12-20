@@ -132,6 +132,15 @@ export async function setInfo(id, lang = 'de') {
   };
 }
 
+// Alle Karten eines Sets (Kurzfassung: Kennung, Nummer, Name, Bild), für „Fehlt mir“ im Set
+export async function setCards(id, lang = 'de') {
+  const tryLang = async (l) => get(`/${l}/sets/${enc(id)}`).catch(() => null);
+  let used = lang;
+  let s = await tryLang(lang);
+  if (!s?.cards?.length && lang !== 'en') { s = await tryLang('en'); used = 'en'; }
+  return (s?.cards || []).map((c) => ({ num: c.localId || '', name: c.name || '', id: c.id, image: c.image || '', lang: used }));
+}
+
 // Set-Namen für die Trefferliste der Suche (id → Name)
 export async function setNames(lang) {
   try { return new Map((await setList(lang)).map((s) => [s.id, s.name])); } catch { return new Map(); }
