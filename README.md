@@ -2,6 +2,16 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.5: Preis checken, ohne zu speichern
+
+Wunsch: Karten von Freunden scannen, nur um den Preis zu sehen, ohne dass sie in der eigenen Sammlung landen.
+
+- **Neuer Knopf „Preis checken“** auf der Startseite (neben „Karte scannen“). Er erkennt die Karte und zeigt Name, Set und Preis mit „Nur angesehen, nicht gespeichert“. Gespeichert wird nichts.
+- **„In meine Sammlung“** übernimmt die Karte doch noch; „Falsche Karte?“ und „Nächste Karte prüfen“ wie gewohnt.
+- **Mehrere Karten auf dem Foto** (z. B. die Mappe eines Freundes): Liste aller Karten mit Preis und Summe, unsichere Treffer markiert. „Alle in meine Sammlung“ schickt sie in den Stapel (mit allen Sicherheitsprüfungen).
+- Läuft auch im Hintergrund (Hinweis „Name · Preis · Ansehen“). Beim Tageslimit wird im Preis-Modus nichts für morgen gemerkt.
+- „Karte scannen“ und der Stapel speichern weiter wie bisher.
+
 ## Neu in 2.15.2: Fehlende Karten im Set
 
 Wunsch eines Testers: Im Set sieht man nur die Karten, die man hat. Welche noch fehlt (z. B. das eine Pikachu), musste man von Hand suchen.

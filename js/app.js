@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.4';
+export const APP_VERSION = '2.15.5';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -644,6 +644,7 @@ function viewStart() {
     ${cards.length ? valueCard() : ''}
     <div class="start-actions">
       <button class="sa main" type="button" data-act="camera">${icon.scan}<b>Karte scannen</b><span>Pokémon, One Piece, Yu-Gi-Oh!</span></button>
+      <button class="sa" type="button" data-act="price-check">${icon.tag}<b>Preis checken</b><span>nicht speichern</span></button>
       <a class="sa" href="#/stapel">${icon.stack}<b>Stapel</b><span>${running ? `läuft · ${running}` : 'mehrere'}</span></a>
       <button class="sa" type="button" data-act="search-new">${icon.search}<b>Suchen</b><span>ohne Foto</span></button>
     </div>
@@ -840,16 +841,17 @@ function backupNotice() {
 // ---------- Scannen
 
 let scan = null;
+let nextPriceOnly = false; // „Preis checken“: das nächste Kamerafoto nur ansehen, nicht speichern
 
-function startScan(file) {
+function startScan(file, { priceOnly = false } = {}) {
   if (!file) return;
   if (!AI.hasKey()) {
-    openKeySheet(() => startScan(file));
+    openKeySheet(() => startScan(file, { priceOnly }));
     return;
   }
   // Läuft der vorige Scan noch (oder wartet er auf Hilfe), arbeitet er im Hintergrund weiter
   if (scan) sendScanToBackground(scan);
-  scan = { file, status: 'reading', photoUrl: URL.createObjectURL(file), ai: null, candidates: [], savedId: null };
+  scan = { file, status: 'reading', photoUrl: URL.createObjectURL(file), ai: null, candidates: [], savedId: null, priceOnly };
   if (location.hash !== '#/scan') location.hash = '#/scan';
   else render();
   runScan(scan);
@@ -896,6 +898,13 @@ function notifyBgScan(s) {
     const c = byId(s.savedId);
     const price = c?.price?.value ? ` · ${fmtPrice(c.price.value, c.price.currency)}` : '';
     toast(`${c?.name || 'Karte'} ${s.merged ? 'als weiteres Exemplar gezählt' : 'gespeichert'}${price}`, { label: 'Ansehen', run: () => openBgScan(s) }, 7000);
+  } else if (s.status === 'priced' || s.status === 'pricedMany') {
+    const i = bgScans.indexOf(s);
+    if (i >= 0) bgScans.splice(i, 1);
+    const text = s.status === 'priced'
+      ? `${s.preview?.name || 'Karte'} · ${s.preview?.price ? fmtPrice(s.preview.price.value, s.preview.price.currency) : 'kein Preis'}`
+      : `${s.list.length} Karten · zusammen ${fmtMoney(s.list.reduce((t, x) => t + (value(x.c) || 0), 0))}`;
+    toast(text, { label: 'Ansehen', run: () => openBgScan(s) }, 7000);
   } else if (s.status === 'later') {
     const i = bgScans.indexOf(s);
     if (i >= 0) bgScans.splice(i, 1);
@@ -953,7 +962,22 @@ async function runScan(s) {
       if (!alive(s)) return;
       if (!found.length) { s.ai = { isCard: false, problem: '' }; s.status = 'notcard'; }
       // Mehrere Karten auf dem Foto: jede ausschneiden und im Stapel einzeln erkennen
-      else if (found.length > 1) {
+      else if (found.length > 1 && s.priceOnly) {
+        // Preis checken mit mehreren Karten (z. B. Mappe eines Freundes): nur Preise zeigen, nichts speichern
+        s.found = found;
+        s.status = 'matching';
+        if (viewingScan(s)) render(); else updateJobsPill();
+        s.list = await Promise.all(found.map(async (ai) => {
+          try {
+            const m = await matchAi(ai);
+            const d = m.best || (m.candidates.length === 1 ? m.candidates[0] : null);
+            const c = d ? await buildScanCard(ai, d, { id: `preview-${uuid()}`, qty: 1 }) : null;
+            return { ai, c, sure: !!(m.sure && m.best) };
+          } catch { return { ai, c: null, sure: false }; }
+        }));
+        if (!alive(s)) return;
+        s.status = 'pricedMany';
+      } else if (found.length > 1) {
         const { file } = s;
         const show = viewingScan(s);
         dropScan(s);
@@ -963,7 +987,7 @@ async function runScan(s) {
         return;
       } else [s.ai] = found;
     }
-    if (s.status !== 'notcard') {
+    if (s.status !== 'notcard' && s.status !== 'pricedMany') {
       s.status = 'matching';
       if (viewingScan(s)) render(); else updateJobsPill();
       const { best, candidates } = await matchAi(s.ai);
@@ -974,7 +998,10 @@ async function runScan(s) {
     }
   } catch (ex) {
     if (!alive(s)) return;
-    if (ex instanceof AI.AiError && ex.daily) {
+    if (ex instanceof AI.AiError && ex.daily && s.priceOnly) {
+      s.status = 'error';
+      s.error = dailyLimitText();
+    } else if (ex instanceof AI.AiError && ex.daily) {
       // Tageslimit: Foto merken und morgen von selbst erkennen (im Stapel)
       s.status = 'later';
       await parkScanPhoto(s.file).catch(() => {});
@@ -1013,6 +1040,13 @@ function assignDetail(card, d, finish) {
 
 // Erkannte (oder ausgewählte) Karte speichern. Beim Korrigieren wird dieselbe Karte überschrieben.
 async function saveScan(detail, s = scan) {
+  if (s.priceOnly) {
+    // Nur Preis ansehen: nichts speichern
+    s.detail = detail;
+    s.preview = await buildScanCard(s.ai, detail, { id: `preview-${uuid()}`, createdAt: new Date().toISOString(), qty: 1 });
+    s.status = 'priced';
+    return;
+  }
   const card = await storeScanResult(s.ai, detail, s.savedId);
   s.savedId = card.id;
   s.status = 'done';
@@ -1022,6 +1056,14 @@ async function saveScan(detail, s = scan) {
 async function storeScanResult(ai, detail, existingId = null) {
   const existing = existingId ? byId(existingId) : null;
   const card = existing || { id: uuid(), createdAt: new Date().toISOString(), qty: 1 };
+  await buildScanCard(ai, detail, card);
+  await DB.putCard(card);
+  await loadCards();
+  return byId(card.id) || card;
+}
+// Karte aus KI-Ergebnis und Datenbank-Treffer zusammenbauen, ohne sie zu speichern
+// (auch für „Preis checken“, wo nichts in die Sammlung soll)
+async function buildScanCard(ai, detail, card) {
   card.ai = ai ? { game: ai.game, name: ai.name, nameEn: ai.nameEn, number: ai.number, total: ai.total, setCode: ai.setCode, cardCode: ai.cardCode, language: ai.language } : null;
   const game = detail?.game || ai?.game || 'pokemon';
   card.nameEn = ai?.nameEn || card.nameEn || '';
@@ -1044,9 +1086,7 @@ async function storeScanResult(ai, detail, existingId = null) {
       image: '', pricing: null, variantsDetailed: [], variants: {}, variant: 'normal', price: null, history: [], matched: false,
     });
   }
-  await DB.putCard(card);
-  await loadCards();
-  return byId(card.id) || card;
+  return card;
 }
 
 function viewScan() {
@@ -1064,6 +1104,7 @@ function viewScan() {
       <div class="scan-status">
         <h1>${reading ? 'Karte wird erkannt …' : 'Preis wird gesucht …'}</h1>
         ${reading ? '' : `<p>${esc(read)}</p>`}
+        ${s.priceOnly ? '<p class="muted small">Nur Preis checken, es wird nichts gespeichert.</p>' : ''}
       </div>
       <ol class="steps">
         <li class="${reading ? 'active' : 'done'}"><span class="dot">${reading ? '' : icon.check}</span>Name und Nummer lesen</li>
@@ -1110,7 +1151,42 @@ function viewScan() {
       <div class="choice-grid">${s.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'scan-pick', k)).join('')}</div>
       <div class="btn-col choice-more">
         <button class="btn outline block" type="button" data-act="scan-search">${icon.search}Nicht dabei? Selbst suchen</button>
-        <button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>
+        ${s.priceOnly ? '' : '<button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>'}
+      </div>`;
+  }
+
+  if (s.status === 'priced' && s.preview) {
+    const c = s.preview;
+    return `${top}
+      <div class="scan-stage">${cardImg(photoSrc(c), c.name)}</div>
+      <div class="result-head"><div>
+        <h1>${esc(c.name)}</h1>
+        <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
+        <span class="saved-chip look-chip">${icon.eye}Nur angesehen, nicht gespeichert</span>
+      </div></div>
+      ${priceBlock(c)}
+      <div class="btn-col">
+        <button class="btn primary block" type="button" data-act="price-check">${icon.scan}Nächste Karte prüfen</button>
+        <div class="btn-row">
+          <button class="btn outline" type="button" data-act="scan-keep">${icon.plus}In meine Sammlung</button>
+          <button class="btn outline" type="button" data-act="scan-wrong">Falsche Karte?</button>
+        </div>
+      </div>`;
+  }
+
+  if (s.status === 'pricedMany') {
+    const sum = s.list.reduce((t, x) => t + (value(x.c) || 0), 0);
+    const unsure = s.list.filter((x) => !x.sure).length;
+    return `${top}
+      <div class="scan-status"><h1>${s.list.length} Karten</h1>
+        <p>Zusammen etwa <b>${esc(fmtMoney(sum))}</b>. Nur angesehen, nicht gespeichert.${unsure ? ` ${plural(unsure, 'Treffer ist', 'Treffer sind')} nicht ganz sicher (markiert).` : ''}</p></div>
+      <ol class="b-list">${s.list.map((x) => `<li class="b-row${x.sure ? '' : ' b-check'}"><span class="b-main">
+        <span class="b-thumb">${cardImg(x.c ? thumbSrc(x.c) : s.photoUrl, '')}</span>
+        <span class="b-info"><b>${esc(x.c?.name || x.ai.name || 'Nicht gefunden')}</b><span>${esc(x.c ? [x.c.setName, numberLabel(x.c)].filter(Boolean).join(' · ') : [x.ai.number, x.ai.total].filter(Boolean).join('/'))}</span>${x.sure ? '' : '<span class="b-note">Nicht ganz sicher</span>'}</span></span>
+        <span class="b-actions"><span class="b-price">${x.c?.price ? esc(fmtPrice(x.c.price.value, x.c.price.currency)) : 'Kein Preis'}</span></span></li>`).join('')}</ol>
+      <div class="btn-col">
+        <button class="btn primary block" type="button" data-act="price-check">${icon.scan}Nächstes Foto prüfen</button>
+        <button class="btn outline block" type="button" data-act="scan-keep-all">${icon.plus}Alle in meine Sammlung</button>
       </div>`;
   }
 
@@ -1135,10 +1211,10 @@ function viewScan() {
     <div class="scan-status"><h1>${esc(texts[0])}</h1><p>${esc(texts[1])}</p></div>
     <div class="btn-col">
       ${s.status === 'error' ? `<button class="btn primary block" type="button" data-act="scan-retry">${icon.refresh}Nochmal versuchen</button>` : ''}
-      <button class="btn ${s.status === 'error' ? 'outline' : 'primary'} block" type="button" data-act="camera">${icon.scan}Neues Foto</button>
+      <button class="btn ${s.status === 'error' ? 'outline' : 'primary'} block" type="button" data-act="${s.priceOnly ? 'price-check' : 'camera'}">${icon.scan}Neues Foto</button>
       <button class="btn outline block" type="button" data-act="scan-search">${icon.search}Karte suchen</button>
       ${s.status === 'notcard' ? `<button class="btn outline block" type="button" data-act="scan-as-sealed">${icon.box}Ist ein Sealed-Produkt</button>` : ''}
-      ${s.ai?.isCard && s.status !== 'notcard' ? '<button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>' : ''}
+      ${s.ai?.isCard && s.status !== 'notcard' && !s.priceOnly ? '<button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>' : ''}
     </div>`;
 }
 
@@ -4205,8 +4281,25 @@ app.addEventListener('click', async (e) => {
   const act = el.dataset.act;
   const { page, arg } = parseRoute();
   switch (act) {
-    case 'camera': camInput.click(); break;
-    case 'pick': pickInput.click(); break;
+    case 'camera': nextPriceOnly = false; camInput.click(); break;
+    case 'pick': nextPriceOnly = false; pickInput.click(); break;
+    case 'price-check': nextPriceOnly = true; camInput.click(); break;
+    case 'scan-keep': {
+      // Doch in die Sammlung: wie ein normaler Scan speichern
+      if (!scan || scan.status !== 'priced') break;
+      scan.priceOnly = false;
+      el.disabled = true;
+      try { await saveScan(scan.detail || null); render(); toast('In der Sammlung gespeichert'); } catch (ex) { el.disabled = false; toast(ex.message); }
+      break;
+    }
+    case 'scan-keep-all': {
+      // Alle Karten vom Foto in den Stapel: dort mit allen Sicherheitsprüfungen wie gewohnt
+      if (!scan || scan.status !== 'pricedMany') break;
+      const { file, found } = scan;
+      dropScan(scan);
+      await addCutCards(file, found);
+      break;
+    }
     case 'key': openKeySheet(); break;
     case 'search-new': openSearchSheet({ onPick: addWithoutPhoto }); break;
 
@@ -4878,7 +4971,8 @@ const takeFile = (input) => () => {
   if (!files.length) return;
   // Im Stapel landen neue Fotos in der Warteschlange, sonst wie bisher einzeln
   if (parseRoute().page === 'stapel' || input === batchInput) addToBatch(files);
-  else startScan(files[0]);
+  else startScan(files[0], { priceOnly: input === camInput && nextPriceOnly });
+  nextPriceOnly = false;
 };
 camInput.addEventListener('change', takeFile(camInput));
 pickInput.addEventListener('change', takeFile(pickInput));

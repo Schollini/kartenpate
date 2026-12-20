@@ -981,7 +981,10 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .vc-bottom { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; font-size: 13.5px; color: rgba(255, 255, 255, .82); flex-wrap: wrap; }
 .vc-move { color: #fff; text-decoration: none; font-weight: 700; font-size: 13px; background: rgba(255, 255, 255, .16); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
 .vc-move span { font-size: 10px; }
-.start-actions { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 12px; }
+.start-actions { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 12px; }
+.start-actions .sa.main { grid-row: span 2; }
+.start-actions .sa:last-child { grid-column: span 2; }
+.look-chip { background: var(--accent-soft); color: var(--accent); }
 .sa {
   appearance: none; cursor: pointer; font: inherit; color: var(--ink); text-decoration: none; text-align: left;
   display: grid; align-content: start; gap: 2px; padding: 13px 12px; min-height: 104px;
