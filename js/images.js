@@ -78,11 +78,12 @@ export function boxToCrop(box) {
 // ---------- Karte gerade ziehen
 
 // Ecken (oben links, oben rechts, unten rechts, unten links; je [y, x] von 0 bis 1000) in Pixel umrechnen und prüfen
-export function cornersToQuad(corners, width, height, minArea = 0.04) {
+export function cornersToQuad(corners, width, height, minArea = 0.04, rotation = null) {
   if (!Array.isArray(corners) || corners.length !== 8) return null;
   const n = corners.map(Number);
   if (!n.every((v) => Number.isFinite(v) && v >= -30 && v <= 1030)) return null;
   let q = [0, 1, 2, 3].map((i) => ({ x: (n[i * 2 + 1] / 1000) * width, y: (n[i * 2] / 1000) * height }));
+  if ([0, 90, 180, 270].includes(rotation)) q = orientQuad(q, rotation);
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
   // Muss ein echtes Viereck ohne Überkreuzung sein
   const cross = (a, b, c) => (b.x - a.x) * (c.y - b.y) - (b.y - a.y) * (c.x - b.x);
@@ -105,6 +106,33 @@ export function cornersToQuad(corners, width, height, minArea = 0.04) {
   const cx = q.reduce((s, p) => s + p.x, 0) / 4;
   const cy = q.reduce((s, p) => s + p.y, 0) / 4;
   return q.map((p) => ({ x: cx + (p.x - cx) * 1.012, y: cy + (p.y - cy) * 1.012 }));
+}
+
+// Ecken nach ihrer Lage im Foto ordnen (oben links, oben rechts, unten rechts, unten links)
+// und dann so drehen, dass die Karte aufrecht herauskommt. Die KI sagt, wie die Karte liegt;
+// so ist egal, in welcher Reihenfolge sie die Ecken angibt.
+function orientQuad(q, rotation) {
+  const cx = q.reduce((s, p) => s + p.x, 0) / 4;
+  const cy = q.reduce((s, p) => s + p.y, 0) / 4;
+  const sorted = [...q].sort((a, b) => Math.atan2(a.y - cy, a.x - cx) - Math.atan2(b.y - cy, b.x - cx));
+  let start = 0;
+  sorted.forEach((p, i) => { if (p.x + p.y < sorted[start].x + sorted[start].y) start = i; });
+  const img = [0, 1, 2, 3].map((i) => sorted[(start + i) % 4]);
+  const shift = rotation / 90; // 90: Kartenoberseite rechts, also ist oben rechts im Foto oben links auf der Karte
+  return [0, 1, 2, 3].map((i) => img[(i + shift) % 4]);
+}
+
+export function rotateCanvas(src, rotation) {
+  if (![90, 180, 270].includes(rotation)) return src;
+  const c = document.createElement('canvas');
+  const quarter = rotation !== 180;
+  c.width = quarter ? src.height : src.width;
+  c.height = quarter ? src.width : src.height;
+  const ctx = c.getContext('2d');
+  ctx.translate(c.width / 2, c.height / 2);
+  ctx.rotate((-rotation * Math.PI) / 180); // zurückdrehen
+  ctx.drawImage(src, -src.width / 2, -src.height / 2);
+  return c;
 }
 
 // Abbildung vom Einheitsquadrat auf das Viereck (nach Heckbert)
@@ -328,13 +356,14 @@ function drawCrop(img, maxSide, crop) {
 }
 
 // Ausschnitt auf Kartenform (63 × 88) erweitern, damit die Anzeige nichts mehr abschneidet
-function toCardShape(crop, iw, ih) {
+function toCardShape(crop, iw, ih, landscape = false) {
   if (!crop) return null;
+  const want = landscape ? 63 / 88 : 88 / 63;
   let w = crop.w * iw;
   let h = crop.h * ih;
   const cx = (crop.x + crop.w / 2) * iw;
   const cy = (crop.y + crop.h / 2) * ih;
-  if (h / w > 88 / 63) w = h * 63 / 88; else h = w * 88 / 63;
+  if (h / w > want) w = h / want; else h = w * want;
   w = Math.min(w, iw);
   h = Math.min(h, ih);
   const x = Math.min(Math.max(0, cx - w / 2), iw - w);
@@ -347,7 +376,7 @@ function toCardShape(crop, iw, ih) {
 export async function cardPhotoData(blob, ai) {
   const { img, url } = await loadImage(blob);
   try {
-    let quad = cornersToQuad(ai?.corners, img.naturalWidth, img.naturalHeight);
+    let quad = cornersToQuad(ai?.corners, img.naturalWidth, img.naturalHeight, 0.04, ai?.rotation ?? null);
     if (quad) quad = refineQuad(img, quad);
     let full;
     let straightened = false;
@@ -355,7 +384,11 @@ export async function cardPhotoData(blob, ai) {
       full = warp(img, quad, 700, 978);
       straightened = true;
     } else {
-      full = drawCrop(img, 1000, toCardShape(boxToCrop(ai?.box), img.naturalWidth, img.naturalHeight));
+      const rot = ai?.rotation;
+      const quarter = rot === 90 || rot === 270;
+      // Querliegende Karte: Ausschnitt in Querform, danach aufrecht drehen
+      const crop = boxToCrop(ai?.box);
+      full = rotateCanvas(drawCrop(img, 1000, toCardShape(crop, img.naturalWidth, img.naturalHeight, quarter)), rot);
     }
     const tw = 258;
     const th = Math.round((full.height / full.width) * tw);
@@ -391,7 +424,7 @@ function looseBox(box) {
 function cutOne(img, ai, minArea) {
   const W = img.naturalWidth;
   const H = img.naturalHeight;
-  let quad = cornersToQuad(ai?.corners, W, H, minArea);
+  let quad = cornersToQuad(ai?.corners, W, H, minArea, ai?.rotation ?? null);
   if (quad) quad = refineQuad(img, quad);
   if (quad) {
     // Nur den Bereich um die Karte lesen, nicht das ganze Foto (spart Speicher auf dem iPhone)

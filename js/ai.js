@@ -244,11 +244,12 @@ const SCHEMA = {
     finish: { type: 'string', enum: ['normal', 'holo', 'reverse', 'unknown'], description: 'holo: nur das Bild glänzt; reverse: der Rahmen und Hintergrund glänzen, das Bild nicht' },
     box: { type: 'array', items: { type: 'integer' }, description: 'Umriss der Karte im Foto als [ymin, xmin, ymax, xmax], jeweils 0 bis 1000' },
     corners: { type: 'array', items: { type: 'integer' }, description: 'Die vier Ecken der Karte als 8 Zahlen [y, x, y, x, y, x, y, x] von 0 bis 1000: oben links, oben rechts, unten rechts, unten links der aufrecht gelesenen Karte (Name oben)' },
+    rotation: { type: 'integer', enum: [0, 90, 180, 270], description: 'Wie die Karte im Foto liegt: 0 aufrecht (Name oben), 90 im Uhrzeigersinn gedreht (Name zeigt nach rechts), 180 kopfüber, 270 gegen den Uhrzeigersinn gedreht (Name zeigt nach links)' },
     problem: { type: 'string', description: 'Kurzer Hinweis auf Deutsch, falls etwas nicht lesbar ist, z. B. Die Nummer unten ist verdeckt. Sonst leer' },
     condition: { type: 'string', enum: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO', 'unknown'], description: 'Geschätzter Zustand nach der Cardmarket-Skala, nur nach dem, was auf dem Foto zu sehen ist' },
     conditionNote: { type: 'string', description: 'Ein kurzer Satz auf Deutsch, was am Zustand auffällt, z. B. Leicht weiße Kante oben rechts. Leer, wenn nichts auffällt oder nicht beurteilbar' },
   },
-  required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'problem', 'condition', 'conditionNote'],
+  required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'rotation', 'problem', 'condition', 'conditionNote'],
 };
 
 const CARD_RULES = [
@@ -315,6 +316,7 @@ function normalize(raw) {
     finish: ['normal', 'holo', 'reverse'].includes(raw?.finish) ? raw.finish : 'unknown',
     box: Array.isArray(raw?.box) && raw.box.length === 4 ? raw.box.map(Number) : null,
     corners: Array.isArray(raw?.corners) && raw.corners.length === 8 && raw.corners.every((v) => Number.isFinite(Number(v))) ? raw.corners.map(Number) : null,
+    rotation: [0, 90, 180, 270].includes(Number(raw?.rotation)) ? Number(raw.rotation) : null,
     problem: s(raw?.problem),
     condition: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].includes(raw?.condition) ? raw.condition : '',
     conditionNote: s(raw?.conditionNote),

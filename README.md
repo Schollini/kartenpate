@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.11: Quer fotografierte Karten kommen aufrecht heraus
+
+Wenn das iPhone flach über der Mappe liegt, speichert die Kamera das Foto oft quer. Die KI sagt jetzt zusätzlich, wie die Karte im Foto liegt (aufrecht, nach rechts, kopfüber, nach links). Das eigene Kartenbild wird danach immer aufrecht ausgeschnitten, egal wie das Foto gedreht ist. Kostet keine zusätzliche Anfrage.
+
 ## Neu in 2.15.10: Zuschnitt prüft die Kartenform
 
 Die App sucht den Rand jetzt auch nach innen (wenn die KI die Ecken zu weit außen setzt, z. B. bis in die Mappenhülle). Aus allen gefundenen Linien nimmt sie die Kombination, die das Seitenverhältnis einer Karte (63 × 88) hat und die deutlichsten Kanten. Auf hellem Untergrund erkennt sie die schwache Außenkante am gleichmäßigen Abstand zur inneren Linie.
