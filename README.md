@@ -2,6 +2,14 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.14.3: Yu-Gi-Oh!-Seltenheit sicher erkennen
+
+Manche Set-Codes gibt es in mehreren Seltenheiten (z. B. PTDN-EN034 als Ultra Rare und Ultimate Rare). Bisher nahm die App immer nur eine davon.
+
+- **Scan und Suche zeigen alle Seltenheiten** zu einem Set-Code, jede mit eigenem Preis. Gibt es mehrere, fragt die App nach („Welche ist es?“) statt einfach eine zu speichern. Im Stapel steht die Karte dann unter „Bitte prüfen“.
+- **Seltenheit nachträglich ändern:** Auf der Kartenseite (Angaben → Seltenheit) und direkt nach dem Scan („Seltenheit: … Ändern“). Die Liste zeigt alle Seltenheiten zum Code mit Preis.
+- **Richtiger Preis je Seltenheit:** Die Cardmarket-Version wird passend zur Seltenheit gewählt (Ultra Rare die günstigere, Ultimate Rare die teurere).
+
 ## Neu in 2.14.2: Schnäppchen-Bereich immer sichtbar
 
 Auf der Startseite steht „Schnäppchen heute“ jetzt auch ohne Treffer, mit Hinweis und Weg zu den Einstellungen.

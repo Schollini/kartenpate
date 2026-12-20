@@ -137,9 +137,37 @@ function opHeuristicIndex(sorted, card) {
   return 0;
 }
 
+// Ungefähre Rangfolge der Yu-Gi-Oh!-Seltenheiten (höher = meist teurer). Nur zum Ordnen
+// mehrerer Seltenheiten desselben Set-Codes, z. B. Ultra Rare < Ultimate Rare.
+export function ygoRarityRank(r) {
+  const t = String(r || '').toLowerCase();
+  if (/quarter century|starlight|pharaoh|10000/.test(t)) return 10;
+  if (/ghost/.test(t)) return 9;
+  if (/collector/.test(t)) return 8;
+  if (/platinum secret|prismatic/.test(t)) return 7;
+  if (/ultimate/.test(t)) return 6;
+  if (/secret/.test(t)) return 5;
+  if (/ultra|gold|platinum/.test(t)) return 4;
+  if (/super/.test(t)) return 3;
+  if (/rare/.test(t) && !/starfoil|mosaic|shatterfoil|short/.test(t)) return 2;
+  if (/starfoil|mosaic|shatterfoil|parallel/.test(t)) return 1;
+  return 0;
+}
+
 function ygoHeuristicIndex(sorted, card) {
   const r = String(card?.rarity || '');
   const len = sorted.length;
+  // Kennt die App alle Seltenheiten zum Code, ordnet sie diese den Cardmarket-Versionen nach Preis zu
+  const sib = Array.isArray(card?.rarities) ? [...card.rarities].sort((a, b) => ygoRarityRank(a) - ygoRarityRank(b)) : [];
+  const pos = sib.indexOf(r);
+  if (sib.length > 1 && pos >= 0) {
+    // Gibt es eine Erweiterung mit genau so vielen Versionen wie Seltenheiten, nimm deren Versionen
+    const groups = new Map();
+    sorted.forEach((c, i) => groups.set(c.expId, [...(groups.get(c.expId) || []), i]));
+    const exact = [...groups.values()].find((g) => g.length === sib.length);
+    if (exact) return exact[pos];
+    return Math.min(len - 1, Math.round((pos / (sib.length - 1)) * (len - 1)));
+  }
   if (/quarter century|starlight|ghost|ultimate|collector|pharaoh|platinum/i.test(r)) return len - 1;
   if (/secret|prismatic/i.test(r)) return Math.min(len - 1, Math.ceil((len - 1) * 0.7));
   if (/ultra|gold/i.test(r)) return Math.min(len - 1, Math.ceil((len - 1) * 0.45));

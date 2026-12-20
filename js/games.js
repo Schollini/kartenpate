@@ -210,7 +210,15 @@ export function normYgoCode(v) {
   return `${m[1]}-EN${m[3].padStart(3, '0')}`;
 }
 
-function ygoDetail(card, print = null, lang = '') {
+// Seltenheiten, die es zum selben Set-Code gibt (z. B. PTDN-EN034: Ultra Rare und Ultimate Rare)
+function ygoPrintsOf(card, code) {
+  const seen = new Set();
+  return (card?.card_sets || [])
+    .filter((s) => s.set_code === code && s.set_rarity && !seen.has(s.set_rarity) && seen.add(s.set_rarity))
+    .sort((a, b) => CM.ygoRarityRank(a.set_rarity) - CM.ygoRarityRank(b.set_rarity));
+}
+
+function ygoDetail(card, print = null, lang = '', { rarities = [], mainRarity = '' } = {}) {
   const img = card.card_images?.[0] || {};
   const cm = num(card.card_prices?.[0]?.cardmarket_price);
   const tp = num(card.card_prices?.[0]?.tcgplayer_price);
@@ -218,7 +226,8 @@ function ygoDetail(card, print = null, lang = '') {
   const value = printPrice ?? tp;
   return {
     game: 'yugioh',
-    id: print ? `${card.id}:${print.set_code}` : String(card.id),
+    // Weitere Seltenheiten desselben Codes bekommen eine eigene Kennung, die übliche behält die bisherige
+    id: print ? `${card.id}:${print.set_code}${mainRarity && print.set_rarity && print.set_rarity !== mainRarity ? `:${print.set_rarity_code?.replace(/[()]/g, '') || print.set_rarity}` : ''}` : String(card.id),
     ygoId: card.id,
     code: print?.set_code || '',
     name: card.name || '',
@@ -227,6 +236,7 @@ function ygoDetail(card, print = null, lang = '') {
     setId: print?.set_code?.split('-')[0] || '',
     setName: print?.set_name || '',
     rarity: print?.set_rarity || '',
+    rarities: rarities.length > 1 ? rarities : [],
     image: img.image_url || '',
     imageSmall: img.image_url_small || img.image_url || '',
     _exactRef: !print || !!printPrice,
@@ -248,21 +258,37 @@ async function ygoCardById(id, lang = '') {
   return d?.data?.[0] || null;
 }
 
-async function ygoByCode(code, lang = '') {
+// Alle Ausgaben zu einem Set-Code, eine je Seltenheit (die Datenbank nennt bei der Code-Abfrage nur eine)
+async function ygoByCodeAll(code, lang = '') {
   const info = await getYgoJson(`${YGO}/cardsetsinfo.php?setcode=${encodeURIComponent(code)}`);
-  if (!info?.id) return null;
+  if (!info?.id) return [];
   let card = lang ? await ygoCardById(info.id, lang) : null;
   let actualLang = lang;
   if (!card) {
     card = await ygoCardById(info.id);
     actualLang = '';
   }
-  if (!card) return null;
-  const print = (card.card_sets || []).find((s) => s.set_code === code && s.set_rarity === info.set_rarity)
-    || (card.card_sets || []).find((s) => s.set_code === code)
-    || { set_code: code, set_name: info.set_name, set_rarity: info.set_rarity, set_price: info.set_price };
-  const [detail] = await CM.enrichList([ygoDetail(card, print, actualLang)], { usdToEur });
-  return detail;
+  if (!card) return [];
+  let prints = ygoPrintsOf(card, code);
+  if (!prints.length) prints = [{ set_code: code, set_name: info.set_name, set_rarity: info.set_rarity, set_price: info.set_price }];
+  const rarities = prints.map((p) => p.set_rarity);
+  const mainRarity = info.set_rarity || prints[0].set_rarity;
+  return CM.enrichList(prints.map((p) => ygoDetail(card, p, actualLang, { rarities, mainRarity })), { usdToEur });
+}
+
+async function ygoByCode(code, lang = '', rarity = '') {
+  const list = await ygoByCodeAll(code, lang);
+  return list.find((d) => rarity && d.rarity === rarity) || list[0] || null;
+}
+
+// Für „Seltenheit ändern“: alle Seltenheiten zum Code einer gespeicherten Karte
+export async function ygoRarityOptions(card) {
+  const code = normYgoCode(card?.code || card?.localId);
+  if (!code) return [];
+  const list = await ygoByCodeAll(code, card.lang || '');
+  const printed = String(card.localId || '').toUpperCase();
+  for (const d of list) if (printed && printed !== d.code) d.printedCode = printed;
+  return list;
 }
 
 export async function searchYugioh(query, lang = '') {
@@ -270,8 +296,11 @@ export async function searchYugioh(query, lang = '') {
   if (!q) return [];
   const code = normYgoCode(q);
   if (code) {
-    const d = await ygoByCode(code, lang);
-    if (d) return [d];
+    const list = await ygoByCodeAll(code, lang);
+    // Den eingegebenen Code behalten (z. B. PTDN-DE034), abgefragt wird mit dem englischen
+    const typed = q.toUpperCase().replace(/\s+/g, '');
+    for (const d of list) if (typed !== d.code) d.printedCode = typed;
+    if (list.length) return list;
   }
   const l = YGO_LANGS.includes(lang) ? `&language=${lang}` : '';
   let actualLang = l ? lang : '';
@@ -287,9 +316,12 @@ export async function findYugioh(ai) {
   const lang = YGO_LANGS.includes(ai.language) ? ai.language : '';
   const code = normYgoCode(ai.cardCode || ai.number);
   if (code) {
-    const d = await ygoByCode(code, lang);
+    const list = await ygoByCodeAll(code, lang);
     // Den aufgedruckten Code behalten (z. B. LOB-DE001), abgefragt wird mit dem englischen
-    if (d) { d.printedCode = String(ai.cardCode || '').toUpperCase(); return { best: d, candidates: [d], sure: true }; }
+    for (const d of list) d.printedCode = String(ai.cardCode || '').toUpperCase();
+    // Gibt es den Code in mehreren Seltenheiten (z. B. Ultra und Ultimate Rare), fragt die App nach
+    if (list.length === 1) return { best: list[0], candidates: list, sure: true };
+    if (list.length > 1) return { best: null, candidates: list, sure: false, rarityChoice: true };
   }
   const list = await searchYugioh(ai.name, lang);
   if (!list.length && ai.nameEn) list.push(...await searchYugioh(ai.nameEn));
@@ -307,7 +339,7 @@ export async function freshYugioh(card, { force = false } = {}) {
   }
   if (!hasEn || !card?.setName) {
     if (card?.code) {
-      const d = await ygoByCode(card.code, card.lang || '');
+      const d = await ygoByCode(card.code, card.lang || '', card.rarity || '');
       if (d?.price) return { price: d.price, cmId: d.cmId || null, cmExp: d.cmExp || '', nameEn: d.nameEn || '' };
     }
     const c = await ygoCardById(card.ygoId || card.tcgId);
@@ -319,7 +351,7 @@ export async function freshYugioh(card, { force = false } = {}) {
   const cmOnly = await CM.freshCard(card, { fresh: true, force, usdToEur });
   if (cmOnly) return { price: cmOnly.price, cmId: cmOnly.cmId, cmExp: cmOnly.cmExp };
   if (card?.code) {
-    const d = await ygoByCode(card.code, card.lang || '');
+    const d = await ygoByCode(card.code, card.lang || '', card.rarity || '');
     if (d?.price) return { price: d.price, cmId: d.cmId || null, cmExp: d.cmExp || '', nameEn: d.nameEn || '' };
   }
   const c = await ygoCardById(card.ygoId || card.tcgId);

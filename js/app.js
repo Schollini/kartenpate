@@ -973,6 +973,7 @@ function viewScan() {
         <h1>${esc(c.name)}</h1>
         <p class="set-line">${esc([c.setName, numberLabel(c), c.rarity].filter(Boolean).join(' · '))}</p>
         ${langOf(c) ? `<p class="set-line">Sprache: ${esc(langName(langOf(c)))} <button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}">Ändern</button></p>` : ''}
+        ${gameOf(c) === 'yugioh' && c.rarity && (c.code || c.localId) ? `<p class="set-line">Seltenheit: ${esc(c.rarity)} <button class="link-btn inline" type="button" data-act="set-rarity" data-id="${esc(c.id)}">Ändern</button></p>` : ''}
         ${c.condition ? `<p class="set-line">Zustand${c.conditionBy === 'ai' ? ' (geschätzt)' : ''}: ${esc(conditionName(c.condition))} <button class="link-btn inline" type="button" data-act="condition" data-id="${esc(c.id)}">Ändern</button></p>` : ''}
         <span class="saved-chip">${icon.check}${s.merged ? `Als weiteres Exemplar gezählt · jetzt ×${qtyOf(c)}` : 'In der Sammlung gespeichert'}</span>
       </div></div>
@@ -994,7 +995,7 @@ function viewScan() {
   if (s.status === 'choose') {
     return `${top}
       <div class="scan-status"><h1>${s.ai?.game === 'onepiece' ? 'Welche Version ist es?' : 'Welche ist es?'}</h1>
-        <p>${read ? `Gelesen: ${esc(read)}. ` : ''}${s.ai?.game === 'onepiece' ? 'Diese Karte gibt es in mehreren Versionen (normal, Parallel, Alternate Art). Tipp auf deine.' : 'Mehrere Karten passen, tipp auf die richtige.'}</p></div>
+        <p>${read ? `Gelesen: ${esc(read)}. ` : ''}${s.ai?.game === 'onepiece' ? 'Diese Karte gibt es in mehreren Versionen (normal, Parallel, Alternate Art). Tipp auf deine.' : ygoRarityChoice(s.candidates) ? `Diesen Set-Code gibt es in ${s.candidates.length} Seltenheiten (${esc(s.candidates.map((d) => d.rarity).join(', '))}). Das Bild ist gleich, achte auf den Glanz deiner Karte und tipp auf die richtige.` : 'Mehrere Karten passen, tipp auf die richtige.'}</p></div>
       <div class="choice-grid">${s.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'scan-pick', k)).join('')}</div>
       <div class="btn-col choice-more">
         <button class="btn outline block" type="button" data-act="scan-search">${icon.search}Nicht dabei? Selbst suchen</button>
@@ -1025,6 +1026,10 @@ function detailLine(d) {
   const total = d.set?.cardCount?.official;
   const num = d.game && d.game !== 'pokemon' ? [d.code, d.rarity].filter(Boolean).join(' ') : total ? `${d.localId}/${total}` : d.localId;
   return [set, num].filter(Boolean).join(' · ');
+}
+// Mehrere Treffer, die nur die Seltenheit unterscheidet (gleiche Karte, gleicher Set-Code)
+function ygoRarityChoice(list) {
+  return list?.length > 1 && list.every((d) => d.game === 'yugioh' && d.code && d.code === list[0].code && d.ygoId === list[0].ygoId);
 }
 function choiceBtn(d, act, idx) {
   const price = d.price?.value ? ` · ${fmtPrice(d.price.value, d.price.currency)}` : '';
@@ -2090,8 +2095,9 @@ async function processBatchItem(b, it) {
     let m = await matchAi(it.ai);
     if (!batchAlive(b)) return;
     // Zweiter Blick, wenn es nicht sicher passt: die Karte vergrößert noch einmal lesen lassen.
-    // (Bei One Piece mit gelesener Nummer nicht: dort wählt man ohnehin die Version.)
-    const versions = it.ai.game === 'onepiece' && it.ai.cardCode && m.candidates.length;
+    // (Bei One Piece mit gelesener Nummer nicht: dort wählt man ohnehin die Version.
+    // Bei Yu-Gi-Oh! auch nicht, wenn nur die Seltenheit offen ist: Die steht nicht auf der Karte.)
+    const versions = (it.ai.game === 'onepiece' && it.ai.cardCode && m.candidates.length) || m.rarityChoice;
     if (!m.sure && !it.reread && !versions) {
       const crop = it.cut ? it.file : await Img.cutForReread(it.file, it.ai).catch(() => null);
       if (crop) {
@@ -2152,7 +2158,7 @@ function batchRow(it) {
       <button class="btn ghost small" type="button" data-act="b-choose" data-id="${esc(it.id)}">Andere</button>`;
   } else if (it.status === 'choose') {
     title = it.ai?.name || 'Mehrere Treffer';
-    sub = it.ai?.game === 'onepiece' ? 'Welche Version? Bitte auswählen.' : 'Mehrere Karten passen.';
+    sub = it.ai?.game === 'onepiece' ? 'Welche Version? Bitte auswählen.' : ygoRarityChoice(it.candidates) ? `Welche Seltenheit? ${it.candidates.map((d) => d.rarity).join(' oder ')}` : 'Mehrere Karten passen.';
     actions = `<button class="btn ghost small" type="button" data-act="b-choose" data-id="${esc(it.id)}">Auswählen</button>`;
   } else {
     title = { notcard: 'Keine Karte erkannt', nomatch: 'Nicht gefunden', error: 'Fehler' }[it.status] || 'Fehler';
@@ -2630,7 +2636,7 @@ function viewCard(id) {
     ['Spiel', esc(Games.gameName(gameOf(c)))],
     ['Set', esc(c.setName)],
     ['Nummer', esc(numberLabel(c))],
-    ['Seltenheit', esc(c.rarity)],
+    ['Seltenheit', gameOf(c) === 'yugioh' && (c.code || c.localId) ? `<button class="link-btn inline" type="button" data-act="set-rarity" data-id="${esc(c.id)}" aria-label="Seltenheit ändern, jetzt ${esc(c.rarity || 'unbekannt')}">${esc(c.rarity || 'Unbekannt')}${icon.edit}</button>` : esc(c.rarity)],
     ['Sprache', `<button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}" aria-label="Sprache ändern, jetzt ${esc(langName(langOf(c)) || 'unbekannt')}">${esc(langName(langOf(c)) || 'Unbekannt')}${icon.edit}</button>`],
     ['Alben', (() => {
       const names = albums().filter((a) => (a.cardIds || []).includes(c.id)).map((a) => a.name);
@@ -4196,6 +4202,24 @@ app.addEventListener('click', async (e) => {
         }
         render();
       }, 'Die KI erkennt die Sprache beim Scannen selbst. Hier kannst du sie korrigieren.');
+      break;
+    }
+    case 'set-rarity': {
+      const c = byId(el.dataset.id);
+      if (!c) break;
+      el.disabled = true;
+      let opts = [];
+      try { opts = await Games.ygoRarityOptions(c); } catch { /* offline */ }
+      el.disabled = false;
+      if (!opts.length) { toast('Die Seltenheiten konnten gerade nicht geladen werden. Bitte später noch einmal.'); break; }
+      const label = (d) => `${d.rarity}${d.price?.value ? ` · ${fmtPrice(d.price.value, d.price.currency)}` : ''}`;
+      openChoiceSheet('Seltenheit der Karte', opts.map((d) => [d.rarity, label(d)]), c.rarity, async (v) => {
+        const d = opts.find((x) => x.rarity === v);
+        if (!d || v === c.rarity) return;
+        await reassign(c.id, d);
+      }, opts.length > 1
+        ? `Zu ${c.localId || c.code} gibt es ${opts.length} Seltenheiten. Der Preis richtet sich nach der gewählten.`
+        : `Zu ${c.localId || c.code} kennt die Kartendatenbank nur diese Seltenheit.`);
       break;
     }
     case 'welcome': showWelcome({ onDone: () => render() }); break;
