@@ -271,6 +271,155 @@ export function privacySummary(priv, ownAlbums = []) {
 // ---------- UI-Darstellung & Blätter
 
 const renderedCards = new Map(); // friendId -> Card[]
+const friendViewState = new Map(); // friendId -> { game, mode, sort, cardSort, openSets: Set<string> }
+const OTHER_SET_NAME = 'Sonstige';
+
+function getFriendViewState(fid) {
+  let st = friendViewState.get(fid);
+  if (!st) {
+    st = { game: 'all', mode: 'sets', sort: 'count', cardSort: 'set', openSets: new Set() };
+    friendViewState.set(fid, st);
+  }
+  return st;
+}
+
+export function setFriendGame(fid, game) {
+  const st = getFriendViewState(fid);
+  st.game = game || 'all';
+}
+
+export function setFriendMode(fid, mode) {
+  const st = getFriendViewState(fid);
+  st.mode = mode === 'cards' ? 'cards' : 'sets';
+}
+
+export function setFriendSort(fid, sort) {
+  const st = getFriendViewState(fid);
+  if (st.mode === 'cards') st.cardSort = sort === 'price' || sort === 'name' ? sort : 'set';
+  else st.sort = sort === 'pct' || sort === 'name' ? sort : 'count';
+}
+
+export function toggleFriendSet(fid, setKey) {
+  const st = getFriendViewState(fid);
+  if (!setKey) return;
+  if (st.openSets.has(setKey)) st.openSets.delete(setKey);
+  else st.openSets.add(setKey);
+}
+
+const gameRank = (g) => {
+  const idx = Games.GAMES.findIndex((x) => x.id === g);
+  return idx >= 0 ? idx : 99;
+};
+
+export function compareLocalId(a, b) {
+  const sa = String(a ?? '').trim();
+  const sb = String(b ?? '').trim();
+  if (!sa && !sb) return 0;
+  if (!sa) return 1;
+  if (!sb) return -1;
+  const na = sa.split('/')[0].match(/\d+/);
+  const nb = sb.split('/')[0].match(/\d+/);
+  // Compare prefixes if present (e.g. OP01-002 vs OP01-010), else pure numeric
+  const pa = sa.split('/')[0].replace(/\d+.*/, '').toLowerCase();
+  const pb = sb.split('/')[0].replace(/\d+.*/, '').toLowerCase();
+  if (pa === pb && na && nb) {
+    const diff = Number(na[0]) - Number(nb[0]);
+    if (diff !== 0) return diff;
+  }
+  return sa.localeCompare(sb, 'de', { numeric: true, sensitivity: 'base' });
+}
+
+function cardEurValue(c) {
+  if (!c?.price || !Number.isFinite(Number(c.price.value))) return -1;
+  const eur = Games.toEur(Number(c.price.value), c.price.currency);
+  return Number.isFinite(eur) ? eur : -1;
+}
+
+export function sortFriendCards(cards, sort = 'set') {
+  const arr = Array.isArray(cards) ? [...cards] : [];
+  if (sort === 'price') {
+    arr.sort((a, b) => (cardEurValue(b) - cardEurValue(a)) || String(a.name || '').localeCompare(String(b.name || ''), 'de'));
+    return arr;
+  }
+  if (sort === 'name') {
+    arr.sort((a, b) => String(a.name || '').localeCompare(String(b.name || ''), 'de') || compareLocalId(a.localId, b.localId));
+    return arr;
+  }
+  arr.sort((a, b) => {
+    const gd = gameRank(a.game) - gameRank(b.game);
+    if (gd !== 0) return gd;
+    const sa = String(a.setName || '').trim();
+    const sb = String(b.setName || '').trim();
+    if (!sa && sb) return 1;
+    if (sa && !sb) return -1;
+    const sd = sa.localeCompare(sb, 'de', { sensitivity: 'base' });
+    if (sd !== 0) return sd;
+    const idd = compareLocalId(a.localId, b.localId);
+    if (idd !== 0) return idd;
+    return String(a.name || '').localeCompare(String(b.name || ''), 'de');
+  });
+  return arr;
+}
+
+export function groupFriendCollection(snap, { game = 'all', sort = 'count' } = {}) {
+  const col = Array.isArray(snap?.collection) ? snap.collection : [];
+  const sets = Array.isArray(snap?.sets) ? snap.sets : [];
+
+  const gameSet = new Set();
+  for (const c of col) gameSet.add(c.game || 'pokemon');
+  for (const s of sets) gameSet.add(s.game || 'pokemon');
+  const games = [...gameSet].sort((a, b) => gameRank(a) - gameRank(b));
+
+  const filterGame = game && game !== 'all' && gameSet.has(game) ? game : 'all';
+  const map = new Map();
+  const keyOf = (g, name) => `${g}:${String(name || OTHER_SET_NAME).trim().toLowerCase()}`;
+
+  for (const s of sets) {
+    const g = s.game || 'pokemon';
+    if (filterGame !== 'all' && g !== filterGame) continue;
+    const name = String(s.name || s.id || OTHER_SET_NAME).trim() || OTHER_SET_NAME;
+    const key = keyOf(g, name);
+    const cur = map.get(key) || { key, game: g, name, owned: 0, total: 0, cards: [], isOther: name === OTHER_SET_NAME };
+    if (Number(s.owned) > cur.owned) cur.owned = Math.round(Number(s.owned));
+    if (Number(s.total) > cur.total) cur.total = Math.round(Number(s.total));
+    map.set(key, cur);
+  }
+
+  const filteredCards = [];
+  let hasPrices = false;
+  for (const c of col) {
+    const g = c.game || 'pokemon';
+    if (filterGame !== 'all' && g !== filterGame) continue;
+    filteredCards.push(c);
+    if (c.price && Number(c.price.value) > 0) hasPrices = true;
+    const rawName = String(c.setName || '').trim();
+    const name = rawName || OTHER_SET_NAME;
+    const key = keyOf(g, name);
+    const cur = map.get(key) || { key, game: g, name, owned: 0, total: 0, cards: [], isOther: !rawName };
+    cur.cards.push(c);
+    map.set(key, cur);
+  }
+
+  const groups = [...map.values()].map((g) => {
+    g.cards = sortFriendCards(g.cards, 'set');
+    g.count = Math.max(g.cards.length, g.owned);
+    g.pct = g.total > 0 ? Math.min(100, Math.round((g.count / g.total) * 100)) : 0;
+    return g;
+  });
+
+  groups.sort((a, b) => {
+    if (a.isOther !== b.isOther) return a.isOther ? 1 : -1;
+    if (sort === 'pct') {
+      return (b.pct - a.pct) || (b.count - a.count) || a.name.localeCompare(b.name, 'de');
+    }
+    if (sort === 'name') {
+      return a.name.localeCompare(b.name, 'de') || (gameRank(a.game) - gameRank(b.game));
+    }
+    return (b.count - a.count) || (b.pct - a.pct) || a.name.localeCompare(b.name, 'de');
+  });
+
+  return { groups, cards: filteredCards, games, hasPrices, hasCards: filteredCards.length > 0 };
+}
 
 function tileImgHtml(c, ctx) {
   const src = FriendsNet.friendCardImages(c, 'low');
@@ -461,21 +610,84 @@ export function viewFriendDetail(id, ctx) {
       </section>`);
     }
 
-    if (snap.sets?.length) {
-      sections.push(`<section class="fr-sec">
-        <h2 class="sub-title">Set-Fortschritte <span class="count">${snap.sets.length}</span></h2>
-        <div class="fr-sets-list">${snap.sets.map((s) => `<div class="fr-set-row">
-          ${ctx.gameBadge(s.game, 'sm')}
-          <span class="fr-set-name">${esc(s.name)}</span>
-          <span class="fr-set-val">${s.total > 0 ? `${s.owned} / ${s.total}` : `${s.owned} Karten`}</span>
-        </div>`).join('')}</div>
-      </section>`);
-    }
+    if (snap.collection?.length || snap.sets?.length) {
+      const st = getFriendViewState(f.id);
+      const { groups, cards: colCards, games, hasPrices, hasCards } = groupFriendCollection(snap, { game: st.game, sort: st.sort });
+      const activeGame = st.game !== 'all' && games.includes(st.game) ? st.game : 'all';
+      const activeMode = hasCards ? st.mode : 'sets';
+      const activeSort = activeMode === 'cards' ? (st.cardSort === 'price' && !hasPrices ? 'set' : st.cardSort) : st.sort;
+      const metaBits = [];
+      if (hasCards) metaBits.push(`${colCards.length} ${colCards.length === 1 ? 'Karte' : 'Karten'}`);
+      if (groups.length) metaBits.push(`${groups.length} ${groups.length === 1 ? 'Set' : 'Sets'}`);
 
-    if (snap.collection?.length) {
+      const gamePills = games.length > 1
+        ? `<div class="fr-col-games" role="group" aria-label="Spiel filtern">
+            <button class="segb${activeGame === 'all' ? ' on' : ''}" type="button" data-act="fr-game" data-fid="${esc(f.id)}" data-game="all" aria-pressed="${activeGame === 'all'}">Alle</button>
+            ${games.map((gId) => `<button class="segb${activeGame === gId ? ' on' : ''}" type="button" data-act="fr-game" data-fid="${esc(f.id)}" data-game="${esc(gId)}" aria-pressed="${activeGame === gId}">${ctx.gameBadge(gId, 'sm')}<span>${esc(Games.gameName(gId))}</span></button>`).join('')}
+          </div>`
+        : '';
+
+      const sortOpts = activeMode === 'cards'
+        ? [
+            ['set', 'Nach Set & Nr.'],
+            ...(hasPrices ? [['price', 'Wert ↓']] : []),
+            ['name', 'Name A–Z'],
+          ]
+        : [
+            ['count', 'Meiste Karten'],
+            ['pct', 'Fortschritt %'],
+            ['name', 'Name A–Z'],
+          ];
+
+      const modeSeg = hasCards
+        ? `<div class="fr-mode-seg" role="group" aria-label="Ansicht">
+            <button type="button" class="${activeMode === 'sets' ? 'is-on' : ''}" data-act="fr-mode" data-fid="${esc(f.id)}" data-mode="sets" aria-pressed="${activeMode === 'sets'}">Nach Sets</button>
+            <button type="button" class="${activeMode === 'cards' ? 'is-on' : ''}" data-act="fr-mode" data-fid="${esc(f.id)}" data-mode="cards" aria-pressed="${activeMode === 'cards'}">Alle Karten</button>
+          </div>`
+        : '<span class="muted small">Einzelkarten nicht freigegeben</span>';
+
+      const controlsHtml = `<div class="fr-col-bar">
+        ${gamePills}
+        <div class="fr-col-row">
+          ${modeSeg}
+          <select class="fr-sort-sel" data-act="fr-sort" data-fid="${esc(f.id)}" aria-label="Sortieren">
+            ${sortOpts.map(([val, lbl]) => `<option value="${val}"${activeSort === val ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
+          </select>
+        </div>
+      </div>`;
+
+      const contentHtml = activeMode === 'cards'
+        ? `<div class="card-grid fr-grid">${sortFriendCards(colCards, activeSort).map((c) => friendCardTile(f.id, pushCard(c), c, ctx, c.tradeQty > 1 ? `×${c.tradeQty}` : '')).join('')}</div>`
+        : `<div class="fr-set-stack">${groups.map((g) => {
+            const isOpen = g.cards.length > 0 && st.openSets.has(g.key);
+            const statTxt = g.total > 0 ? `${g.count}/${g.total} · ${g.pct} %` : `${g.count} ${g.count === 1 ? 'Karte' : 'Karten'}`;
+            const barHtml = g.total > 0 ? `<span class="fr-set-bar" aria-hidden="true"><span style="width:${g.pct}%"></span></span>` : '';
+            if (!g.cards.length) {
+              return `<div class="fr-set-acc"><div class="fr-set-static">
+                ${ctx.gameBadge(g.game, 'sm')}
+                <span class="fr-set-main">
+                  <span class="fr-set-top"><span class="fr-set-name">${esc(g.name)}</span><span class="fr-set-val">${esc(statTxt)}</span></span>
+                  ${barHtml}
+                </span>
+              </div></div>`;
+            }
+            return `<div class="fr-set-acc${isOpen ? ' is-open' : ''}">
+              <button class="fr-set-btn" type="button" data-act="fr-set-toggle" data-fid="${esc(f.id)}" data-key="${esc(g.key)}" aria-expanded="${isOpen}">
+                ${ctx.gameBadge(g.game, 'sm')}
+                <span class="fr-set-main">
+                  <span class="fr-set-top"><span class="fr-set-name">${esc(g.name)}</span><span class="fr-set-val">${esc(statTxt)}</span></span>
+                  ${barHtml}
+                </span>
+                <span class="fr-set-chev">${icon.chevron}</span>
+              </button>
+              ${isOpen ? `<div class="fr-set-body"><div class="card-grid fr-grid">${g.cards.map((c) => friendCardTile(f.id, pushCard(c), c, ctx, c.tradeQty > 1 ? `×${c.tradeQty}` : '')).join('')}</div></div>` : ''}
+            </div>`;
+          }).join('')}</div>`;
+
       sections.push(`<section class="fr-sec">
-        <h2 class="sub-title">Sammlung <span class="count">${snap.collection.length}</span></h2>
-        <div class="card-grid fr-grid">${snap.collection.map((c) => friendCardTile(f.id, pushCard(c), c, ctx, c.tradeQty > 1 ? `×${c.tradeQty}` : '')).join('')}</div>
+        <h2 class="sub-title">Sammlung <span class="count">${esc(metaBits.join(' · '))}</span></h2>
+        ${controlsHtml}
+        ${contentHtml}
       </section>`);
     }
 

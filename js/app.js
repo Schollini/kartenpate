@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.2';
+export const APP_VERSION = '2.15.3';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4689,6 +4689,9 @@ app.addEventListener('click', async (e) => {
     case 'fr-privacy': FriendsUI.openPrivacySheet(friendsCtx()); break;
     case 'fr-friend-privacy': FriendsUI.openPrivacySheet(friendsCtx(), el.dataset.id || arg); break;
     case 'fr-card': FriendsUI.openFriendCardSheet(el.dataset.fid, el.dataset.i, friendsCtx()); break;
+    case 'fr-game': FriendsUI.setFriendGame(el.dataset.fid, el.dataset.game); render(); break;
+    case 'fr-mode': FriendsUI.setFriendMode(el.dataset.fid, el.dataset.mode); render(); break;
+    case 'fr-set-toggle': FriendsUI.toggleFriendSet(el.dataset.fid, el.dataset.key); render(); break;
     case 'fr-retry': FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx())); break;
     case 'fr-remove': {
       const fid = el.dataset.id || arg;
@@ -4865,6 +4868,12 @@ const takeFile = (input) => () => {
 };
 camInput.addEventListener('change', takeFile(camInput));
 pickInput.addEventListener('change', takeFile(pickInput));
+document.addEventListener('change', (e) => {
+  const sel = e.target?.closest?.('select[data-act="fr-sort"]');
+  if (!sel) return;
+  FriendsUI.setFriendSort(sel.dataset.fid, sel.value);
+  render();
+});
 batchInput.addEventListener('change', takeFile(batchInput));
 sealedInput?.addEventListener('change', () => {
   const file = sealedInput.files?.[0];
