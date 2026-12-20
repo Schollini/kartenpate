@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.0';
+export const APP_VERSION = '2.14.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2443,7 +2443,6 @@ function moversHtml() {
       <span class="muted small">Deine Sammlung</span>
       <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(total.diff, 'EUR'))}</span>`}${movePill(total)}</div>
     </div>` : ''}
-    ${buyTotalHtml(own)}
     ${salesSum.count ? `<a class="move-total buy-total" href="#/verkaeufe" style="display:block;text-decoration:none;color:inherit">
       <span class="muted small">Realisiert aus Verkäufen · ${plural(salesSum.count, 'Verkauf', 'Verkäufe')} (${salesSum.longTermCount} × ≥ 1 Jahr)</span>
       <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(salesSum.totalProfit, 'EUR'))}</span>`}<span class="move ${salesProfitCls}">Ansehen ${icon.chevron}</span></div>
@@ -2454,20 +2453,6 @@ function moversHtml() {
     ${up.length ? `<h2 class="sub-title">Gestiegen <span class="count">${up.length}</span></h2><div class="mover-list">${up.map((x) => moverRow(x.c, x.m, maxAbs)).join('')}</div>` : ''}
     ${down.length ? `<h2 class="sub-title">Gefallen <span class="count">${down.length}</span></h2><div class="mover-list">${down.map((x) => moverRow(x.c, x.m, maxAbs)).join('')}</div>` : ''}
     ${flat || missing ? `<p class="muted small" style="margin-top:14px">${[flat ? `${plural(flat, 'Karte', 'Karten')} unverändert` : '', missing ? `${plural(missing, 'Karte', 'Karten')} ohne Vergleichswert` : ''].filter(Boolean).join(', ')}.</p>` : ''}`;
-}
-
-// Gewinn oder Verlust seit dem Kauf, für alle Karten mit Kaufpreis
-function buyTotalHtml(list) {
-  const g = list.map(gainOf).filter(Boolean);
-  if (!g.length) return '';
-  const invest = g.reduce((s2, x) => s2 + x.invest, 0);
-  const now = g.reduce((s2, x) => s2 + x.now, 0);
-  const m = { pct: invest > 0 ? (now - invest) / invest : 0 };
-  return `<div class="move-total buy-total">
-    <span class="muted small">Seit dem Kauf · ${plural(g.length, 'Karte', 'Karten')} mit Kaufpreis</span>
-    <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(now - invest, 'EUR'))}</span>`}${invest > 0 ? movePill(m) : ''}</div>
-    ${prefs.hideValue ? '' : `<span class="muted small">Gekauft für ${esc(fmtMoney(invest))}, heute ${esc(fmtMoney(now))} wert</span>`}
-  </div>`;
 }
 
 // ---------- Meine Karte: Anzahl, Zustand, Kaufpreis, Gewinn
