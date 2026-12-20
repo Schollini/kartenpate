@@ -730,10 +730,14 @@ function dealsSection() {
   if (!p.on) return '';
   ensureDeals();
   const list = Deals.matches(p);
-  if (!list.length) return '';
-  return `<section class="start-sec deals-sec"><h2 class="sec-head"><span>Schnäppchen heute</span><small>· ${list.length} auffällig</small>
-      <a href="#/schnaeppchen">Alle</a></h2>
-    <div class="deal-list">${list.slice(0, 3).map((d) => dealRow(d, p)).join('')}</div></section>`;
+  const data = Deals.loaded();
+  // Auch ohne Treffer sichtbar, damit man die Einstellungen findet
+  const empty = !data ? 'Schnäppchen werden geladen …'
+    : data.deals?.length === 0 && !Object.values(data.cardmarket || {}).some(Boolean) ? 'Die ersten Schnäppchen kommen mit dem nächsten Preisabgleich am Morgen.'
+      : 'Heute ist nichts auffällig günstig.';
+  return `<section class="start-sec deals-sec"><h2 class="sec-head"><span>Schnäppchen heute</span>${list.length ? `<small>· ${list.length} auffällig</small>` : ''}
+      <a href="#/schnaeppchen">${list.length ? 'Alle' : 'Einstellungen'}</a></h2>
+    ${list.length ? `<div class="deal-list">${list.slice(0, 3).map((d) => dealRow(d, p)).join('')}</div>` : `<a class="deal deal-empty" href="#/schnaeppchen">${icon.tag}<span class="deal-info"><span>${esc(empty)}</span><small>Antippen für Einstellungen</small></span>${icon.chevron}</a>`}</section>`;
 }
 function viewDeals() {
   document.title = 'Schnäppchen · Cultor TCG';

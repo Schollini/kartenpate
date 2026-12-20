@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.14.1: Schnäppchen-Bereich immer sichtbar
+
+Auf der Startseite steht „Schnäppchen heute“ jetzt auch ohne Treffer, mit Hinweis und Weg zu den Einstellungen.
+
 ## Neu in 2.14.0: Schnäppchen-Alarm
 
 - **Auffällige Angebote über alle Karten** (nicht nur die Wunschliste): Auf der Startseite steht „Schnäppchen heute“ mit den drei größten Ersparnissen, unter „Alle“ die ganze Liste. Ein Tipp öffnet die Karte direkt auf Cardmarket.

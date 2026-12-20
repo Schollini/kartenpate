@@ -1605,3 +1605,5 @@ button.emblem-pin:active { transform: scale(.93); }
 .deal-price b { color: var(--up); font-size: 15.5px; }
 .deal-price s { color: var(--ink-2); }
 .deals-note { margin-top: 16px; line-height: 1.45; }
+.deal-empty > svg:first-child { width: 22px; height: 22px; color: var(--sun); }
+.deal-empty .deal-info > span { font-size: 15px; }
