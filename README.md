@@ -4,7 +4,7 @@ Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktu
 
 ## Neu in 2.15.7: Eigenes Foto, wenn kein Kartenbild da ist
 
-- Findet die App für eine gescannte Karte kein Bild (keine Bildadresse oder keins lädt, z. B. bei ganz neuen Sets), wird automatisch das eigene Foto zum Kartenbild: zugeschnitten und gerade gezogen, bei Mappenfotos der Ausschnitt der Karte. Gilt für Einzel-Scan und Stapel. Mit „Bild entfernen“ auf der Kartenseite kommt man wie gewohnt zurück.
+- Findet die App für eine gescannte Karte kein Bild (keine Bildadresse oder keins lädt, z. B. bei ganz neuen Sets), wird automatisch das eigene Foto zum Kartenbild: zugeschnitten und gerade gezogen, bei Mappenfotos der Ausschnitt der Karte. Gilt für Einzel-Scan und Stapel. Mit „Wieder Katalogbild verwenden“ auf der Kartenseite kommt man zurück.
 
 ## Neu in 2.15.6: Stapel wartet nicht mehr unnötig
 
