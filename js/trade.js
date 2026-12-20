@@ -179,7 +179,7 @@ export function addFriendCardToTrade(friend, card, eurVal) {
     game: card.game || 'pokemon',
     kind: card.kind === 'sealed' ? 'sealed' : 'card',
     setName: card.setName || '',
-    image: card.imageSmall || card.image || '',
+    image: FriendsNet.friendCardImages(card, 'low')[0] || '',
     eur: eurVal,
     qty: 1,
     raw: card,
@@ -504,7 +504,7 @@ export function openPickFriendSheet(ctx) {
             : `<span class="pick-badge on" aria-hidden="true">${icon.check}</span>`)
           : `<span class="pick-badge" aria-hidden="true">${icon.plus}</span>`;
         return `<div class="sealed-row pick-row${curQty ? ' is-picked' : ''}" role="button" tabindex="0" aria-pressed="${curQty > 0}" data-fi="${idx}">
-          ${c.imageSmall || c.image ? ctx.cardImg([c.imageSmall || c.image], c.name) : `<span class="sealed-ph">${icon.card}</span>`}
+          ${FriendsNet.friendCardImages(c, 'low').length ? ctx.cardImg(FriendsNet.friendCardImages(c, 'low'), c.name) : `<span class="sealed-ph">${icon.card}</span>`}
           <span class="sr-text">
             <b>${esc(c.name)}</b>
             <span>${esc([Games.gameName(c.game), c.setName, c.tradeQty ? `×${c.tradeQty}` : '', eur != null ? ctx.fmtMoney(eur) : ''].filter(Boolean).join(' · '))}</span>

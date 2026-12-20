@@ -60,6 +60,7 @@ export function packCard(c, { includePrice = false, includeCondition = true, ext
     sealedType: String(c.sealedType || '').slice(0, 30),
     image: FriendsNet.safeHttpUrl(c.image),
     imageSmall: FriendsNet.safeHttpUrl(c.imageSmall),
+    lang: String(c.lang || '').slice(0, 10),
     price: null,
   };
   if (includePrice && c.price && Number.isFinite(Number(c.price.value)) && Number(c.price.value) >= 0) {
@@ -272,7 +273,7 @@ export function privacySummary(priv, ownAlbums = []) {
 const renderedCards = new Map(); // friendId -> Card[]
 
 function tileImgHtml(c, ctx) {
-  const src = c.imageSmall || c.image ? [c.imageSmall || c.image] : [];
+  const src = FriendsNet.friendCardImages(c, 'low');
   if (c.kind === 'sealed' && !src.length) return `<span class="sealed-ph" aria-hidden="true">${icon.box}</span>`;
   return ctx.cardImg(src, c.name || '');
 }
@@ -793,13 +794,13 @@ export function openFriendCardSheet(fid, idx, ctx) {
   const f = FriendsNet.getFriend(fid);
   const c = renderedCards.get(fid)?.[Number(idx)];
   if (!f || !c) return;
-  const imgSrc = c.image || c.imageSmall;
+  const imgSrc = FriendsNet.friendCardImages(c, 'high');
   const meta = [Games.gameName(c.game), c.setName, c.localId, c.rarity, c.condition ? ctx.conditionName(c.condition) : ''].filter(Boolean);
   const alreadyWish = typeof ctx.wishDupOf === 'function' ? ctx.wishDupOf(c) : null;
 
   ctx.openSheet(`
     <div class="fr-card-sheet">
-      <div class="fr-cs-img">${imgSrc ? ctx.cardImg([imgSrc], c.name) : `<div class="card-img ph">${icon.card}</div>`}</div>
+      <div class="fr-cs-img">${imgSrc.length ? ctx.cardImg(imgSrc, c.name) : `<div class="card-img ph">${icon.card}</div>`}</div>
       <div class="fr-cs-info">
         <h2 class="sheet-title">${esc(c.name)}</h2>
         <p class="muted small">${esc(meta.join(' · '))}</p>

@@ -1,6 +1,7 @@
 // Netzwerk- und Privatsphäre-Schicht für Freunde in Cultor TCG (eigenes Firebase-Projekt „cultor-tcg“, Ende-zu-Ende-verschlüsselt).
 // Ohne Freunde wird nichts geladen und keine Verbindung aufgebaut.
 import * as C from './crypto.js';
+import * as TCG from './tcg.js';
 import { FIREBASE } from './firebase-config.js';
 
 const STORAGE_KEY = 'karten.social';
@@ -93,6 +94,7 @@ function sanitizeCard(raw) {
     sealedType: cleanStr(raw.sealedType, 30),
     image: safeHttpUrl(raw.image),
     imageSmall: safeHttpUrl(raw.imageSmall),
+    lang: typeof raw.lang === 'string' && /^[a-z]{2}(-[a-z]{2})?$/.test(raw.lang) ? raw.lang : '',
     price: null,
   };
   if (isPlainObj(raw.price) && Number.isFinite(Number(raw.price.value)) && Number(raw.price.value) >= 0) {
@@ -117,6 +119,16 @@ function sanitizeSetProgress(raw) {
     owned: Math.max(0, Math.min(99999, Math.round(Number(raw.owned) || 0))),
     total: Math.max(0, Math.min(99999, Math.round(Number(raw.total) || 0))),
   };
+}
+
+// Bildadressen einer Freundeskarte, wie bei eigenen Karten: Pokémon-Bilder (TCGdex) brauchen
+// eine Endung (/low.webp) und haben Ersatzquellen; die gespeicherte Adresse allein lädt nicht.
+export function friendCardImages(c, quality = 'low') {
+  if (!c) return [];
+  if (c.kind === 'sealed' || (c.game || 'pokemon') !== 'pokemon') {
+    return [quality === 'high' ? c.image || c.imageSmall : c.imageSmall || c.image].filter(Boolean);
+  }
+  return TCG.imageCandidates(c.image, c.tcgId, quality, c.lang);
 }
 
 export function sanitizeFriendSnap(raw, fallbackName = '') {
