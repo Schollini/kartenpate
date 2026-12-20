@@ -316,7 +316,7 @@ export function viewFriends(ctx) {
       const matches = computeMatches(snap, ctx.cards, ctx.wishes, ctx.qtyOf);
       const matchCount = f.muted ? 0 : matches.wantFromFriend.length + matches.friendWantsFromMe.length;
       const tags = [];
-      if (f.status !== 'ok') {
+      if (!f.ready) {
         tags.push(f.lost ? 'Verbindung unterbrochen' : 'Wartet auf Bestätigung');
       } else if (snap?.sharing === false) {
         tags.push('Teilen pausiert');
@@ -336,7 +336,7 @@ export function viewFriends(ctx) {
         ${avatarHtml(displayName, avatar)}
         <span class="fr-info">
           <b>${esc(displayName)}${f.privacy ? ` <span class="fr-priv-dot" title="Eigene Privatsphäre-Regeln">${icon.lock}</span>` : ''}</b>
-          ${f.status === 'ok' && snap?.sharing !== false && snap?.profile?.badges?.length ? Badges.equippedStripHtml(snap.profile.badges, { clickable: false, compact: true }) : ''}
+          ${f.ready && snap?.sharing !== false && snap?.profile?.badges?.length ? Badges.equippedStripHtml(snap.profile.badges, { clickable: false, compact: true }) : ''}
           <span class="fr-tags">${tags.map((t) => `<span>${esc(t)}</span>`).join('')}</span>
           ${matchCount ? `<span class="fr-match-pill">${matchCount} Tausch-Treffer</span>` : ''}
         </span>
@@ -392,7 +392,7 @@ export function viewFriendDetail(id, ctx) {
   const matches = computeMatches(snap, ctx.cards, ctx.wishes, ctx.qtyOf);
   let body = '';
 
-  if (f.status !== 'ok') {
+  if (!f.ready) {
     body = `<div class="empty"><p>${f.lost
       ? 'Die Verbindung ist gerade unterbrochen (z. B. nach einem Gerätewechsel).'
       : 'Anfrage verschickt. Sobald dein Freund die App öffnet, erscheint sein Stand hier.'}</p></div>`;
@@ -494,7 +494,7 @@ export function viewFriendDetail(id, ctx) {
       ${avatarHtml(displayName, snap?.profile?.avatar || '', true)}
       <h1>${esc(displayName)}</h1>
       ${statBits.length ? `<p>${esc(statBits.join(' · '))}</p>` : ''}
-      ${f.status === 'ok' && snap?.sharing !== false && snap?.profile?.badges?.length ? Badges.equippedStripHtml(snap.profile.badges, { clickable: false }) : ''}
+      ${f.ready && snap?.sharing !== false && snap?.profile?.badges?.length ? Badges.equippedStripHtml(snap.profile.badges, { clickable: false }) : ''}
       ${f.privacy ? '<p class="fr-custom-note">Eigene Privatsphäre-Regeln aktiv</p>' : ''}
     </div>
     ${f.note ? `<div class="fr-note-box"><b>Private Notiz:</b> ${esc(f.note)}</div>` : ''}
@@ -520,7 +520,7 @@ export async function openInviteSheet(ctx) {
 
     ctx.openSheet(`
       <h2 class="sheet-title">Freund einladen</h2>
-      <p class="sheet-sub">Gültig für ${inv.days} Tage. Dein Freund braucht kein Konto – nur diesen Code oder QR-Code.</p>
+      <p class="sheet-sub">Gültig für ${inv.days} Tage. Dein Freund braucht kein Konto – nur diesen Code oder QR-Code. Was du freigibst, sieht er direkt nach dem Annehmen.</p>
       <div class="fr-qr">${svg}</div>
       <div class="fr-code" aria-label="Einladungscode">${esc(C.prettyCode(inv.code))}</div>
       <div class="sheet-actions">

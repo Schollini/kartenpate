@@ -276,14 +276,19 @@ export function updateFriendMeta(id, patch = {}) {
 export const hasFriends = () => state.friends.length > 0;
 // Verbindung nötig: Freunde vorhanden oder eine eigene Einladung ist noch offen
 export const needsConnection = () => hasFriends() || (state.invitedUntil || 0) > Date.now();
+// ready: Stand darf angezeigt werden – bestätigt, oder schon mit der Einladung mitgekommen
+const withSnap = (f) => {
+  const snap = state.snaps[f.id] || null;
+  return { ...f, snap, ready: f.status === 'ok' || (!f.lost && Boolean(snap)) };
+};
 export function getFriends() {
   return [...state.friends]
     .sort((a, b) => (a.status === b.status ? (a.alias || a.name || '').localeCompare(b.alias || b.name || '', 'de') : a.status === 'ok' ? -1 : 1))
-    .map((f) => ({ ...f, snap: state.snaps[f.id] || null }));
+    .map(withSnap);
 }
 export function getFriend(id) {
   const f = state.friends.find((x) => x.id === id);
-  return f ? { ...f, snap: state.snaps[f.id] || null } : null;
+  return f ? withSnap(f) : null;
 }
 
 // ---------- Sicherung & Wiederherstellung (ohne fremde Stände)
@@ -564,7 +569,7 @@ export async function ensureConnected(buildSnapFn = null) {
       status = 'online';
       lastError = '';
       emit();
-      if (latestBuildSnapFn && state.friends.some((f) => f.status === 'ok')) {
+      if (latestBuildSnapFn && state.friends.some((f) => f.status === 'ok' || !f.lost)) {
         publishAll(latestBuildSnapFn).catch(() => {});
       }
       return true;
@@ -584,7 +589,8 @@ export async function publishAll(buildSnapFn) {
   if (buildSnapFn) latestBuildSnapFn = buildSnapFn;
   if (status !== 'online' || !latestBuildSnapFn || !uid) return;
   const ident = await ensureIdentity();
-  const active = state.friends.filter((f) => f.status === 'ok');
+  // Auch an frisch angenommene Einladungen (noch unbestätigt): deren Schlüssel kennen wir schon aus der Einladung
+  const active = state.friends.filter((f) => f.status === 'ok' || (!f.lost && f.pub));
   for (const friend of active) {
     const snap = latestBuildSnapFn(friend);
     const print = JSON.stringify([friend.pub, { ...snap, updatedAt: 0 }]);
@@ -619,9 +625,19 @@ export async function createInvite(profileName = '', buildSnapFn = null) {
   const priv = getGlobalPrivacy();
   const code = C.newInviteCode();
   const payload = { uid, pub: ident.pub, key: ident.key, id: ident.id, name: cleanStr(priv.displayName || profileName, 60) };
+  const key = await C.codeKey(code);
+  // Eigenen freigegebenen Stand mitschicken, damit der Freund ihn sofort sieht (nur mit dem Code lesbar)
+  let data = null;
+  if (latestBuildSnapFn) {
+    try {
+      data = await C.sealJson(key, { ...payload, snap: latestBuildSnapFn(null) });
+      if (data.length > 900000) data = null;
+    } catch { data = null; }
+  }
+  if (!data) data = await C.sealJson(key, payload);
   await F.setDoc(F.doc(base.fs, 'tcg_invites', await C.inviteId(code)), {
     owner: uid,
-    data: Bytes(await C.sealJson(await C.codeKey(code), payload)),
+    data: Bytes(data),
     expires: F.Timestamp.fromMillis(Date.now() + INVITE_DAYS * 86400000),
   });
   state.invitedUntil = Date.now() + INVITE_DAYS * 86400000;
@@ -681,6 +697,8 @@ export async function acceptInvite(rawInput, profileName = '', buildSnapFn = nul
   };
   if (known) Object.assign(known, rec);
   else state.friends.push(rec);
+  const invSnap = sanitizeFriendSnap(p.snap, rec.name);
+  if (invSnap) state.snaps[rec.id] = invSnap;
   saveState();
 
   await F.updateDoc(meRef(), { friends: F.arrayUnion(p.uid) });
@@ -691,6 +709,8 @@ export async function acceptInvite(rawInput, profileName = '', buildSnapFn = nul
     proof: await C.inviteProof(p.key),
   });
   listenFriend(rec);
+  // Eigenen Stand sofort für den Einladenden ablegen, damit er nicht warten muss, bis wir die App wieder öffnen
+  if (latestBuildSnapFn) await publishAll(latestBuildSnapFn).catch((ex) => console.warn('Teilen fehlgeschlagen', ex));
   emit();
   return { friendId: rec.id, name: rec.name };
 }

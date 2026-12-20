@@ -456,7 +456,7 @@ export function openPickOwnSheet(ctx) {
 }
 
 export function openPickFriendSheet(ctx) {
-  const friends = FriendsNet.getFriends().filter((f) => f.status === 'ok' && f.snap && f.snap.sharing !== false);
+  const friends = FriendsNet.getFriends().filter((f) => f.ready && f.snap && f.snap.sharing !== false);
   if (!friends.length) {
     ctx.toast('Gerade teilt noch kein verbundener Freund Karten.');
     return;

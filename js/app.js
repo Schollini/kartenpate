@@ -17,7 +17,7 @@ import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 
-export const APP_VERSION = '2.12.5';
+export const APP_VERSION = '2.13.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
