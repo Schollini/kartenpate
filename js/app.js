@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.12';
+export const APP_VERSION = '2.15.13';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -238,19 +238,24 @@ function cardImg(src, alt = '', extra = '') {
     ? `<img class="card-img${fresh}" src="${esc(list[0])}" data-src0="${esc(list[0])}" ${list.length > 1 ? `data-fb="${esc(list.slice(1).join(' '))}"` : ''} alt="${esc(alt)}"${fresh ? ' loading="lazy"' : ''} decoding="async" ${extra}>`
     : `<div class="card-img ph" ${alt ? `role="img" aria-label="${esc(alt)}"` : 'aria-hidden="true"'}>${icon.card}</div>`;
 }
+function nextSetLogo(el) {
+  const [next, ...more] = (el.dataset.fb || '').split(' ').filter(Boolean);
+  if (next) { el.dataset.fb = more.join(' '); el.src = next; return; }
+  const b = document.createElement('span');
+  b.className = `set-badge ${el.dataset.cls || ''}`;
+  b.textContent = el.dataset.code || '';
+  el.replaceWith(b);
+}
+// Die Pokémon TCG API liefert für unbekannte Sets eine Kartenrückseite (640 × 892) statt eines Fehlers
+document.addEventListener('load', (e) => {
+  const el = e.target;
+  if (el instanceof HTMLImageElement && el.classList.contains('set-logo') && el.src.includes('images.pokemontcg.io') && el.naturalWidth === 640 && el.naturalHeight === 892) nextSetLogo(el);
+}, true);
 // Fehlt ein Bild, die nächste Quelle versuchen, zuletzt Platzhalter zeigen
 document.addEventListener('error', (e) => {
   const el = e.target;
   // Set-Logos: nächste Quelle, sonst das Kürzel als Abzeichen
-  if (el instanceof HTMLImageElement && el.classList.contains('set-logo')) {
-    const [next, ...more] = (el.dataset.fb || '').split(' ').filter(Boolean);
-    if (next) { el.dataset.fb = more.join(' '); el.src = next; return; }
-    const b = document.createElement('span');
-    b.className = `set-badge ${el.dataset.cls || ''}`;
-    b.textContent = el.dataset.code || '';
-    el.replaceWith(b);
-    return;
-  }
+  if (el instanceof HTMLImageElement && el.classList.contains('set-logo')) { nextSetLogo(el); return; }
   if (!(el instanceof HTMLImageElement) || !el.classList.contains('card-img')) return;
   badImages.add(el.getAttribute('src'));
   const rest = (el.dataset.fb || '').split(' ').filter((u) => u && !badImages.has(u));
@@ -1639,7 +1644,9 @@ const setLoading = new Set();
 async function ensureSetMeta(game) {
   if (game === 'onepiece') return;
   const all = setMetaAll();
-  const missing = setGroups(game).filter((g) => g.setId && !all[g.key] && !setLoading.has(g.key));
+  // Ohne Logo nach zwei Wochen noch einmal nachsehen (neue Sets bekommen ihr Logo oft erst später)
+  const stale = (m) => game === 'pokemon' && (m.v !== 2 || (!m.logo && Date.now() - (m.at || 0) > 14 * 86400000));
+  const missing = setGroups(game).filter((g) => g.setId && (!all[g.key] || stale(all[g.key])) && !setLoading.has(g.key));
   if (!missing.length) return;
   missing.forEach((g) => setLoading.add(g.key));
   try {
@@ -1655,7 +1662,7 @@ async function ensureSetMeta(game) {
         while (queue.length) {
           const g = queue.shift();
           const info = await TCG.setInfo(g.setId, g.lang || 'de').catch(() => null);
-          all[g.key] = info ? { date: info.date, serie: info.serie, logo: info.logo, symbol: info.symbol } : { date: '', serie: '' };
+          all[g.key] = info ? { date: info.date, serie: info.serie, logo: info.logo, symbol: info.symbol, v: 2, at: Date.now() } : { ...(all[g.key] || { date: '', serie: '' }), v: 2, at: Date.now() };
         }
       };
       await Promise.all([worker(), worker(), worker()]);
@@ -1709,8 +1716,12 @@ function sortedSetGroups(game = prefs.game) {
 function setLogoHtml(g, game) {
   const code = setCode(g, game);
   const logo = g.meta?.logo;
-  if (!logo) return `<span class="set-badge gb-${game}">${esc(code)}</span>`;
-  const srcs = game === 'pokemon' ? [`${logo}.webp`, `${logo}.png`] : [logo];
+  const sym = g.meta?.symbol;
+  // Pokémon: TCGdex-Logo, dann Logo der Pokémon TCG API, dann das Set-Symbol, zuletzt das Kürzel
+  const srcs = game === 'pokemon'
+    ? [...(logo ? [`${logo}.webp`, `${logo}.png`] : []), ...(g.setId && g.meta ? [TCG.ptcgLogoUrl(g.setId)] : []), ...(sym ? [`${sym}.webp`, `${sym}.png`] : [])].filter(Boolean)
+    : (logo ? [logo] : []);
+  if (!srcs.length) return `<span class="set-badge gb-${game}">${esc(code)}</span>`;
   return `<img class="set-logo" src="${esc(srcs[0])}" data-fb="${esc(srcs.slice(1).join(' '))}" data-code="${esc(code)}" data-cls="gb-${game}" alt="" loading="lazy" decoding="async">`;
 }
 

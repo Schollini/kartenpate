@@ -2,6 +2,15 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.13: Set-Logos für (fast) alle Sets
+
+Wunsch: In der Set-Liste fehlten bei vielen Sets die Logos (z. B. Promos, ältere Sets), stattdessen stand nur das Kürzel da.
+
+- **Mehr Quellen:** Erst das deutsche Logo von TCGdex, dann das englische (TCGdex hat bei 117 von 166 deutschen Sets kein Logo, auf Englisch oft schon), dann das Logo der Pokémon TCG API (kennt ältere Sets und die Black-Star-Promos), dann das Set-Symbol. Erst wenn nichts davon da ist, bleibt das Kürzel.
+- Die Pokémon TCG API zeigt bei unbekannten Sets eine Kartenrückseite; die App erkennt das und nimmt die nächste Quelle.
+- **Neu nachsehen:** Gemerkte Set-Angaben werden einmal neu geladen; Sets ohne Logo alle zwei Wochen, damit neue Logos von selbst auftauchen.
+- Noch ohne Logo in allen Quellen (Stand 20.12.2026): 30 Jahre, MEP Black Star Promos, Delta-Herrschaft.
+
 ## Neu in 2.15.12 (und 2.15.11): Quer fotografierte Karten kommen aufrecht heraus
 
 Wenn das iPhone flach über der Mappe liegt, speichert die Kamera das Foto oft quer. Die KI sagt jetzt zusätzlich, zu welchem Rand des Fotos der Kartenname zeigt (oben, rechts, unten, links). In 2.15.11 war das als Drehung in Grad gefragt, das hat die KI verwechselt. Das eigene Kartenbild wird danach immer aufrecht ausgeschnitten, egal wie das Foto gedreht ist. Kostet keine zusätzliche Anfrage.

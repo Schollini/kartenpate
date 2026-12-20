@@ -122,15 +122,23 @@ export async function setInfo(id, lang = 'de') {
   const tryLang = async (l) => get(`/${l}/sets/${enc(id)}`).catch(() => null);
   const s = (await tryLang(lang)) || (lang !== 'en' ? await tryLang('en') : null);
   if (!s) return null;
+  // Viele Sets haben auf Deutsch (noch) kein Logo, auf Englisch aber schon
+  const en = (!s.logo || !s.symbol) && lang !== 'en' ? await tryLang('en') : null;
   return {
     date: s.releaseDate || '',
     serie: s.serie?.name || '',
     serieId: s.serie?.id || '',
-    logo: s.logo || '',
-    symbol: s.symbol || '',
+    logo: s.logo || en?.logo || '',
+    symbol: s.symbol || en?.symbol || '',
     total: s.cardCount?.official || 0,
   };
 }
+
+// Ersatz-Logo von der Pokémon TCG API (kennt viele ältere Sets und Promos, zeigt bei unbekannten eine Kartenrückseite)
+export const ptcgLogoUrl = (setId) => {
+  const id = ptcgSetId(setId).replace(/[^a-z0-9]/g, '');
+  return id ? `https://images.pokemontcg.io/${id}/logo.png` : '';
+};
 
 // Alle Karten eines Sets (Kurzfassung: Kennung, Nummer, Name, Bild), für „Fehlt mir“ im Set
 export async function setCards(id, lang = 'de') {
