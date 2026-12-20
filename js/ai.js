@@ -29,7 +29,10 @@ export function cleanKey(raw) {
 export const looksLikeKey = (k) => /^AIza[0-9A-Za-z_-]{25,}$/.test(cleanKey(k));
 
 export const getKey = () => cleanKey(store.get(KEY_STORE));
-export const setKey = (v) => store.set(KEY_STORE, cleanKey(v));
+export const setKey = (v) => {
+  if (cleanKey(v) !== getKey()) store.set('karten.aiExhausted', ''); // neuer Schlüssel, neues Tageslimit
+  store.set(KEY_STORE, cleanKey(v));
+};
 export const hasKey = () => !!getKey();
 export const getModel = () => store.get(MODEL_STORE) || MODELS[0].id;
 export const setModel = (v) => store.set(MODEL_STORE, (v || '').trim());
@@ -50,21 +53,39 @@ function blobToBase64(blob) {
   });
 }
 
-async function call(body, signal, model = getModel(), key = getKey()) {
+// Ist Google überlastet, kommt auf manche Anfragen gar keine Antwort. Dann nicht ewig warten,
+// sondern nach dieser Zeit abbrechen und gleich das nächste Modell fragen.
+const STALL_MS = { single: 45000, multi: 70000 };
+
+async function call(body, signal, model = getModel(), key = getKey(), stallMs = STALL_MS.single) {
   const cleaned = cleanKey(key);
   if (!cleaned) throw new AiError('Es ist noch kein Gemini-Schlüssel eingetragen. Du findest die Einstellung im Profil unter dem Zahnrad.');
   if (!/^[\x21-\x7E]+$/.test(cleaned)) throw new AiError('Der Gemini-Schlüssel enthält ungültige Zeichen. Bitte kopiere ihn erneut aus Google AI Studio.');
   let res;
+  const own = new AbortController();
+  const stop = () => own.abort();
+  signal?.addEventListener('abort', stop, { once: true });
+  let stalled = false;
+  const stallTimer = setTimeout(() => { stalled = true; own.abort(); }, stallMs);
   try {
     res = await fetch(`${ENDPOINT}${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cleaned },
       body: JSON.stringify(body),
-      signal,
+      signal: own.signal,
     });
   } catch (ex) {
+    if (ex.name === 'AbortError' && stalled && !signal?.aborted) {
+      const err = new AiError('Die KI von Google antwortet gerade nicht (überlastet). Versuch es gleich noch einmal.');
+      err.status = 504;
+      err.stalled = true;
+      throw err;
+    }
     if (ex.name === 'AbortError') throw new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.');
     throw new AiError('Keine Verbindung zur KI. Prüf deine Internetverbindung.');
+  } finally {
+    clearTimeout(stallTimer);
+    signal?.removeEventListener('abort', stop);
   }
   let data = null;
   try { data = await res.json(); } catch { /* leere Antwort */ }
@@ -77,6 +98,12 @@ async function call(body, signal, model = getModel(), key = getKey()) {
     const delay = (data?.error?.details || []).map((d) => d?.retryDelay).find(Boolean);
     const sec = parseFloat(String(delay || ''));
     if (Number.isFinite(sec)) err.retryAfter = sec;
+    // Tageslimit (kostenlos z. B. nur 20 Anfragen pro Modell und Tag): Modell für heute überspringen
+    if (res.status === 429 && isDailyQuota(data)) {
+      err.daily = true;
+      markExhausted(model, sec);
+      err.message = 'Das kostenlose Tageslimit von Google für die KI ist für heute aufgebraucht. Morgen geht es wieder.';
+    }
     throw err;
   }
   return data;
@@ -122,6 +149,27 @@ const sleep = (ms, signal) => new Promise((resolve, reject) => {
   signal?.addEventListener('abort', () => { clearTimeout(t); reject(new AiError('Die KI hat zu lange gebraucht. Versuch es noch einmal.')); }, { once: true });
 });
 
+// ---------- Tageslimit je Modell merken (bis Google es zurücksetzt)
+
+const EXHAUSTED_STORE = 'karten.aiExhausted';
+function isDailyQuota(data) {
+  const ids = (data?.error?.details || []).flatMap((d) => (d?.violations || []).map((v) => String(v?.quotaId || '')));
+  return ids.some((id) => /PerDay/i.test(id));
+}
+function exhaustedMap() {
+  try { return JSON.parse(store.get(EXHAUSTED_STORE) || '{}') || {}; } catch { return {}; }
+}
+function markExhausted(model, retrySec) {
+  const m = exhaustedMap();
+  // Google nennt meist die Sekunden bis zum Zurücksetzen; sonst vorsichtshalber 6 Stunden
+  const sec = Number.isFinite(retrySec) && retrySec > 0 ? Math.min(retrySec, 26 * 3600) : 6 * 3600;
+  m[model] = Date.now() + sec * 1000;
+  store.set(EXHAUSTED_STORE, JSON.stringify(m));
+}
+const isExhausted = (model) => (exhaustedMap()[model] || 0) > Date.now();
+// Neuer Schlüssel: alte Merker gelten nicht mehr
+export function clearExhausted() { store.set(EXHAUSTED_STORE, ''); }
+
 const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
 // Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
@@ -130,8 +178,17 @@ const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.statu
 const isLite = (id) => /lite/i.test(id);
 async function withFallback(run, signal, { strong = false } = {}) {
   const first = getModel();
-  const order = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+  const all = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+  // Modelle mit aufgebrauchtem Tageslimit gar nicht erst fragen
+  const order = all.filter((id) => !isExhausted(id));
+  if (!order.length) {
+    const err = new AiError('Das kostenlose Tageslimit von Google für die KI ist für heute aufgebraucht. Morgen geht es wieder.');
+    err.status = 429;
+    err.daily = true;
+    throw err;
+  }
   let lastErr;
+  let allDaily = true;
   for (const model of order) {
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -139,12 +196,17 @@ async function withFallback(run, signal, { strong = false } = {}) {
       } catch (ex) {
         lastErr = ex;
         if (!retryable(ex)) throw ex;
-        if (ex.status === 404 || ex.status === 429) break;
+        if (!ex.daily) allDaily = false;
+        // Kein Warten auf ein hängendes oder gesperrtes Modell: gleich das nächste
+        if (ex.status === 404 || ex.status === 429 || ex.stalled) break;
         if (attempt === 0) await sleep(2000, signal);
       }
     }
   }
-  if (lastErr instanceof AiError) lastErr.message = `Keines der KI-Modelle hat geantwortet. ${lastErr.message}`;
+  if (lastErr instanceof AiError) {
+    if (allDaily) lastErr.daily = true;
+    else lastErr.message = `Keines der KI-Modelle hat geantwortet. ${lastErr.message}`;
+  }
   throw lastErr;
 }
 
@@ -247,7 +309,7 @@ function normalize(raw) {
   };
 }
 
-export async function identifyCard(photoBlob, { timeoutMs = 90000, strong = false } = {}) {
+export async function identifyCard(photoBlob, { timeoutMs = 140000, strong = false } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -275,7 +337,7 @@ export async function identifyCard(photoBlob, { timeoutMs = 90000, strong = fals
 }
 
 // Alle Karten auf einem Foto. Liefert eine Liste (bei einer Karte mit einem Eintrag).
-export async function identifyCards(photoBlob, { timeoutMs = 150000, strong = false } = {}) {
+export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = false } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -284,13 +346,13 @@ export async function identifyCards(photoBlob, { timeoutMs = 150000, strong = fa
       return await call({
         contents: [{ role: 'user', parts: [imagePart, { text: MULTI_PROMPT }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: MULTI_SCHEMA, temperature: 0.1 },
-      }, controller.signal, model);
+      }, controller.signal, model, undefined, STALL_MS.multi);
     } catch (ex) {
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [imagePart, { text: `${MULTI_PROMPT}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(MULTI_SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model);
+      }, controller.signal, model, undefined, STALL_MS.multi);
     }
   };
   try {

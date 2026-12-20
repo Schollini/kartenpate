@@ -13,11 +13,16 @@ function loadImage(blob) {
   });
 }
 
-// Groß genug, damit die kleine Kartennummer lesbar bleibt
-export async function prepareForAi(file) {
+// Ganzes Foto (eine oder mehrere Karten) für die erste Erkennung
+export const FULL_PHOTO_SIDE = 2560;
+
+// Groß genug, damit die kleine Kartennummer lesbar bleibt. Fotos mit mehreren Karten (z. B. eine
+// Mappenseite) brauchen mehr: Bei 1600 Pixeln ist jede Karte nur gut 400 Pixel breit und die Nummer
+// oft nicht lesbar, dann muss die KI jede Karte ein zweites Mal ansehen (kostet Zeit und Tageslimit).
+export async function prepareForAi(file, maxSide = 1600) {
   const { img, url } = await loadImage(file);
   try {
-    const scale = Math.min(1, 1600 / Math.max(img.naturalWidth, img.naturalHeight));
+    const scale = Math.min(1, maxSide / Math.max(img.naturalWidth, img.naturalHeight));
     const canvas = document.createElement('canvas');
     canvas.width = Math.max(1, Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1, Math.round(img.naturalHeight * scale));

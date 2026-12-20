@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.6';
+export const APP_VERSION = '2.14.7';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -929,7 +929,7 @@ function updateJobsPill() {
 
 async function runScan(s) {
   try {
-    if (!s.aiBlob) s.aiBlob = await Img.prepareForAi(s.file);
+    if (!s.aiBlob) s.aiBlob = await Img.prepareForAi(s.file, Img.FULL_PHOTO_SIDE);
     if (!alive(s)) return;
     if (!s.ai) {
       const { cards: found } = await AI.identifyCards(s.aiBlob);
@@ -2191,7 +2191,7 @@ async function processBatchItem(b, it) {
     it.status = 'reading';
     renderBatch();
     if (!it.ai) {
-      if (!it.aiBlob) it.aiBlob = await Img.prepareForAi(it.file);
+      if (!it.aiBlob) it.aiBlob = await Img.prepareForAi(it.file, it.cut ? 1600 : Img.FULL_PHOTO_SIDE);
       const { cards: found } = await AI.identifyCards(it.aiBlob, { strong: true });
       if (!batchAlive(b)) return;
       b.quotaHits = 0;
@@ -2238,6 +2238,8 @@ async function processBatchItem(b, it) {
       it.status = 'wait';
       // Laufen mehrere Karten gleichzeitig, melden oft mehrere dasselbe Warten: nur einmal zählen
       if (b.pauseUntil > Date.now()) return;
+      // Tageslimit aller Modelle aufgebraucht: Warten bringt heute nichts mehr
+      if (ex.daily) { b.stopped = true; b.daily = true; return; }
       b.quotaHits = (b.quotaHits || 0) + 1;
       if (b.quotaHits >= 4) b.stopped = true;
       else b.pauseUntil = Date.now() + Math.min(120, Math.max(15, ex.retryAfter || 40)) * 1000;
@@ -2303,7 +2305,7 @@ function viewBatch() {
   const errors = items.filter((x) => x.status === 'error').length;
   const waitSec = batch?.pauseUntil > Date.now() ? Math.ceil((batch.pauseUntil - Date.now()) / 1000) : 0;
   const quota = batch?.stopped
-    ? `<div class="notice">${icon.info}<div><p>Das kostenlose Kontingent für die KI ist aufgebraucht. ${plural(open, 'Foto wartet', 'Fotos warten')} noch. Versuch es später wieder, oft reicht eine Viertelstunde, manchmal erst am nächsten Tag.</p>
+    ? `<div class="notice">${icon.info}<div><p>${batch.daily ? 'Das kostenlose Tageslimit von Google für die KI ist für heute aufgebraucht.' : 'Das kostenlose Kontingent für die KI ist aufgebraucht.'} ${plural(open, 'Foto wartet', 'Fotos warten')} noch. ${batch.daily ? 'Morgen geht es wieder (das Limit wird über Nacht zurückgesetzt).' : 'Versuch es später wieder, oft reicht eine Viertelstunde, manchmal erst am nächsten Tag.'}</p>
       <div class="notice-btns"><button class="link-btn" type="button" data-act="b-resume">Weiter versuchen</button></div></div></div>`
     : waitSec ? `<p class="b-wait muted small">Kostenloses Kontingent kurz aufgebraucht. Es geht in etwa ${waitSec} Sekunden von selbst weiter.</p>` : '';
   return `
@@ -4097,7 +4099,7 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'b-resume':
-      if (batch) Object.assign(batch, { stopped: false, quotaHits: 0, pauseUntil: 0 });
+      if (batch) Object.assign(batch, { stopped: false, daily: false, quotaHits: 0, pauseUntil: 0 });
       render();
       runBatch();
       break;
