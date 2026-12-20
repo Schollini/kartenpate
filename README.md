@@ -2,6 +2,14 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.14.5: Mehrere Karten schneller erkennen
+
+Rückmeldung: Eine ganze Sammelmappen-Seite mit 9 Karten zu scannen dauerte sehr lange, vor allem der Schritt danach, in dem jede Karte einzeln gesucht wird.
+
+- **Drei Karten gleichzeitig:** Im Stapel werden bis zu drei Karten parallel erkannt und gesucht statt streng nacheinander. Die Prüfung jeder Karte bleibt genau gleich (automatisch gespeichert wird weiter nur, was sicher passt).
+- **Schnellere Suche in der Kartendatenbank:** Die Namenssuchen in allen Sprachen laufen gleichzeitig statt nacheinander; ausgewertet wird in derselben Reihenfolge wie vorher.
+- Gespeichert wird weiterhin nacheinander, damit doppelte Karten sicher als weiteres Exemplar zählen. Ist das kostenlose KI-Kontingent kurz aufgebraucht, wartet der Stapel wie bisher und macht dann weiter.
+
 ## Neu in 2.14.3: Yu-Gi-Oh!-Seltenheit sicher erkennen
 
 Manche Set-Codes gibt es in mehreren Seltenheiten (z. B. PTDN-EN034 als Ultra Rare und Ultimate Rare). Bisher nahm die App immer nur eine davon.

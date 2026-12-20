@@ -154,11 +154,23 @@ export async function findCard(ai, prefLang = 'de') {
 
   const add = (c, lang, extra = {}) => { if (!isDigital(c.id) && !found.has(c.id)) found.set(c.id, { ...c, lang, ...extra }); };
 
+  const namesOf = (lang) => uniq([ai.name, lang === 'en' ? ai.nameEn : null, baseName(ai.name), lang === 'en' ? baseName(ai.nameEn) : null]);
+  // Alle Namenssuchen gleich zu Beginn gleichzeitig losschicken (schneller). Ausgewertet wird
+  // danach in derselben Reihenfolge wie vorher, das Ergebnis ist also genau dasselbe.
+  const early = new Map();
   for (const lang of langs) {
-    const names = uniq([ai.name, lang === 'en' ? ai.nameEn : null, baseName(ai.name), lang === 'en' ? baseName(ai.nameEn) : null]);
+    for (const name of namesOf(lang)) {
+      const path = `/${lang}/cards?name=${enc(name)}`;
+      if (!early.has(path)) early.set(path, get(path).catch(() => null));
+    }
+  }
+  for (const lang of langs) {
+    const names = namesOf(lang);
     // Weg 1: nach Namen suchen, dann nach Nummer filtern
     for (const name of names) {
-      const list = (await get(`/${lang}/cards?name=${enc(name)}`)) || [];
+      const path = `/${lang}/cards?name=${enc(name)}`;
+      await early.get(path);
+      const list = (await get(path)) || [];
       const hits = num ? list.filter((c) => normNum(c.localId) === num) : list.slice(0, 30);
       hits.forEach((c) => add(c, lang));
       if (hits.length) break;

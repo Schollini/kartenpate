@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.4';
+export const APP_VERSION = '2.14.5';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2042,18 +2042,31 @@ async function addCutCards(file, found) {
 const batchAlive = (b) => batch === b;
 function renderBatch() { if (parseRoute().page === 'stapel') render(); }
 
-async function runBatch() {
+// Bis zu drei Karten gleichzeitig: Während eine Karte auf die KI wartet, sucht die nächste schon
+// in der Kartendatenbank. Jede Karte wird genauso geprüft wie vorher, nur nicht mehr streng nacheinander.
+const BATCH_WORKERS = 3;
+function runBatch() {
   const b = batch;
-  if (!b || b.running) return;
-  b.running = true;
+  if (!b) return;
+  b.workers = b.workers || 0;
+  while (b.workers < BATCH_WORKERS) {
+    b.workers += 1;
+    b.running = true;
+    batchWorker(b).finally(() => {
+      b.workers -= 1;
+      if (!b.workers) { b.running = false; renderBatch(); }
+    });
+  }
+}
+async function batchWorker(b) {
   let it;
-  while (batchAlive(b) && !b.stopped && (it = b.items.find((x) => x.status === 'wait'))) {
+  while (batchAlive(b) && !b.stopped) {
     if (b.pauseUntil > Date.now()) { await waitForQuota(b); continue; }
-    await processBatchItem(b, it);
+    it = b.items.find((x) => x.status === 'wait');
+    if (!it) break;
+    await processBatchItem(b, it); // setzt it.status sofort, bevor es wartet: kein anderer Arbeiter nimmt dieselbe Karte
     renderBatch();
   }
-  b.running = false;
-  renderBatch();
 }
 
 // Kostenloses Kontingent kurz aufgebraucht: warten (Anzeige mit Restzeit), dann mit demselben Modell weiter
@@ -2066,7 +2079,15 @@ async function waitForQuota(b) {
 }
 
 // Gefundene Karte speichern; gibt es sie schon, zählt sie als weiteres Exemplar
-async function saveBatchItem(it, detail) {
+// Speichern läuft immer nacheinander, auch wenn mehrere Karten gleichzeitig erkannt werden:
+// So zählt eine doppelte Karte sicher als weiteres Exemplar statt zweimal angelegt zu werden.
+let batchSaveChain = Promise.resolve();
+function saveBatchItem(it, detail) {
+  const run = batchSaveChain.then(() => saveBatchItemNow(it, detail));
+  batchSaveChain = run.catch(() => {});
+  return run;
+}
+async function saveBatchItemNow(it, detail) {
   const card = await storeScanResult(it.ai, detail, null);
   const dups = detail ? dupsOf(card) : [];
   if (dups.length) {
@@ -2126,6 +2147,8 @@ async function processBatchItem(b, it) {
       // Kontingent aufgebraucht: warten statt auf ein schwächeres Modell auszuweichen.
       // Nach mehreren Versuchen hintereinander ist wohl das Tageskontingent weg: anhalten.
       it.status = 'wait';
+      // Laufen mehrere Karten gleichzeitig, melden oft mehrere dasselbe Warten: nur einmal zählen
+      if (b.pauseUntil > Date.now()) return;
       b.quotaHits = (b.quotaHits || 0) + 1;
       if (b.quotaHits >= 4) b.stopped = true;
       else b.pauseUntil = Date.now() + Math.min(120, Math.max(15, ex.retryAfter || 40)) * 1000;
