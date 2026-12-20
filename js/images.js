@@ -158,17 +158,25 @@ const mapUV = (m, u, v) => {
   return { x: (m.a * u + m.b * v + m.c) / z, y: (m.d * u + m.e * v + m.f) / z };
 };
 
-const GROW = 1.1; // 5 % je Seite größer suchen
+const GROW = 1.16; // 8 % je Seite größer suchen
+const SAFE = 0.03; // ohne klare Kante: so viel Sicherheitsrand nach außen (Anteil der Kartenbreite/-höhe)
 
-function edgeAt(profile, from, to, fallback) {
-  let best = -1;
+// Sucht zwischen a (außen) und b (innen) nach der Kartenkante. Bei mehreren deutlichen Linien
+// zählt die äußerste: lieber etwas Hintergrund als ein abgeschnittener Kartenrand.
+function edgeAt(profile, a, b) {
+  const lo = Math.min(a, b);
+  const hi = Math.max(a, b);
   let bestVal = 0;
-  for (let i = from; i <= to; i += 1) if (profile[i] > bestVal) { bestVal = profile[i]; best = i; }
-  const sorted = [...profile].sort((a, b) => a - b);
+  for (let i = lo; i <= hi; i += 1) bestVal = Math.max(bestVal, profile[i]);
+  const sorted = [...profile].sort((x, y) => x - y);
   const median = sorted[Math.floor(sorted.length / 2)] || 0;
-  // Nur eine klare Kante zählt, sonst bleibt es bei der (etwas erweiterten) Angabe der KI
-  if (best < 0 || bestVal < 10 || bestVal < median * 2.2) return fallback;
-  return best;
+  if (bestVal < 10 || bestVal < median * 2.2) return null; // keine klare Kante
+  const step = a <= b ? 1 : -1;
+  for (let i = a; i !== b + step; i += step) {
+    const isPeak = profile[i] >= bestVal * 0.6 && profile[i] >= (profile[i - 1] || 0) && profile[i] >= (profile[i + 1] || 0);
+    if (isPeak) return i;
+  }
+  return null;
 }
 
 export function refineQuad(img, quad) {
@@ -197,24 +205,29 @@ export function refineQuad(img, quad) {
       row[y] = s / (W * 0.7);
     }
     const ai = (1 - 1 / GROW) / 2; // wo die KI-Kante im vergrößerten Ausschnitt liegt
-    const inner = ai + 0.012; // nach innen höchstens so weit
-    const outer = ai - 0.008; // Rückfall: KI-Kante ein Stück nach außen
-    const L = edgeAt(col, 1, Math.round(inner * W), Math.round(outer * W));
-    const R = edgeAt(col, Math.round((1 - inner) * W), W - 2, Math.round((1 - outer) * W));
-    const T = edgeAt(row, 1, Math.round(inner * H), Math.round(outer * H));
-    const B = edgeAt(row, Math.round((1 - inner) * H), H - 2, Math.round((1 - outer) * H));
-    const pad = 0.004; // die Kantenlinie selbst noch mitnehmen
-    const u0 = Math.max(0, L / W - pad);
-    const u1 = Math.min(1, (R + 1) / W + pad);
-    const v0 = Math.max(0, T / H - pad);
-    const v1 = Math.min(1, (B + 1) / H + pad);
+    const inner = ai + 0.01; // nach innen höchstens so weit
+    const safe = Math.max(0, ai - SAFE / GROW); // Rückfall: großzügig nach außen
+    const L = edgeAt(col, 1, Math.round(inner * W));
+    const R = edgeAt(col, W - 2, Math.round((1 - inner) * W));
+    const T = edgeAt(row, 1, Math.round(inner * H));
+    const B = edgeAt(row, H - 2, Math.round((1 - inner) * H));
+    const pad = 0.006; // die Kantenlinie selbst noch mitnehmen
+    let u0 = L == null ? safe : Math.max(0, L / W - pad);
+    let u1 = R == null ? 1 - safe : Math.min(1, (R + 1) / W + pad);
+    let v0 = T == null ? safe : Math.max(0, T / H - pad);
+    let v1 = B == null ? 1 - safe : Math.min(1, (B + 1) / H + pad);
     const ratio = ((v1 - v0) * H) / ((u1 - u0) * W);
-    const want = (H / W); // vergrößerter Ausschnitt hat ungefähr Kartenform
-    if (ratio < want * 0.85 || ratio > want * 1.15) return quad;
+    const want = H / W; // vergrößerter Ausschnitt hat ungefähr Kartenform
+    if (ratio < want * 0.85 || ratio > want * 1.15) {
+      // Gefundene Kanten passen nicht zusammen: überall den Sicherheitsrand nehmen
+      u0 = safe; v0 = safe; u1 = 1 - safe; v1 = 1 - safe;
+    }
     const m = squareToQuad(big);
     return [mapUV(m, u0, v0), mapUV(m, u1, v0), mapUV(m, u1, v1), mapUV(m, u0, v1)];
   } catch {
-    return quad;
+    const cx = quad.reduce((t, p) => t + p.x, 0) / 4;
+    const cy = quad.reduce((t, p) => t + p.y, 0) / 4;
+    return quad.map((p) => ({ x: cx + (p.x - cx) * (1 + 2 * SAFE), y: cy + (p.y - cy) * (1 + 2 * SAFE) }));
   }
 }
 
@@ -283,6 +296,21 @@ function drawCrop(img, maxSide, crop) {
   return c;
 }
 
+// Ausschnitt auf Kartenform (63 × 88) erweitern, damit die Anzeige nichts mehr abschneidet
+function toCardShape(crop, iw, ih) {
+  if (!crop) return null;
+  let w = crop.w * iw;
+  let h = crop.h * ih;
+  const cx = (crop.x + crop.w / 2) * iw;
+  const cy = (crop.y + crop.h / 2) * ih;
+  if (h / w > 88 / 63) w = h * 63 / 88; else h = w * 88 / 63;
+  w = Math.min(w, iw);
+  h = Math.min(h, ih);
+  const x = Math.min(Math.max(0, cx - w / 2), iw - w);
+  const y = Math.min(Math.max(0, cy - h / 2), ih - h);
+  return { x: x / iw, y: y / ih, w: w / iw, h: h / ih };
+}
+
 // Liefert Bild-Text (data:-Adressen), keine Dateien: die gehen in Safari nicht verloren.
 // ai: Ergebnis der Erkennung mit den Ecken (corners) und dem Umriss (box)
 export async function cardPhotoData(blob, ai) {
@@ -296,7 +324,7 @@ export async function cardPhotoData(blob, ai) {
       full = warp(img, quad, 700, 978);
       straightened = true;
     } else {
-      full = drawCrop(img, 1000, boxToCrop(ai?.box));
+      full = drawCrop(img, 1000, toCardShape(boxToCrop(ai?.box), img.naturalWidth, img.naturalHeight));
     }
     const tw = 258;
     const th = Math.round((full.height / full.width) * tw);
