@@ -1,0 +1,17 @@
+name: Versionsnummer prüfen
+# Prüft bei jedem Hochladen, ob die Versionsnummer an allen drei Stellen gleich ist.
+# Sonst zeigt die App dauerhaft „Neue Version – Jetzt laden“, obwohl alles aktuell ist.
+on:
+  push:
+    paths: ['version.json', 'sw.js', 'js/app.js']
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          V=$(node -p "require('./version.json').version")
+          A=$(grep -oP "APP_VERSION = '\K[^']+" js/app.js)
+          S=$(grep -oP "const CACHE = 'karten-\K[^']+" sw.js)
+          echo "version.json=$V  app.js=$A  sw.js=$S"
+          [ "$V" = "$A" ] && [ "$V" = "$S" ] || { echo "::error::Versionsnummern passen nicht zusammen"; exit 1; }

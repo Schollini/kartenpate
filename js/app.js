@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.2';
+export const APP_VERSION = '2.14.4';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4442,20 +4442,43 @@ importInput.addEventListener('change', () => {
 // ---------- Updates
 
 const updateBanner = document.getElementById('update-banner');
+// Wartet (höchstens 5 Sekunden), bis eine neu gefundene Offline-Version fertig eingerichtet ist,
+// damit nach dem Neuladen nicht noch die alte Version antwortet.
+async function newWorkerReady(reg) {
+  const sw = reg?.installing || reg?.waiting;
+  if (!sw) return;
+  await new Promise((resolve) => {
+    sw.addEventListener('statechange', () => { if (sw.state === 'activated' || sw.state === 'redundant') resolve(); });
+    setTimeout(resolve, 5000);
+  });
+}
 async function checkUpdate() {
   try {
     const res = await fetch(`version.json?t=${Date.now()}`, { cache: 'no-store' });
     if (res.status === 404) { await checkMoved(); return; }
     if (!res.ok) return;
     const { version } = await res.json();
-    if (version && version !== APP_VERSION) {
-      updateBanner.innerHTML = `<span>Neue Version ${esc(version)}</span><button type="button">Jetzt laden</button>`;
-      updateBanner.hidden = false;
-      updateBanner.querySelector('button').onclick = async () => {
-        try { (await navigator.serviceWorker?.getRegistration())?.update(); } catch { /* egal */ }
-        location.replace(`${location.pathname}?update=${Date.now()}${location.hash}`);
-      };
+    if (!version || version === APP_VERSION) {
+      sessionStorage.removeItem('karten.reloadFor');
+      return;
     }
+    // Schon einmal für genau diese Version neu geladen und trotzdem nicht angekommen?
+    // Dann nicht endlos weiter anzeigen (sonst hängt der Hinweis fest).
+    if (sessionStorage.getItem('karten.reloadFor') === version) return;
+    updateBanner.innerHTML = `<span>Neue Version ${esc(version)}</span><button type="button">Jetzt laden</button>`;
+    updateBanner.hidden = false;
+    const btn = updateBanner.querySelector('button');
+    btn.onclick = async () => {
+      btn.disabled = true;
+      btn.textContent = 'Lädt …';
+      sessionStorage.setItem('karten.reloadFor', version);
+      try {
+        const reg = await navigator.serviceWorker?.getRegistration();
+        await reg?.update();
+        await newWorkerReady(reg);
+      } catch { /* egal, die Seite holt sich die Dateien trotzdem frisch */ }
+      location.replace(`${location.pathname}?update=${Date.now()}${location.hash}`);
+    };
   } catch { /* offline */ }
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
