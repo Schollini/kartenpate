@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.5';
+export const APP_VERSION = '2.14.6';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -540,6 +540,9 @@ function render() {
   routeKey = key;
   document.body.classList.toggle('no-tabbar', page === 'scan' || page === 'sealed-scan');
   renderTabbar(page);
+  // Scan-Ansicht anders verlassen (z. B. Zurück-Wischen): Der Scan läuft im Hintergrund weiter
+  if (page !== 'scan' && scan?.viewed) { scan.viewed = false; sendScanToBackground(scan); }
+  updateJobsPill();
   let html;
   if (page === 'sammlung') html = viewCollection();
   else if (page === 'karte') html = viewCard(arg);
@@ -835,49 +838,132 @@ function startScan(file) {
     openKeySheet(() => startScan(file));
     return;
   }
-  if (scan?.photoUrl) URL.revokeObjectURL(scan.photoUrl);
-  const token = Symbol('scan');
-  scan = { token, file, status: 'reading', photoUrl: URL.createObjectURL(file), ai: null, candidates: [], savedId: null };
+  // Läuft der vorige Scan noch (oder wartet er auf Hilfe), arbeitet er im Hintergrund weiter
+  if (scan) sendScanToBackground(scan);
+  scan = { file, status: 'reading', photoUrl: URL.createObjectURL(file), ai: null, candidates: [], savedId: null };
   if (location.hash !== '#/scan') location.hash = '#/scan';
   else render();
-  runScan(token);
+  runScan(scan);
 }
 
-const alive = (token) => scan && scan.token === token;
-
-async function runScan(token) {
-  try {
-    if (!scan.aiBlob) scan.aiBlob = await Img.prepareForAi(scan.file);
-    if (!alive(token)) return;
-    if (!scan.ai) {
-      const { cards: found } = await AI.identifyCards(scan.aiBlob);
-      if (!alive(token)) return;
-      if (!found.length) { scan.ai = { isCard: false, problem: '' }; scan.status = 'notcard'; render(); return; }
-      // Mehrere Karten auf dem Foto: jede ausschneiden und im Stapel einzeln erkennen
-      if (found.length > 1) {
-        const { file } = scan;
-        if (scan.photoUrl) URL.revokeObjectURL(scan.photoUrl);
-        scan = null;
-        await addCutCards(file, found);
-        toast(`${found.length} Karten auf dem Foto gefunden. Sie werden jetzt einzeln erkannt.`);
-        return;
-      }
-      [scan.ai] = found;
-    }
-    scan.status = 'matching';
-    render();
-    const { best, candidates } = await matchAi(scan.ai);
-    if (!alive(token)) return;
-    scan.candidates = candidates;
-    if (best) await saveScan(best);
-    else scan.status = candidates.length ? 'choose' : 'nomatch';
-  } catch (ex) {
-    if (!alive(token)) return;
-    console.error(ex);
-    scan.status = 'error';
-    scan.error = ex.message || 'Unbekannter Fehler';
+// ---------- Scannen im Hintergrund (wie der Link-Import in Culina)
+// Das X oder „Im Hintergrund weitermachen“ schließt nur die Ansicht. Der Scan läuft weiter, unten zeigt
+// eine kleine Leiste den Stand, und ist die Karte fertig, kommt ein Hinweis mit „Ansehen“.
+const bgScans = []; // Scans, die gerade nicht angezeigt werden: noch in Arbeit oder warten auf Hilfe
+const scanBusy = (s) => s?.status === 'reading' || s?.status === 'matching';
+const scanNeedsHelp = (s) => ['choose', 'nomatch', 'notcard', 'error'].includes(s?.status);
+const viewingScan = (s) => !!s && scan === s && parseRoute().page === 'scan';
+const alive = (s) => !!s && !s.cancelled;
+function dropScan(s) {
+  if (!s) return;
+  s.cancelled = true;
+  const i = bgScans.indexOf(s);
+  if (i >= 0) bgScans.splice(i, 1);
+  if (s.photoUrl) URL.revokeObjectURL(s.photoUrl);
+  if (scan === s) scan = null;
+  updateJobsPill();
+}
+function sendScanToBackground(s) {
+  if (!s) return;
+  if (scan === s) scan = null;
+  if (scanBusy(s) || scanNeedsHelp(s)) { if (!bgScans.includes(s)) bgScans.push(s); } else dropScan(s);
+  updateJobsPill();
+}
+function openBgScan(s) {
+  if (!s || s.cancelled) return;
+  if (scan && scan !== s) sendScanToBackground(scan);
+  const i = bgScans.indexOf(s);
+  if (i >= 0) bgScans.splice(i, 1);
+  s.viewed = false;
+  scan = s;
+  if (location.hash !== '#/scan') location.hash = '#/scan';
+  else render();
+}
+// Fertig, während man woanders in der App war: Bescheid geben
+function notifyBgScan(s) {
+  if (s.status === 'done') {
+    const i = bgScans.indexOf(s);
+    if (i >= 0) bgScans.splice(i, 1);
+    const c = byId(s.savedId);
+    const price = c?.price?.value ? ` · ${fmtPrice(c.price.value, c.price.currency)}` : '';
+    toast(`${c?.name || 'Karte'} ${s.merged ? 'als weiteres Exemplar gezählt' : 'gespeichert'}${price}`, { label: 'Ansehen', run: () => openBgScan(s) }, 7000);
+  } else if (scanNeedsHelp(s)) {
+    toast(s.status === 'error' ? 'Eine Karte konnte nicht erkannt werden' : 'Eine Karte braucht deine Hilfe', { label: 'Öffnen', run: () => openBgScan(s) }, 7000);
   }
-  if (alive(token) && parseRoute().page === 'scan') render();
+  updateJobsPill();
+}
+
+// Kleine Leiste über der Menüleiste: was im Hintergrund läuft oder Hilfe braucht
+const jobsPill = document.createElement('button');
+jobsPill.type = 'button';
+jobsPill.className = 'jobs-pill';
+jobsPill.hidden = true;
+document.body.appendChild(jobsPill);
+let jobsPillRun = null;
+jobsPill.addEventListener('click', () => jobsPillRun?.());
+function updateJobsPill() {
+  const page = parseRoute().page;
+  const busy = bgScans.filter(scanBusy);
+  const help = bgScans.filter(scanNeedsHelp);
+  const showBatch = !!batch && page !== 'stapel';
+  const bOpen = showBatch ? batch.items.filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length : 0;
+  const bHelp = showBatch ? batch.items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length : 0;
+  const n = busy.length + bOpen;
+  let text = '';
+  let spin = false;
+  if (n) {
+    text = n === 1 ? 'Karte wird erkannt …' : `${n} Karten werden erkannt …`;
+    spin = true;
+    jobsPillRun = busy.length && !bOpen ? () => openBgScan(busy[0]) : bOpen && !busy.length ? () => { location.hash = '#/stapel'; } : () => openBgScan(busy[0]);
+  } else if (help.length) {
+    text = help.length === 1 ? 'Eine Karte braucht deine Hilfe' : `${help.length} Karten brauchen deine Hilfe`;
+    jobsPillRun = () => openBgScan(help[0]);
+  } else if (bHelp) {
+    text = bHelp === 1 ? 'Stapel: 1 Karte bitte prüfen' : `Stapel: ${bHelp} Karten bitte prüfen`;
+    jobsPillRun = () => { location.hash = '#/stapel'; };
+  }
+  const hide = !text || page === 'scan' || page === 'sealed-scan';
+  jobsPill.hidden = hide;
+  if (!hide) jobsPill.innerHTML = `${spin ? '<span class="jobs-spin" aria-hidden="true"></span>' : icon.info}<span>${esc(text)}</span>`;
+}
+
+async function runScan(s) {
+  try {
+    if (!s.aiBlob) s.aiBlob = await Img.prepareForAi(s.file);
+    if (!alive(s)) return;
+    if (!s.ai) {
+      const { cards: found } = await AI.identifyCards(s.aiBlob);
+      if (!alive(s)) return;
+      if (!found.length) { s.ai = { isCard: false, problem: '' }; s.status = 'notcard'; }
+      // Mehrere Karten auf dem Foto: jede ausschneiden und im Stapel einzeln erkennen
+      else if (found.length > 1) {
+        const { file } = s;
+        const show = viewingScan(s);
+        dropScan(s);
+        await addCutCards(file, found, { navigate: show });
+        if (show) toast(`${found.length} Karten auf dem Foto gefunden. Sie werden jetzt einzeln erkannt.`);
+        else toast(`${found.length} Karten auf dem Foto gefunden. Sie werden im Stapel erkannt.`, { label: 'Stapel öffnen', run: () => { location.hash = '#/stapel'; } }, 7000);
+        return;
+      } else [s.ai] = found;
+    }
+    if (s.status !== 'notcard') {
+      s.status = 'matching';
+      if (viewingScan(s)) render(); else updateJobsPill();
+      const { best, candidates } = await matchAi(s.ai);
+      if (!alive(s)) return;
+      s.candidates = candidates;
+      if (best) await saveScan(best, s);
+      else s.status = candidates.length ? 'choose' : 'nomatch';
+    }
+  } catch (ex) {
+    if (!alive(s)) return;
+    console.error(ex);
+    s.status = 'error';
+    s.error = ex.message || 'Unbekannter Fehler';
+  }
+  if (!alive(s)) return;
+  if (viewingScan(s)) render();
+  else notifyBgScan(s);
 }
 
 // Gelesene Karte in der passenden Datenbank suchen. Liefert { best, candidates, sure }:
@@ -903,10 +989,10 @@ function assignDetail(card, d, finish) {
 }
 
 // Erkannte (oder ausgewählte) Karte speichern. Beim Korrigieren wird dieselbe Karte überschrieben.
-async function saveScan(detail) {
-  const card = await storeScanResult(scan.ai, detail, scan.savedId);
-  scan.savedId = card.id;
-  scan.status = 'done';
+async function saveScan(detail, s = scan) {
+  const card = await storeScanResult(s.ai, detail, s.savedId);
+  s.savedId = card.id;
+  s.status = 'done';
 }
 
 // Gemeinsam für einzelnes Scannen und Stapel: aus KI-Ergebnis und Datenbank-Treffer eine Karte machen
@@ -944,6 +1030,7 @@ function viewScan() {
   if (!scan) { location.replace('#/'); return null; }
   document.title = 'Scannen · Cultor TCG';
   const s = scan;
+  s.viewed = true;
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="scan-close" aria-label="Schließen">${icon.close}</button></div>`;
   const read = s.ai ? [s.ai.name, s.ai.cardCode || [s.ai.number, s.ai.total].filter(Boolean).join('/')].filter(Boolean).join(' · ') : '';
 
@@ -958,7 +1045,8 @@ function viewScan() {
       <ol class="steps">
         <li class="${reading ? 'active' : 'done'}"><span class="dot">${reading ? '' : icon.check}</span>Name und Nummer lesen</li>
         <li class="${reading ? '' : 'active'}"><span class="dot"></span>Karte und Preis finden</li>
-      </ol>`;
+      </ol>
+      <div class="btn-col"><button class="btn outline block" type="button" data-act="scan-bg">Im Hintergrund weitermachen</button></div>`;
   }
 
   if (s.status === 'done') {
@@ -2030,17 +2118,18 @@ async function splitBatchItem(b, it, found) {
 }
 
 // Vom Einzel-Scan: ein Foto mit mehreren Karten in den Stapel übernehmen
-async function addCutCards(file, found) {
+async function addCutCards(file, found, { navigate = true } = {}) {
   if (!batch) batch = { items: [], running: false };
   const it = batchItem(file, { status: 'reading' });
   batch.items.push(it);
   await splitBatchItem(batch, it, found);
-  if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
+  if (!navigate) updateJobsPill();
+  else if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
   else render();
   runBatch();
 }
 const batchAlive = (b) => batch === b;
-function renderBatch() { if (parseRoute().page === 'stapel') render(); }
+function renderBatch() { if (parseRoute().page === 'stapel') render(); else updateJobsPill(); }
 
 // Bis zu drei Karten gleichzeitig: Während eine Karte auf die KI wartet, sucht die nächste schon
 // in der Kartendatenbank. Jede Karte wird genauso geprüft wie vorher, nur nicht mehr streng nacheinander.
@@ -3793,17 +3882,23 @@ app.addEventListener('click', async (e) => {
     case 'search-new': openSearchSheet({ onPick: addWithoutPhoto }); break;
 
     case 'scan-close':
-      if (scan?.photoUrl) URL.revokeObjectURL(scan.photoUrl);
-      scan = null;
+    case 'scan-bg':
+      // Läuft die Erkennung noch, schließt das X nur die Ansicht: Es geht im Hintergrund weiter
+      if (scanBusy(scan)) {
+        sendScanToBackground(scan);
+        toast('Läuft im Hintergrund weiter. Du bekommst Bescheid, wenn die Karte fertig ist.');
+      } else dropScan(scan);
       location.hash = '#/';
       break;
-    case 'scan-retry':
+    case 'scan-retry': {
       if (!scan) break;
-      scan.status = scan.ai ? 'matching' : 'reading';
-      scan.token = Symbol('scan');
+      const old = scan;
+      old.cancelled = true;
+      scan = { ...old, cancelled: false, status: old.ai ? 'matching' : 'reading', error: '' };
       render();
-      runScan(scan.token);
+      runScan(scan);
       break;
+    }
     case 'scan-pick': {
       if (!scan) break;
       el.disabled = true;

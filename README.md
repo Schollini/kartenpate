@@ -2,6 +2,16 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.14.6: Scannen im Hintergrund
+
+Wunsch: Beim Scannen nicht im Fenster warten müssen (wie beim Link-Import in Cultor Culina).
+
+- **„Im Hintergrund weitermachen“** während die Karte erkannt wird. Auch das X (oder Zurück-Wischen) bricht den Scan nicht mehr ab, sondern schließt nur die Ansicht.
+- **Kleine Leiste über der Menüleiste:** „Karte wird erkannt …“ bzw. „3 Karten werden erkannt …“; antippen öffnet den Scan wieder. Auch ein Stapel, der im Hintergrund läuft, erscheint dort.
+- **Hinweis, wenn fertig:** „Glurak gespeichert · 3,20 €“ mit „Ansehen“. Braucht eine Karte Hilfe (Auswahl, nicht gefunden, Fehler), sagt es der Hinweis und die Leiste bleibt, bis man sie öffnet.
+- Mehrere Scans hintereinander laufen gleichzeitig. Ein Foto mit mehreren Karten geht im Hintergrund in den Stapel („Stapel öffnen“).
+- Die App muss dafür offen bleiben (das iPhone hält Web-Apps im Hintergrund an).
+
 ## Neu in 2.14.5: Mehrere Karten schneller erkennen
 
 Rückmeldung: Eine ganze Sammelmappen-Seite mit 9 Karten zu scannen dauerte sehr lange, vor allem der Schritt danach, in dem jede Karte einzeln gesucht wird.
