@@ -17,7 +17,7 @@ import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 
-export const APP_VERSION = '2.12.4';
+export const APP_VERSION = '2.12.5';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -3690,7 +3690,7 @@ async function importData(file) {
     const { added, skipped } = await Backup.importBackup(file);
     await loadCards();
     await loadOwnPhotos();
-    if (FriendsNet.hasFriends()) FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
+    if (FriendsNet.needsConnection()) FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
     render();
     toast(`${plural(added, 'Karte', 'Karten')} geladen${skipped ? `, ${skipped} schon vorhanden` : ''}.`);
   } catch (ex) {
@@ -4427,7 +4427,7 @@ async function start() {
   }
   render();
   hideSplash();
-  if (FriendsNet.hasFriends()) {
+  if (FriendsNet.needsConnection()) {
     FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
   }
   // Beim ersten Öffnen: Einführung, zum Schluss der Gemini-Schlüssel

@@ -329,7 +329,7 @@ export function viewFriends(ctx) {
         if (snap.collection?.length) tags.push(`${snap.collection.length} Karten`);
         if (snap.wishes?.length) tags.push(`${snap.wishes.length} gesucht`);
       } else {
-        tags.push('Lädt …');
+        tags.push('Wartet, bis dein Freund die App öffnet');
       }
       if (f.alias && origName && f.alias !== origName) tags.unshift(`(${origName})`);
       return `<a class="fr-row" href="#/freund/${encodeURIComponent(f.id)}">
@@ -397,7 +397,7 @@ export function viewFriendDetail(id, ctx) {
       ? 'Die Verbindung ist gerade unterbrochen (z. B. nach einem Gerätewechsel).'
       : 'Anfrage verschickt. Sobald dein Freund die App öffnet, erscheint sein Stand hier.'}</p></div>`;
   } else if (!snap) {
-    body = '<div class="empty"><p>Der verschlüsselte Stand wird noch geladen …</p></div>';
+    body = `<div class="empty"><p>Ihr seid verbunden. Sobald ${esc(displayName)} Cultor TCG das nächste Mal öffnet, erscheint hier, was ${esc(displayName)} mit dir teilt.</p></div>`;
   } else if (snap.sharing === false) {
     body = `<div class="empty"><p>${esc(displayName)} hat das Teilen gerade pausiert.</p></div>`;
   } else {

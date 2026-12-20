@@ -201,11 +201,11 @@ function normFriendRec(f, privacyBase) {
 
 function loadState() {
   if (typeof localStorage === 'undefined') {
-    return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {} };
+    return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {}, invitedUntil: 0 };
   }
   try {
     const raw = JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}');
-    if (!isPlainObj(raw)) return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {} };
+    if (!isPlainObj(raw)) return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {}, invitedUntil: 0 };
     const priv = normalizePrivacy(raw.privacy);
     const friends = Array.isArray(raw.friends)
       ? raw.friends.filter((f) => isPlainObj(f) && typeof f.id === 'string' && typeof f.uid === 'string' && typeof f.pub === 'string')
@@ -223,9 +223,11 @@ function loadState() {
       friends,
       privacy: priv,
       snaps,
+      // Offene eigene Einladung: bis dahin verbindet sich die App beim Start, damit Antworten ankommen
+      invitedUntil: Number.isFinite(raw.invitedUntil) && raw.invitedUntil > Date.now() ? raw.invitedUntil : 0,
     };
   } catch {
-    return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {} };
+    return { identity: null, friends: [], privacy: defaultPrivacy(), snaps: {}, invitedUntil: 0 };
   }
 }
 
@@ -272,6 +274,8 @@ export function updateFriendMeta(id, patch = {}) {
 }
 
 export const hasFriends = () => state.friends.length > 0;
+// Verbindung nötig: Freunde vorhanden oder eine eigene Einladung ist noch offen
+export const needsConnection = () => hasFriends() || (state.invitedUntil || 0) > Date.now();
 export function getFriends() {
   return [...state.friends]
     .sort((a, b) => (a.status === b.status ? (a.alias || a.name || '').localeCompare(b.alias || b.name || '', 'de') : a.status === 'ok' ? -1 : 1))
@@ -419,9 +423,12 @@ function listenFriend(rec) {
           if (clean.profile.name && clean.profile.name !== f.name) f.name = clean.profile.name;
         }
       }
-      if (f.status !== 'ok') { f.status = 'ok'; f.lost = false; }
+      const becameOk = f.status !== 'ok';
+      if (becameOk) { f.status = 'ok'; f.lost = false; }
       saveState();
       emit({ snap: f.id });
+      // Gerade bestätigt: eigenen Stand sofort schicken, nicht erst beim nächsten Start
+      if (becameOk && latestBuildSnapFn && status === 'online') publishAll(latestBuildSnapFn).catch(() => {});
     } catch (ex) {
       console.warn('Freundesstand nicht lesbar', ex);
     }
@@ -617,6 +624,8 @@ export async function createInvite(profileName = '', buildSnapFn = null) {
     data: Bytes(await C.sealJson(await C.codeKey(code), payload)),
     expires: F.Timestamp.fromMillis(Date.now() + INVITE_DAYS * 86400000),
   });
+  state.invitedUntil = Date.now() + INVITE_DAYS * 86400000;
+  saveState();
   return { code, days: INVITE_DAYS, name: payload.name };
 }
 
@@ -629,6 +638,8 @@ export async function revokeInvites() {
     await F.deleteDoc(d.ref);
     n += 1;
   }
+  state.invitedUntil = 0;
+  saveState();
   return n;
 }
 
@@ -714,6 +725,7 @@ export async function deleteAll() {
   lastFor.clear();
   state.friends = [];
   state.snaps = {};
+  state.invitedUntil = 0;
   saveState();
   emit();
 }
