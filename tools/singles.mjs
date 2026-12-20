@@ -6,6 +6,7 @@
 // - data/singles-onepiece.json        (nach Kartennummer OP01-001 … sowie Name z. B. DON!!)
 // - data/ygo/meta.json + 0.json…z.json (nach Anfangsbuchstaben geteilt, je Karte & Set-Ausgabe)
 import { mkdir, writeFile } from 'node:fs/promises';
+import { pathToFileURL } from 'node:url';
 
 const UA = { 'User-Agent': 'CultorTCG/1.0 (+https://schollini.github.io/kartenpate/)' };
 const CM = 'https://downloads.s3.cardmarket.com/productCatalog';
@@ -27,9 +28,9 @@ export function normOpCode(v) {
   return /^[A-Z]{1,4}\d{0,2}-\d{2,4}$/.test(t) ? t : '';
 }
 
-const round = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0);
+export const round = (v) => (Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : 0);
 
-async function getJson(url, tries = 3) {
+export async function getJson(url, tries = 3) {
   for (let k = 1; ; k += 1) {
     try {
       const res = await fetch(url, { headers: UA });
@@ -77,7 +78,7 @@ function cleanExp(names) {
   return nonEn ? `${base} (JP/Asia)` : base;
 }
 
-function buildExps(nonsinglesProducts) {
+export function buildExps(nonsinglesProducts) {
   const raw = new Map();
   for (const p of nonsinglesProducts || []) {
     if (!p?.idExpansion || !p?.name) continue;
@@ -185,4 +186,7 @@ async function main() {
   await buildYugioh();
 }
 
-main().catch((ex) => { console.error(ex); process.exit(1); });
+// Nur ausführen, wenn direkt gestartet (tools/deals.mjs nutzt die Hilfsfunktionen)
+if (import.meta.url === pathToFileURL(process.argv[1] || '').href) {
+  main().catch((ex) => { console.error(ex); process.exit(1); });
+}

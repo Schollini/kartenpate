@@ -20,6 +20,19 @@ jobs:
         with:
           node-version: 22
       - run: node tools/sealed.mjs
+      # Schnäppchen-Alarm: braucht den „ab“-Preis von gestern (GitHub-Cache), läuft vor singles.mjs
+      - uses: actions/cache/restore@v4
+        with:
+          path: .deals-state
+          key: deals-state-${{ github.run_id }}
+          restore-keys: deals-state-
+      - run: node tools/deals.mjs
+        continue-on-error: true
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('.deals-state/lows.json') != ''
+        with:
+          path: .deals-state
+          key: deals-state-${{ github.run_id }}
       - run: node tools/singles.mjs
       - name: Speichern, wenn sich etwas geändert hat
         run: |

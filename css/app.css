@@ -1591,3 +1591,17 @@ button.emblem-pin:active { transform: scale(.93); }
 .cm-ed-info b { font-size: 14px; line-height: 1.25; overflow-wrap: anywhere; }
 .cm-ed-info span { font-size: 12.5px; color: var(--ink-2); }
 .cm-ed-price { font-weight: 700; font-size: 15px; font-variant-numeric: tabular-nums; flex: none; }
+
+/* Schnäppchen-Alarm (2.14.0) */
+.deal-list { display: grid; gap: 8px; }
+.deal { display: flex; gap: 12px; align-items: center; padding: 12px; border-radius: 16px; background: var(--surface); border: 1px solid var(--line); color: inherit; text-decoration: none; min-width: 0; }
+.deal > svg { width: 18px; height: 18px; color: var(--ink-2); flex: none; }
+.deal-info { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.deal-top { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.deal-top b { font-size: 15px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deal-pct { margin-left: auto; flex: none; font-size: 13px; font-weight: 700; color: var(--up); background: color-mix(in srgb, var(--up) 14%, transparent); padding: 2px 8px; border-radius: 99px; }
+.deal-info small { font-size: 12.5px; color: var(--ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.deal-price { font-size: 14px; }
+.deal-price b { color: var(--up); font-size: 15.5px; }
+.deal-price s { color: var(--ink-2); }
+.deals-note { margin-top: 16px; line-height: 1.45; }

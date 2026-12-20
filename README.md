@@ -2,6 +2,14 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.14.0: Schnäppchen-Alarm
+
+- **Auffällige Angebote über alle Karten** (nicht nur die Wunschliste): Auf der Startseite steht „Schnäppchen heute“ mit den drei größten Ersparnissen, unter „Alle“ die ganze Liste. Ein Tipp öffnet die Karte direkt auf Cardmarket.
+- **Was als Schnäppchen zählt:** Das günstigste Angebot („ab“) ist **seit gestern** deutlich gefallen und liegt weit unter dem üblichen Preis (Mittel aus Trend, 7- und 30-Tage-Schnitt), und dieser übliche Preis ist stabil. Karten, die seit Wochen billig drinstehen (meist beschädigt oder andere Sprache), fallen so heraus. Am 18.12. blieben bei „Normal“ 7 von rund 100.000 Karten (One Piece und Yu-Gi-Oh!).
+- **Einstellungen** (Startseite → Schnäppchen, oder Einstellungen → Schnäppchen-Alarm): an/aus, Spiele, Mindestwert (5, 15, 50, 100 €), Strenge (Locker ab 25 %, Normal ab 35 %, Nur Krasses ab 50 % unter üblich), **Mindestzustand** und **Sprache**.
+- **Zustand und Sprache:** Die kostenlose Preisliste von Cardmarket kennt keinen Zustand. Deshalb öffnet der Link Cardmarket schon gefiltert (`minCondition`, `language`), dort sieht man, ob das Angebot in der gewünschten Qualität da ist.
+- **Woher die Daten kommen:** `tools/deals.mjs` läuft im täglichen Ablauf (`.github/workflows/sealed.yml`) vor `tools/singles.mjs`, lädt die Preislisten aller drei Spiele und vergleicht mit dem „ab“-Preis vom Vortag (über den GitHub-Cache `.deals-state`, beim ersten Lauf für One Piece und Yu-Gi-Oh! aus den alten `data/singles-*`-Dateien; Pokémon hat dann ab dem zweiten Tag Treffer). Ergebnis: `data/deals.json` (lockerste Stufe, ab 5 €, höchstens 400 Einträge). Kosten: keine. Schlägt der Schritt fehl, laufen die übrigen Preise trotzdem weiter.
+
 ## Neu in 2.6.3: Zur Seite wischen entfernt
 
 - In der **Sammlung** (Karten und Sealed) eine Kachel nach links oder rechts wischen: Sie wird rot mit „Entfernen“ und fliegt beim Loslassen heraus. Bei mehreren Exemplaren nimmt der Wisch **eins weg** („−1“, z. B. ×2 → ×1), sonst die ganze Karte. Immer mit **„Rückgängig“** im Hinweis unten.

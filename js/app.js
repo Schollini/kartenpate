@@ -16,8 +16,9 @@ import * as Trade from './trade.js';
 import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
+import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.13.0';
+export const APP_VERSION = '2.14.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -524,7 +525,7 @@ function scheduleFriendsPublish() {
 
 function renderTabbar(page) {
   const tabs = [
-    { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' },
+    { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' || page === 'schnaeppchen' },
     { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
     { href: '#/freunde', label: 'Freunde', ic: icon.users, on: ['freunde', 'freund', 'tausch'].includes(page) },
     { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine', 'verkaeufe', 'abzeichen'].includes(page) },
@@ -552,6 +553,7 @@ function render() {
   }
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
+  else if (page === 'schnaeppchen') html = viewDeals();
   else if (page === 'set') html = viewSet(arg);
   else if (page === 'album') html = viewAlbum(arg);
   else if (page === 'vitrine') html = viewShowcaseEdit(arg);
@@ -638,6 +640,7 @@ function viewStart() {
     ${AI.hasKey() ? '' : `<div class="notice">${icon.key}<div><p>Zum Erkennen brauchst du einen kostenlosen Gemini-Schlüssel, so wie bei Cultor Flora.</p>
       <button class="link-btn" type="button" data-act="key">Jetzt einrichten</button></div></div>`}
     ${wishHitsNotice()}
+    ${dealsSection()}
     ${backupNotice()}
 
     ${games.map((g) => {
@@ -702,6 +705,65 @@ function moversStrip() {
   };
   return `<section class="start-sec"><h2 class="sec-head"><span>Zuletzt bewegt</span><a href="#/sammlung" data-act="open-collection" data-view="kurse">Kurse</a></h2>
     <div class="mv-row">${[top, low].filter(Boolean).map(item).join('')}</div></section>`;
+}
+
+// ---------- Schnäppchen-Alarm (auffällige Angebote über alle Karten, js/deals.js)
+
+let dealsRequested = false;
+function ensureDeals() {
+  if (dealsRequested || Deals.loaded()) return;
+  dealsRequested = true;
+  Deals.load().then((d) => { if (d && ['', 'schnaeppchen'].includes(parseRoute().page)) render(); });
+}
+const pctOff = (d) => `−${Math.round(d.off * 100)} %`;
+function dealRow(d, p) {
+  return `<a class="deal" href="${esc(Deals.cardmarketUrl(d, p))}" target="_blank" rel="noopener">
+    ${gameBadge(d.game)}
+    <span class="deal-info"><span class="deal-top"><b>${esc(d.name)}</b><span class="deal-pct">${esc(pctOff(d))}</span></span>
+      <small>${esc([d.exp, Games.gameName(d.game)].filter(Boolean).join(' · '))}</small>
+      <span class="deal-price">ab <b>${esc(fmtMoney(d.low))}</b> · üblich <s>${esc(fmtMoney(d.usual))}</s></span>
+      <small>Gestern noch ab ${esc(fmtMoney(d.before))}</small></span>
+    ${icon.external}</a>`;
+}
+function dealsSection() {
+  const p = Deals.getPrefs();
+  if (!p.on) return '';
+  ensureDeals();
+  const list = Deals.matches(p);
+  if (!list.length) return '';
+  return `<section class="start-sec deals-sec"><h2 class="sec-head"><span>Schnäppchen heute</span><small>· ${list.length} auffällig</small>
+      <a href="#/schnaeppchen">Alle</a></h2>
+    <div class="deal-list">${list.slice(0, 3).map((d) => dealRow(d, p)).join('')}</div></section>`;
+}
+function viewDeals() {
+  document.title = 'Schnäppchen · Cultor TCG';
+  ensureDeals();
+  const p = Deals.getPrefs();
+  const data = Deals.loaded();
+  const list = p.on ? Deals.matches(p) : [];
+  const gamesTxt = p.games.length === Games.GAMES.length ? 'Alle' : p.games.length ? p.games.map((g) => Games.gameName(g)).join(', ') : 'Keins';
+  const when = data?.updated ? fmtDate(data.updated) : '';
+  let body;
+  if (!p.on) body = '<p class="muted">Der Schnäppchen-Alarm ist aus.</p>';
+  else if (!data) body = '<p class="muted">Schnäppchen werden geladen …</p>';
+  else if (!list.length) body = `<p class="muted">Heute ist nichts auffällig${p.level === 'strict' || p.min >= 50 ? '. Mit lockereren Einstellungen findest du mehr' : ''}.</p>`;
+  else body = `<div class="deal-list">${list.slice(0, 60).map((d) => dealRow(d, p)).join('')}</div>`;
+  return `
+    <div class="top-bar"><button class="glass-btn" type="button" data-act="back-home" aria-label="Zurück">${icon.back}</button></div>
+    <header class="page-hero"><div><h1 class="display">Schnäppchen</h1>
+      <p class="muted">Auffällige Angebote über alle Karten auf Cardmarket${when ? `, Stand ${esc(when)}` : ''}.</p></div></header>
+    <div class="set-list">
+      <button class="set-row" type="button" data-act="deals-toggle" aria-pressed="${p.on}"><span class="k">${icon.tag}Schnäppchen-Alarm</span><span class="v">${p.on ? 'An' : 'Aus'}</span></button>
+      ${p.on ? `<button class="set-row" type="button" data-act="deals-games"><span class="k">${icon.cards}Spiele</span><span class="v">${esc(gamesTxt)}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="deals-min"><span class="k">${icon.star}Karten ab Wert</span><span class="v">${p.min} €${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="deals-level"><span class="k">${icon.filter}Wie streng</span><span class="v">${esc(Deals.levelName(p.level))}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="deals-cond"><span class="k">${icon.sparkle}Mindestzustand</span><span class="v">${esc(Deals.condName(p.cond))}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="deals-lang"><span class="k">${icon.globe}Sprache</span><span class="v">${esc(Deals.langName(p.lang))}${icon.chevron}</span></button>` : ''}
+    </div>
+    ${p.on && list.length ? `<h2 class="sub-title">${plural(list.length, 'Treffer', 'Treffer')}</h2>` : ''}
+    ${body}
+    <p class="muted small deals-note">So entsteht die Liste: Einmal am Tag prüft die App alle Karten auf Cardmarket. Gezeigt wird nur, was seit gestern plötzlich deutlich günstiger angeboten wird als üblich.
+      „ab“ ist das günstigste Angebot, egal in welchem Zustand oder welcher Sprache. Ein Tipp öffnet Cardmarket schon gefiltert auf deinen Mindestzustand und deine Sprache: Dort siehst du, ob das Schnäppchen für dich wirklich da ist.</p>`;
 }
 
 // Wünsche unter dem Zielpreis
@@ -3503,6 +3565,7 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
       <a class="set-row" href="#/verkaeufe"><span class="k">${icon.tag}Verkäufe &amp; Gewinn</span><span class="v">${sSum.count ? `${plural(sSum.count, 'Verkauf', 'Verkäufe')} · ${esc(signMoney(sSum.totalProfit, 'EUR'))}` : 'Noch keine'}${icon.chevron}</span></a>
+      <a class="set-row" href="#/schnaeppchen"><span class="k">${icon.tag}Schnäppchen-Alarm</span><span class="v">${Deals.getPrefs().on ? `An · ${esc(Deals.levelName(Deals.getPrefs().level))}` : 'Aus'}${icon.chevron}</span></a>
       <a class="set-row" href="#/abzeichen"><span class="k">${icon.star}Abzeichen</span><span class="v">${bUnlocked} von ${bEval.length}${icon.chevron}</span></a>
       <a class="set-row" href="#/freunde"><span class="k">${icon.users}Freunde &amp; Privatsphäre</span><span class="v">${FriendsNet.hasFriends() ? `${FriendsNet.getFriends().length} verbunden` : 'Einrichten'}${icon.chevron}</span></a>
       <button class="set-row" type="button" data-act="welcome"><span class="k">${icon.info}Einführung ansehen</span><span class="v">${icon.chevron}</span></button>
@@ -4147,6 +4210,26 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'welcome': showWelcome({ onDone: () => render() }); break;
+    case 'back-home': goBack('#/'); break;
+    case 'deals-toggle': Deals.setPrefs({ on: !Deals.getPrefs().on }); render(); break;
+    case 'deals-min':
+      openChoiceSheet('Karten ab Wert', Deals.MINS.map((m) => [String(m), `ab ${m} €`]), String(Deals.getPrefs().min), (v) => { Deals.setPrefs({ min: Number(v) }); render(); }, 'Nur Karten, die üblicherweise mindestens so viel wert sind.');
+      break;
+    case 'deals-level':
+      openChoiceSheet('Wie streng', Deals.LEVELS.map(([k, n, d]) => [k, `${n}: ${d}`]), Deals.getPrefs().level, (v) => { Deals.setPrefs({ level: v }); render(); });
+      break;
+    case 'deals-cond':
+      openChoiceSheet('Mindestzustand', Deals.CONDS.map(([k, n]) => [k, k ? `${n} oder besser` : n]), Deals.getPrefs().cond, (v) => { Deals.setPrefs({ cond: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in diesem Zustand oder besser.');
+      break;
+    case 'deals-lang':
+      openChoiceSheet('Sprache', Deals.LANGS, Deals.getPrefs().lang, (v) => { Deals.setPrefs({ lang: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in dieser Sprache.');
+      break;
+    case 'deals-games': {
+      const cur = Deals.getPrefs().games;
+      const opts = [['all', 'Alle Spiele'], ...Games.GAMES.map((g) => [g.id, `Nur ${g.name}`])];
+      openChoiceSheet('Spiele', opts, cur.length === Games.GAMES.length ? 'all' : cur.length === 1 ? cur[0] : '', (v) => { Deals.setPrefs({ games: v === 'all' ? Games.GAMES.map((g) => g.id) : [v] }); render(); });
+      break;
+    }
     case 'theme':
       openChoiceSheet('Darstellung', [['', 'Wie das Gerät'], ['light', 'Hell'], ['dark', 'Dunkel']], prefs.theme, (v) => { prefs.theme = v; });
       break;
