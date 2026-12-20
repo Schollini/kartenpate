@@ -170,8 +170,9 @@ const isExhausted = (model) => (exhaustedMap()[model] || 0) > Date.now();
 // Neuer Schlüssel: alte Merker gelten nicht mehr
 export function clearExhausted() { store.set(EXHAUSTED_STORE, ''); }
 // 0, wenn ein passendes Modell frei ist; sonst der Zeitpunkt (ms), ab dem das erste wieder frei ist
-export function freeAt({ strong = false } = {}) {
-  const ids = MODELS.map((m) => m.id).filter((id) => !(strong && isLite(id)));
+// (Auch im Stapel zählt Flash-Lite mit: Es springt ein, wenn die anderen für heute aufgebraucht sind.)
+export function freeAt() {
+  const ids = MODELS.map((m) => m.id);
   const m = exhaustedMap();
   const times = ids.map((id) => ((m[id] || 0) > Date.now() ? m[id] : 0));
   return times.some((t) => !t) ? 0 : Math.min(...times);
@@ -185,7 +186,11 @@ const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.statu
 const isLite = (id) => /lite/i.test(id);
 async function withFallback(run, signal, { strong = false } = {}) {
   const first = getModel();
-  const all = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+  let all = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
+  // Sind die stärkeren Modelle für heute aufgebraucht, darf auch im Stapel Flash-Lite lesen, statt dass
+  // alles bis morgen wartet. Sicher bleibt es trotzdem: Automatisch gespeichert wird nur, was Name und
+  // Nummer im Katalog eindeutig trifft, alles andere steht unter „Bitte prüfen“.
+  if (strong && all.every((id) => isExhausted(id))) all = [...all, ...MODELS.map((m) => m.id).filter((id) => isLite(id) && !all.includes(id))];
   // Modelle mit aufgebrauchtem Tageslimit gar nicht erst fragen
   const order = all.filter((id) => !isExhausted(id));
   if (!order.length) {

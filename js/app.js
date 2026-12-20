@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.5';
+export const APP_VERSION = '2.15.6';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -2339,6 +2339,8 @@ const batchItem = (file, extra = {}) => ({ id: uuid(), file, url: URL.createObje
 function addToBatch(files) {
   if (!AI.hasKey()) { openKeySheet(() => addToBatch(files)); return; }
   if (!batch) batch = { items: [], running: false };
+  // Wartet der Stapel aufs Tageslimit, ist aber inzwischen wieder ein Modell frei: weitermachen
+  if (batch.stopped && batch.daily && !AI.freeAt()) Object.assign(batch, { stopped: false, daily: false, quotaHits: 0, pauseUntil: 0 });
   for (const file of files) batch.items.push(batchItem(file));
   if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
   else render();

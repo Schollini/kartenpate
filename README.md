@@ -2,6 +2,13 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.6: Stapel wartet nicht mehr unnötig
+
+Rückmeldung: Der Einzel-Scan ging, der Stapel stand aber nur auf „Wartet“. Grund: Der Stapel nutzte nur die stärkeren Modelle (3.6/3.8 Flash), deren Tageslimit aufgebraucht war; der Einzel-Scan wich auf Flash-Lite aus.
+
+- Sind die stärkeren Modelle für heute aufgebraucht, liest im Stapel jetzt auch Flash-Lite, statt bis morgen zu warten. Sicher bleibt es: Automatisch gespeichert wird nur, was Name und Nummer eindeutig trifft; alles andere steht unter „Bitte prüfen“.
+- Ein Stapel, der aufs Tageslimit wartet, macht weiter, sobald man neue Fotos hinzufügt und wieder ein Modell frei ist.
+
 ## Neu in 2.15.5: Preis checken, ohne zu speichern
 
 Wunsch: Karten von Freunden scannen, nur um den Preis zu sehen, ohne dass sie in der eigenen Sammlung landen.
