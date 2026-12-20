@@ -420,9 +420,22 @@ export function viewFriendDetail(id, ctx) {
     for (const g of Games.GAMES) {
       const sc = snap.showcase?.[g.id] || [];
       if (!sc.length) continue;
-      sections.push(`<section class="fr-sec">
-        <h2 class="sub-title">${ctx.gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span></h2>
-        <div class="card-grid fr-grid">${sc.map((c) => friendCardTile(f.id, pushCard(c), c, ctx)).join('')}</div>
+      // Wie im eigenen Profil: Karten im Kreis zum Wischen
+      const items = sc.map((c) => {
+        const idx = pushCard(c);
+        const sub = [c.setName, c.localId].filter(Boolean).join(' · ');
+        const price = c.price ? ctx.fmtPrice(c.price.value, c.price.currency) : '';
+        return {
+          img: FriendsNet.friendCardImages(c, 'high'),
+          name: c.name,
+          attrs: `data-act="fr-card" data-fid="${esc(f.id)}" data-i="${idx}"`,
+          caption: (i, n) => `<b>${esc(c.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}
+            <span class="fan-price">${price ? esc(price) : ''}<span class="muted">${price ? ' · ' : ''}${i + 1} von ${n}</span></span>`,
+        };
+      });
+      sections.push(`<section class="sc-section fr-sec">
+        <h2 class="sub-title sc-title">${ctx.gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span></h2>
+        ${ctx.fanShowHtml(`fr:${f.id}:${g.id}`, g.id, items)}
       </section>`);
     }
 

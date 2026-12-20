@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.8';
+export const APP_VERSION = '2.14.9';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -413,6 +413,7 @@ function friendsCtx() {
     cardImg,
     fmtPrice,
     gameBadge,
+    fanShowHtml,
     conditionName,
     wishDupOf,
     addWishFromFriend,
@@ -3473,7 +3474,8 @@ const inShowcase = (id) => !!byId(id) && showcaseIds(gameOf(byId(id))).includes(
 
 // ---------- Vitrine als Fächer zum Wischen
 
-const fanIndexes = {}; // Spiel → gerade vorn liegende Karte
+const fanIndexes = {}; // Vitrine (Spiel, bei Freunden mit Kennung) → gerade vorn liegende Karte
+const fanCaps = new Map(); // Vitrine → Beschriftungen je Karte (Funktion i, n → HTML)
 function fanCaption(c, i, n) {
   return `<b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span>
     <span class="fan-price">${priceShort(c)}${tileMove(c)}<span class="muted"> · ${i + 1} von ${n}</span></span>`;
@@ -3510,9 +3512,9 @@ function layoutFan(root, drag = 0) {
   });
   root.classList.toggle('dragging', drag !== 0);
   if (n && !drag) {
-    const show = showcaseIds(root.dataset.game).map(byId);
+    const caps = fanCaps.get(root.dataset.fan) || [];
     const cap = root.querySelector('.fan-caption');
-    if (cap && show[i]) cap.innerHTML = fanCaption(show[i], i, n);
+    if (cap && caps[i]) cap.innerHTML = caps[i](i, n);
     root.querySelectorAll('.fan-dots span').forEach((d, k) => d.classList.toggle('on', k === i));
     cardsEl.forEach((el, k) => {
       if (k === i) { el.removeAttribute('tabindex'); el.removeAttribute('aria-hidden'); } else { el.setAttribute('tabindex', '-1'); el.setAttribute('aria-hidden', 'true'); }
@@ -3524,7 +3526,7 @@ function fanGo(root, step, to = null) {
   const cur = Number(root.dataset.index) || 0;
   // Im Kreis: nach der letzten Karte kommt wieder die erste
   const next = to ?? (n ? (((cur + step) % n) + n) % n : 0);
-  fanIndexes[root.dataset.game] = next;
+  fanIndexes[root.dataset.fan] = next;
   root.dataset.index = String(next);
   layoutFan(root);
 }
@@ -3560,22 +3562,33 @@ document.addEventListener('click', (e) => {
   const root = card.closest('[data-fan]');
   if (root.dataset.justDragged) { e.preventDefault(); return; }
   const k = Number(card.dataset.k);
-  if (k !== Number(root.dataset.index)) { e.preventDefault(); fanGo(root, 0, k); }
+  if (k !== Number(root.dataset.index)) { e.preventDefault(); e.stopPropagation(); fanGo(root, 0, k); }
 }, true);
 
 
-// Eine Vitrine als Karten-Kreis
-function fanHtml(game, show) {
-  const i = Math.min(fanIndexes[game] || 0, show.length - 1);
-  return `<div class="fan-show" data-fan data-game="${game}" data-index="${i}" role="group" aria-roledescription="Karussell" aria-label="${esc(Games.gameName(game))}-Vitrine, ${show.length} Karten">
-    <div class="fan-stage">${show.map((c, k) => `<a class="fan-card" href="#/karte/${esc(c.id)}" data-k="${k}" aria-label="${esc(`${k + 1}. ${c.name}`)}" ${k === i ? '' : 'tabindex="-1" aria-hidden="true"'}>${cardImg(photoSrc(c), '')}</a>`).join('')}</div>
-    <div class="fan-caption" aria-live="polite">${fanCaption(show[i], i, show.length)}</div>
-    ${show.length > 1 ? `<div class="fan-nav">
+// Eine Vitrine als Karten-Kreis.
+// items: { img: Bildquellen, name, attrs: Link oder Aktion der Karte, caption: (i, n) → HTML }
+function fanShowHtml(key, game, items) {
+  const i = Math.min(fanIndexes[key] || 0, items.length - 1);
+  fanCaps.set(key, items.map((it) => it.caption));
+  const tag = (it) => (/^href=/.test(it.attrs) ? 'a' : 'button');
+  return `<div class="fan-show" data-fan="${esc(key)}" data-game="${game}" data-index="${i}" role="group" aria-roledescription="Karussell" aria-label="${esc(Games.gameName(game))}-Vitrine, ${items.length} Karten">
+    <div class="fan-stage">${items.map((it, k) => `<${tag(it)} class="fan-card" ${tag(it) === 'button' ? 'type="button" ' : ''}${it.attrs} data-k="${k}" aria-label="${esc(`${k + 1}. ${it.name}`)}" ${k === i ? '' : 'tabindex="-1" aria-hidden="true"'}>${cardImg(it.img, '')}</${tag(it)}>`).join('')}</div>
+    <div class="fan-caption" aria-live="polite">${items[i].caption(i, items.length)}</div>
+    ${items.length > 1 ? `<div class="fan-nav">
       <button class="icon-btn" type="button" data-act="fan-prev" aria-label="Vorige Karte">${icon.back}</button>
-      <span class="fan-dots" aria-hidden="true">${show.map((_, k) => `<span class="${k === i ? 'on' : ''}"></span>`).join('')}</span>
+      <span class="fan-dots" aria-hidden="true">${items.map((_, k) => `<span class="${k === i ? 'on' : ''}"></span>`).join('')}</span>
       <button class="icon-btn" type="button" data-act="fan-next" aria-label="Nächste Karte">${icon.chevron}</button>
     </div>` : ''}
   </div>`;
+}
+function fanHtml(game, show) {
+  return fanShowHtml(game, game, show.map((c) => ({
+    img: photoSrc(c),
+    name: c.name,
+    attrs: `href="#/karte/${esc(c.id)}"`,
+    caption: (i, n) => fanCaption(c, i, n),
+  })));
 }
 
 function viewProfile() {
