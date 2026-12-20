@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.0';
+export const APP_VERSION = '2.15.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -391,6 +391,7 @@ function applyPrice(card, { resetHistory = false, track = false } = {}) {
 
 // ---------- Navigation
 
+let lastPage = '';
 let routeKey = '';
 let navCount = 0;
 function parseRoute() {
@@ -543,6 +544,12 @@ function render() {
   renderTabbar(page);
   // Scan-Ansicht anders verlassen (z. B. Zurück-Wischen): Der Scan läuft im Hintergrund weiter
   if (page !== 'scan' && scan?.viewed) { scan.viewed = false; sendScanToBackground(scan); }
+  // Stapel verlassen, während er noch arbeitet: sagen, dass nichts verloren geht
+  if (lastPage === 'stapel' && page !== 'stapel' && batch && !batch.stopped
+    && batch.items.some((x) => ['wait', 'reading', 'matching', 'reread'].includes(x.status))) {
+    toast('Der Stapel läuft im Hintergrund weiter. Unten antippen, um ihn wieder zu öffnen.', { label: 'Öffnen', run: () => { location.hash = '#/stapel'; } }, 5000);
+  }
+  lastPage = page;
   updateJobsPill();
   let html;
   if (page === 'sammlung') html = viewCollection();

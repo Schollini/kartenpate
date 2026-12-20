@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.1: Hinweis, dass der Stapel weiterläuft
+
+Rückmeldung: Beim Tippen auf „Scannen“ während eines Stapels schienen die Karten aus der Warteschlange zu verschwinden. Sie liefen weiter, waren aber nicht mehr zu sehen. Verlässt man jetzt den Stapel, während er noch arbeitet, sagt ein Hinweis „Der Stapel läuft im Hintergrund weiter“ mit „Öffnen“; dazu bleibt die Leiste unten („N Karten werden erkannt …“).
+
 ## Neu in 2.15.0: Weniger Anfragen, freundlicher Hinweis beim Tageslimit
 
 - **Anfragen sparen:** Liegen mehrere Karten auf einem Foto, bekommen alle unsicheren Karten zusammen EINEN zweiten Blick (jede Karte als eigener, vergrößerter Ausschnitt in einer Anfrage) statt je einen eigenen. Eine Mappenseite braucht so meist nur noch 1 bis 2 Anfragen. Passt die Antwort nicht genau (nicht eine Karte je Bild), fragt die App wie bisher einzeln nach. Gespeichert wird weiter nur, was sicher passt.
