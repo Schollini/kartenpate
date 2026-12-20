@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.6';
+export const APP_VERSION = '2.15.7';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -121,6 +121,29 @@ function imagesOf(c, quality) {
 }
 const thumbSrc = (c) => imagesOf(c, 'low');
 const photoSrc = (c) => imagesOf(c, 'high');
+
+// Findet sich für eine gescannte Karte kein Bild (keine Adresse oder keins lädt, z. B. bei ganz
+// neuen Sets), wird automatisch das eigene Foto zum Kartenbild, bei Mappenfotos der Ausschnitt.
+function imageLoads(url, ms = 8000) {
+  return new Promise((resolve) => {
+    const img = new Image();
+    const t = setTimeout(() => { img.src = ''; resolve(false); }, ms);
+    img.onload = () => { clearTimeout(t); resolve(img.naturalWidth > 1); };
+    img.onerror = () => { clearTimeout(t); resolve(false); };
+    img.src = url;
+  });
+}
+async function autoOwnPhoto(cardId, blob, ai) {
+  try {
+    const c = byId(cardId);
+    if (!c || !blob || ownPhotos.has(cardId)) return;
+    for (const url of imagesOf({ ...c, id: undefined }, 'low')) if (await imageLoads(url)) return;
+    const out = await Img.cardPhotoData(blob, ai);
+    if (!byId(cardId) || ownPhotos.has(cardId)) return;
+    await setOwnPhoto(cardId, out.full, out.thumb);
+    render();
+  } catch { /* dann bleibt der Platzhalter */ }
+}
 
 // Bilder, die in dieser Sitzung nicht geladen werden konnten, nicht noch einmal versuchen
 const badImages = new Set();
@@ -1050,6 +1073,7 @@ async function saveScan(detail, s = scan) {
   const card = await storeScanResult(s.ai, detail, s.savedId);
   s.savedId = card.id;
   s.status = 'done';
+  autoOwnPhoto(card.id, s.aiBlob || s.file, s.ai);
 }
 
 // Gemeinsam für einzelnes Scannen und Stapel: aus KI-Ergebnis und Datenbank-Treffer eine Karte machen
@@ -2579,6 +2603,7 @@ async function saveBatchItemNow(it, detail) {
     Object.assign(it, { cardId: target.id, merged: true });
   } else Object.assign(it, { cardId: card.id, merged: false });
   it.status = 'done';
+  autoOwnPhoto(it.cardId, it.cut ? it.file : (it.aiBlob || it.file), it.cut ? null : it.ai);
 }
 
 async function processBatchItem(b, it) {

@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.7: Eigenes Foto, wenn kein Kartenbild da ist
+
+- Findet die App für eine gescannte Karte kein Bild (keine Bildadresse oder keins lädt, z. B. bei ganz neuen Sets), wird automatisch das eigene Foto zum Kartenbild: zugeschnitten und gerade gezogen, bei Mappenfotos der Ausschnitt der Karte. Gilt für Einzel-Scan und Stapel. Mit „Bild entfernen“ auf der Kartenseite kommt man wie gewohnt zurück.
+
 ## Neu in 2.15.6: Stapel wartet nicht mehr unnötig
 
 Rückmeldung: Der Einzel-Scan ging, der Stapel stand aber nur auf „Wartet“. Grund: Der Stapel nutzte nur die stärkeren Modelle (3.6/3.8 Flash), deren Tageslimit aufgebraucht war; der Einzel-Scan wich auf Flash-Lite aus.
