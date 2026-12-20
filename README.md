@@ -2,6 +2,12 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.0: Weniger Anfragen, freundlicher Hinweis beim Tageslimit
+
+- **Anfragen sparen:** Liegen mehrere Karten auf einem Foto, bekommen alle unsicheren Karten zusammen EINEN zweiten Blick (jede Karte als eigener, vergrößerter Ausschnitt in einer Anfrage) statt je einen eigenen. Eine Mappenseite braucht so meist nur noch 1 bis 2 Anfragen. Passt die Antwort nicht genau (nicht eine Karte je Bild), fragt die App wie bisher einzeln nach. Gespeichert wird weiter nur, was sicher passt.
+- **Tageslimit freundlich:** „2 Fotos warten auf morgen. Die Gratis-Scans für heute sind verbraucht. Ab etwa 9:00 Uhr geht es von selbst weiter.“ mit „Karte selbst suchen“. Beim Einzel-Scan: „Foto wartet auf morgen“.
+- **Wartende Fotos bleiben gespeichert** (neuer Speicherbereich `pending` in der Datenbank, Version 3) und werden beim nächsten Öffnen der App automatisch erkannt, sobald Google wieder Anfragen erlaubt. Die Leiste unten zeigt „N Fotos warten auf morgen“.
+
 ## Neu in 2.14.7: Kein Hängen mehr, Tageslimit erkennen, schärfere Fotos
 
 Ursache für sehr lange Scans: Der kostenlose Gemini-Schlüssel erlaubt bei Gemini 3.6 Flash nur 20 Anfragen pro Tag. Danach wich die App auf 3.8 Flash aus, das oft überlastet ist; manche Anfragen bekamen gar keine Antwort, und die App wartete bis zu 150 Sekunden.

@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.14.9';
+export const APP_VERSION = '2.15.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -888,6 +888,10 @@ function notifyBgScan(s) {
     const c = byId(s.savedId);
     const price = c?.price?.value ? ` · ${fmtPrice(c.price.value, c.price.currency)}` : '';
     toast(`${c?.name || 'Karte'} ${s.merged ? 'als weiteres Exemplar gezählt' : 'gespeichert'}${price}`, { label: 'Ansehen', run: () => openBgScan(s) }, 7000);
+  } else if (s.status === 'later') {
+    const i = bgScans.indexOf(s);
+    if (i >= 0) bgScans.splice(i, 1);
+    toast('Die Gratis-Scans für heute sind verbraucht. Das Foto wird morgen von selbst erkannt.', null, 7000);
   } else if (scanNeedsHelp(s)) {
     toast(s.status === 'error' ? 'Eine Karte konnte nicht erkannt werden' : 'Eine Karte braucht deine Hilfe', { label: 'Öffnen', run: () => openBgScan(s) }, 7000);
   }
@@ -907,7 +911,8 @@ function updateJobsPill() {
   const busy = bgScans.filter(scanBusy);
   const help = bgScans.filter(scanNeedsHelp);
   const showBatch = !!batch && page !== 'stapel';
-  const bOpen = showBatch ? batch.items.filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length : 0;
+  const parked = showBatch && batch.stopped && batch.daily ? batch.items.filter((x) => x.status === 'wait').length : 0;
+  const bOpen = showBatch && !parked ? batch.items.filter((x) => ['wait', 'reading', 'matching', 'reread'].includes(x.status)).length : 0;
   const bHelp = showBatch ? batch.items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length : 0;
   const n = busy.length + bOpen;
   let text = '';
@@ -919,6 +924,9 @@ function updateJobsPill() {
   } else if (help.length) {
     text = help.length === 1 ? 'Eine Karte braucht deine Hilfe' : `${help.length} Karten brauchen deine Hilfe`;
     jobsPillRun = () => openBgScan(help[0]);
+  } else if (parked) {
+    text = `${plural(parked, 'Foto wartet', 'Fotos warten')} auf morgen`;
+    jobsPillRun = () => { location.hash = '#/stapel'; };
   } else if (bHelp) {
     text = bHelp === 1 ? 'Stapel: 1 Karte bitte prüfen' : `Stapel: ${bHelp} Karten bitte prüfen`;
     jobsPillRun = () => { location.hash = '#/stapel'; };
@@ -958,9 +966,15 @@ async function runScan(s) {
     }
   } catch (ex) {
     if (!alive(s)) return;
-    console.error(ex);
-    s.status = 'error';
-    s.error = ex.message || 'Unbekannter Fehler';
+    if (ex instanceof AI.AiError && ex.daily) {
+      // Tageslimit: Foto merken und morgen von selbst erkennen (im Stapel)
+      s.status = 'later';
+      await parkScanPhoto(s.file).catch(() => {});
+    } else {
+      console.error(ex);
+      s.status = 'error';
+      s.error = ex.message || 'Unbekannter Fehler';
+    }
   }
   if (!alive(s)) return;
   if (viewingScan(s)) render();
@@ -1089,6 +1103,16 @@ function viewScan() {
       <div class="btn-col choice-more">
         <button class="btn outline block" type="button" data-act="scan-search">${icon.search}Nicht dabei? Selbst suchen</button>
         <button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>
+      </div>`;
+  }
+
+  if (s.status === 'later') {
+    return `${top}
+      <div class="scan-stage">${cardImg(s.photoUrl, 'Dein Foto')}</div>
+      <div class="scan-status"><h1>Foto wartet auf morgen</h1><p>${esc(dailyLimitText())}</p></div>
+      <div class="btn-col">
+        <button class="btn primary block" type="button" data-act="search-new">${icon.search}Karte selbst suchen</button>
+        <button class="btn outline block" type="button" data-act="scan-close">Fertig</button>
       </div>`;
   }
 
@@ -2108,8 +2132,9 @@ function addToBatch(files) {
 // Aus einem Foto mit mehreren Karten je Karte einen Eintrag machen (ersetzt den Eintrag des Fotos)
 async function splitBatchItem(b, it, found) {
   const blobs = await Img.cutCards(it.file, found).catch(() => found.map(() => null));
+  const group = uuid(); // Karten aus einem Foto: unsichere bekommen zusammen EINEN zweiten Blick
   const fresh = found.map((ai, k) => (blobs[k]
-    ? batchItem(blobs[k], { ai: { ...ai, corners: null, box: null }, cut: true })
+    ? batchItem(blobs[k], { ai: { ...ai, corners: null, box: null }, cut: true, group })
     // Umriss unbrauchbar: mit dem ganzen Foto weiter, ohne zweiten Blick
     : batchItem(it.file, { ai, reread: true })));
   const idx = b.items.indexOf(it);
@@ -2153,11 +2178,162 @@ async function batchWorker(b) {
   while (batchAlive(b) && !b.stopped) {
     if (b.pauseUntil > Date.now()) { await waitForQuota(b); continue; }
     it = b.items.find((x) => x.status === 'wait');
-    if (!it) break;
-    await processBatchItem(b, it); // setzt it.status sofort, bevor es wartet: kein anderer Arbeiter nimmt dieselbe Karte
+    if (it) {
+      await processBatchItem(b, it); // setzt it.status sofort, bevor es wartet: kein anderer Arbeiter nimmt dieselbe Karte
+      if (it.status !== 'wait') unpend(it);
+      renderBatch();
+      continue;
+    }
+    const g = readyGroup(b);
+    if (!g) break;
+    await rereadGroup(b, g);
     renderBatch();
   }
+  if (b.stopped && b.daily) await parkForTomorrow(b);
 }
+// Eine Gruppe ist bereit für den gesammelten zweiten Blick, wenn alle ihre Karten einmal gesucht wurden
+function readyGroup(b) {
+  const waiting = b.items.filter((x) => x.status === 'reread');
+  for (const x of waiting) {
+    if (!b.items.some((y) => y.group === x.group && !y.firstPassDone && ['wait', 'reading', 'matching'].includes(y.status))) return x.group;
+  }
+  return null;
+}
+async function rereadGroup(b, group) {
+  const items = b.items.filter((x) => x.group === group && x.status === 'reread');
+  if (!items.length) return;
+  for (const x of items) x.status = 'reading'; // sofort, damit kein anderer Arbeiter dieselbe Gruppe nimmt
+  renderBatch();
+  let left = items;
+  try {
+    const blobs = await Promise.all(items.map((x) => Img.prepareForAi(x.file)));
+    // Mehrere Karten: eine Anfrage für alle. Passt die Antwort nicht genau, einzeln nachfragen.
+    const each = items.length > 1 ? (await AI.identifyEach(blobs, { strong: true })).cards : null;
+    if (!batchAlive(b)) return;
+    b.quotaHits = 0;
+    for (let k = 0; k < items.length; k += 1) {
+      const x = items[k];
+      const ai2 = each ? each[k] : (await AI.identifyCard(blobs[k], { strong: true })).card;
+      if (!batchAlive(b)) return;
+      x.reread = true;
+      let m = x.m;
+      if (ai2?.isCard) {
+        x.status = 'matching';
+        const m2 = await matchAi(ai2);
+        if (!batchAlive(b)) return;
+        const better = m2.sure || (m2.best && !m.best) || (m2.candidates.length && !m.candidates.length);
+        if (better) { x.ai = ai2; m = m2; }
+      }
+      await finishBatchItem(x, m);
+      unpend(x);
+      left = left.filter((y) => y !== x);
+    }
+  } catch (ex) {
+    batchError(b, left, ex);
+  }
+}
+async function finishBatchItem(it, m) {
+  it.candidates = m.candidates;
+  if (m.sure && m.best) await saveBatchItem(it, m.best);
+  else if (m.best || m.candidates.length === 1) { it.guess = m.best || m.candidates[0]; it.status = 'check'; }
+  else it.status = m.candidates.length ? 'choose' : 'nomatch';
+}
+function batchError(b, items, ex) {
+  if (ex instanceof AI.AiError && ex.status === 429) {
+    // Kontingent aufgebraucht: Die Karten kommen zurück in die Warteschlange
+    for (const x of items) Object.assign(x, { status: 'wait', firstPassDone: false });
+    // Laufen mehrere Karten gleichzeitig, melden oft mehrere dasselbe Warten: nur einmal zählen
+    if (b.pauseUntil > Date.now()) return;
+    // Tageslimit aller Modelle aufgebraucht: Warten bringt heute nichts mehr
+    if (ex.daily) { b.stopped = true; b.daily = true; return; }
+    b.quotaHits = (b.quotaHits || 0) + 1;
+    if (b.quotaHits >= 4) b.stopped = true;
+    else b.pauseUntil = Date.now() + Math.min(120, Math.max(15, ex.retryAfter || 40)) * 1000;
+    return;
+  }
+  console.error(ex);
+  for (const x of items) Object.assign(x, { status: 'error', error: ex.message || 'Unbekannter Fehler', firstPassDone: true });
+}
+
+// ---------- Tageslimit: wartende Fotos auf dem Gerät speichern und später von selbst weitermachen
+const blobToDataUrl = (blob) => new Promise((resolve, reject) => {
+  const r = new FileReader();
+  r.onload = () => resolve(String(r.result));
+  r.onerror = () => reject(r.error);
+  r.readAsDataURL(blob);
+});
+// Ohne fetch: Die Sicherheitsregeln der App erlauben keine Abrufe von data:-Adressen
+function dataUrlToBlob(url) {
+  const [head, b64] = String(url).split(',');
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
+  return new Blob([bytes], { type: (head.match(/data:([^;]+)/) || [])[1] || 'image/jpeg' });
+}
+function unpend(it) {
+  if (!it?.pendingSaved) return;
+  it.pendingSaved = false;
+  DB.deletePending(it.id).catch(() => {});
+}
+async function parkScanPhoto(file) {
+  if (!batch) batch = { items: [], running: false };
+  batch.items.push(batchItem(file));
+  Object.assign(batch, { stopped: true, daily: true });
+  await parkForTomorrow(batch);
+}
+async function parkForTomorrow(b) {
+  // Karten, die noch auf ihren gesammelten zweiten Blick warteten, kommen mit in die Warteschlange
+  for (const x of b.items) if (x.status === 'reread') Object.assign(x, { status: 'wait', firstPassDone: false });
+  for (const x of b.items) {
+    if (x.status !== 'wait' || x.pendingSaved) continue;
+    try {
+      const img = await blobToDataUrl(await Img.prepareForAi(x.file, x.cut ? 1600 : Img.FULL_PHOTO_SIDE));
+      await DB.putPending({ id: x.id, img, ai: x.ai || null, cut: !!x.cut, group: x.group || null, createdAt: new Date().toISOString() });
+      x.pendingSaved = true;
+    } catch { /* Speicher voll: bleibt nur bis zum Schließen */ }
+  }
+  scheduleResume();
+  renderBatch();
+}
+let resumeTimer = null;
+function scheduleResume() {
+  clearTimeout(resumeTimer);
+  const at = AI.freeAt({ strong: true });
+  if (at) resumeTimer = setTimeout(resumePending, Math.min(2 ** 31 - 1, Math.max(5000, at - Date.now() + 5000)));
+}
+// Beim Öffnen der App und wenn sie wieder in den Vordergrund kommt: gespeicherte Fotos weiter erkennen
+async function resumePending() {
+  if (!AI.hasKey()) return;
+  const free = !AI.freeAt({ strong: true });
+  let recs = [];
+  try { recs = await DB.allPending(); } catch { return; }
+  if (!recs.length && !(batch?.stopped && batch.daily)) return;
+  if (!batch) batch = { items: [], running: false };
+  const have = new Set(batch.items.map((x) => x.id));
+  let added = 0;
+  for (const r of recs) {
+    if (have.has(r.id)) continue;
+    try {
+      const file = dataUrlToBlob(r.img);
+      batch.items.push(batchItem(file, { id: r.id, ai: r.ai || null, cut: !!r.cut, group: r.group || undefined, pendingSaved: true }));
+      added += 1;
+    } catch { DB.deletePending(r.id).catch(() => {}); }
+  }
+  if (free) {
+    const wasWaiting = batch.stopped && batch.daily;
+    Object.assign(batch, { stopped: false, daily: false, quotaHits: 0, pauseUntil: 0 });
+    if (added || wasWaiting) {
+      const n = batch.items.filter((x) => x.status === 'wait').length;
+      if (n && parseRoute().page !== 'stapel') toast(`${plural(n, 'wartendes Foto wird', 'wartende Fotos werden')} jetzt erkannt`, { label: 'Stapel öffnen', run: () => { location.hash = '#/stapel'; } }, 6000);
+    }
+    runBatch();
+  } else {
+    Object.assign(batch, { stopped: true, daily: true });
+    scheduleResume();
+  }
+  renderBatch();
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') resumePending(); });
 
 // Kostenloses Kontingent kurz aufgebraucht: warten (Anzeige mit Restzeit), dann mit demselben Modell weiter
 async function waitForQuota(b) {
@@ -2205,10 +2381,14 @@ async function processBatchItem(b, it) {
     renderBatch();
     let m = await matchAi(it.ai);
     if (!batchAlive(b)) return;
+    it.m = m;
+    it.firstPassDone = true;
     // Zweiter Blick, wenn es nicht sicher passt: die Karte vergrößert noch einmal lesen lassen.
     // (Bei One Piece mit gelesener Nummer nicht: dort wählt man ohnehin die Version.
     // Bei Yu-Gi-Oh! auch nicht, wenn nur die Seltenheit offen ist: Die steht nicht auf der Karte.)
     const versions = (it.ai.game === 'onepiece' && it.ai.cardCode && m.candidates.length) || m.rarityChoice;
+    // Karte aus einem Foto mit mehreren: erst sammeln, dann alle unsicheren zusammen in EINER Anfrage
+    if (!m.sure && !it.reread && !versions && it.group && it.cut) { it.status = 'reread'; return; }
     if (!m.sure && !it.reread && !versions) {
       const crop = it.cut ? it.file : await Img.cutForReread(it.file, it.ai).catch(() => null);
       if (crop) {
@@ -2228,27 +2408,9 @@ async function processBatchItem(b, it) {
         }
       } else it.reread = true;
     }
-    it.candidates = m.candidates;
-    if (m.sure && m.best) await saveBatchItem(it, m.best);
-    else if (m.best || m.candidates.length === 1) { it.guess = m.best || m.candidates[0]; it.status = 'check'; }
-    else it.status = m.candidates.length ? 'choose' : 'nomatch';
+    await finishBatchItem(it, m);
   } catch (ex) {
-    if (ex instanceof AI.AiError && ex.status === 429) {
-      // Kontingent aufgebraucht: warten statt auf ein schwächeres Modell auszuweichen.
-      // Nach mehreren Versuchen hintereinander ist wohl das Tageskontingent weg: anhalten.
-      it.status = 'wait';
-      // Laufen mehrere Karten gleichzeitig, melden oft mehrere dasselbe Warten: nur einmal zählen
-      if (b.pauseUntil > Date.now()) return;
-      // Tageslimit aller Modelle aufgebraucht: Warten bringt heute nichts mehr
-      if (ex.daily) { b.stopped = true; b.daily = true; return; }
-      b.quotaHits = (b.quotaHits || 0) + 1;
-      if (b.quotaHits >= 4) b.stopped = true;
-      else b.pauseUntil = Date.now() + Math.min(120, Math.max(15, ex.retryAfter || 40)) * 1000;
-      return;
-    }
-    console.error(ex);
-    it.status = 'error';
-    it.error = ex.message || 'Unbekannter Fehler';
+    batchError(b, [it], ex);
   }
 }
 
@@ -2259,7 +2421,7 @@ function batchRow(it) {
   let sub;
   let actions = '';
   if (it.status === 'wait') { title = 'Wartet …'; sub = ''; }
-  else if (it.status === 'reading') { title = 'Wird erkannt …'; sub = ''; }
+  else if (it.status === 'reading' || it.status === 'reread') { title = 'Wird erkannt …'; sub = it.status === 'reread' ? 'Wird noch einmal genauer angesehen …' : ''; }
   else if (it.status === 'matching') { title = it.ai?.name || 'Wird gesucht …'; sub = 'Preis wird gesucht …'; }
   else if (it.status === 'done' && c) {
     title = c.name;
@@ -2281,7 +2443,7 @@ function batchRow(it) {
     actions = `${it.status === 'error' ? `<button class="btn ghost small" type="button" data-act="b-retry" data-id="${esc(it.id)}">Nochmal</button>` : ''}
       ${it.status !== 'notcard' ? `<button class="btn ghost small" type="button" data-act="b-search" data-id="${esc(it.id)}">Suchen</button>` : ''}`;
   }
-  const busy = it.status === 'reading' || it.status === 'matching';
+  const busy = it.status === 'reading' || it.status === 'matching' || it.status === 'reread';
   const note = it.status === 'done' && c ? [it.merged ? `Weiteres Exemplar · jetzt ×${qtyOf(c)}` : '', c.condition ? `Zustand ${conditionName(c.condition)}${c.conditionBy === 'ai' ? ' (geschätzt)' : ''}` : ''].filter(Boolean).join(' · ')
     : it.status === 'check' ? 'Bitte prüfen: links dein Foto, rechts der Treffer' : '';
   const thumb = it.status === 'check' && it.guess
@@ -2291,7 +2453,7 @@ function batchRow(it) {
     <span class="b-info"><b>${esc(title)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}${note ? `<span class="b-note">${esc(note)}</span>` : ''}</span>`;
   return `<li class="b-row b-${it.status}">
     ${it.status === 'done' && c ? `<a class="b-main" href="#/karte/${esc(c.id)}">${inner}</a>` : `<span class="b-main">${inner}</span>`}
-    <span class="b-actions">${actions}${it.status !== 'reading' && it.status !== 'matching' && !(it.status === 'done' && !c) ? `<button class="icon-btn" type="button" data-act="b-remove" data-id="${esc(it.id)}" aria-label="${it.status === 'done' ? 'Wieder aus der Sammlung nehmen' : 'Foto verwerfen'}">${icon.close}</button>` : ''}</span>
+    <span class="b-actions">${actions}${!busy && !(it.status === 'done' && !c) ? `<button class="icon-btn" type="button" data-act="b-remove" data-id="${esc(it.id)}" aria-label="${it.status === 'done' ? 'Wieder aus der Sammlung nehmen' : 'Foto verwerfen'}">${icon.close}</button>` : ''}</span>
   </li>`;
 }
 
@@ -2299,14 +2461,17 @@ function viewBatch() {
   document.title = 'Stapel scannen · Cultor TCG';
   const items = batch?.items || [];
   const done = items.filter((x) => x.status === 'done' && x.cardId && byId(x.cardId));
-  const open = items.filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length;
+  const open = items.filter((x) => ['wait', 'reading', 'matching', 'reread'].includes(x.status)).length;
   const todo = items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length;
   const checks = items.filter((x) => x.status === 'check').length;
   const sum = done.reduce((s2, x) => s2 + (value(byId(x.cardId)) || 0), 0);
   const errors = items.filter((x) => x.status === 'error').length;
   const waitSec = batch?.pauseUntil > Date.now() ? Math.ceil((batch.pauseUntil - Date.now()) / 1000) : 0;
-  const quota = batch?.stopped
-    ? `<div class="notice">${icon.info}<div><p>${batch.daily ? 'Das kostenlose Tageslimit von Google für die KI ist für heute aufgebraucht.' : 'Das kostenlose Kontingent für die KI ist aufgebraucht.'} ${plural(open, 'Foto wartet', 'Fotos warten')} noch. ${batch.daily ? 'Morgen geht es wieder (das Limit wird über Nacht zurückgesetzt).' : 'Versuch es später wieder, oft reicht eine Viertelstunde, manchmal erst am nächsten Tag.'}</p>
+  const quota = batch?.stopped && batch.daily
+    ? `<div class="notice">${icon.info}<div><p><b>${plural(open, 'Foto wartet', 'Fotos warten')} auf morgen</b></p><p>${esc(dailyLimitText())}</p>
+      <div class="notice-btns"><button class="link-btn" type="button" data-act="search-new">Karte selbst suchen</button></div></div></div>`
+    : batch?.stopped
+    ? `<div class="notice">${icon.info}<div><p>Das kostenlose Kontingent für die KI ist aufgebraucht. ${plural(open, 'Foto wartet', 'Fotos warten')} noch. Versuch es später wieder, oft reicht eine Viertelstunde, manchmal erst am nächsten Tag.</p>
       <div class="notice-btns"><button class="link-btn" type="button" data-act="b-resume">Weiter versuchen</button></div></div></div>`
     : waitSec ? `<p class="b-wait muted small">Kostenloses Kontingent kurz aufgebraucht. Es geht in etwa ${waitSec} Sekunden von selbst weiter.</p>` : '';
   return `
@@ -2325,6 +2490,13 @@ function viewBatch() {
     ${todo ? `<p class="muted small" style="margin-top:12px">${plural(todo, 'Foto braucht', 'Fotos brauchen')} noch deine Hilfe.</p>` : ''}
     ${errors > 1 ? `<button class="link-btn" type="button" data-act="b-retry-all">${icon.refresh}Alle Fehler nochmal versuchen</button>` : ''}
     ${items.length ? `<div class="btn-col"><button class="btn ${open ? 'outline' : 'primary'} block" type="button" data-act="b-close">${open ? 'Beenden' : 'Fertig'}</button></div>` : ''}`;
+}
+
+// „Die Gratis-Scans für heute sind verbraucht. Ab etwa 9:00 Uhr geht es von selbst weiter.“
+function dailyLimitText() {
+  const at = AI.freeAt({ strong: true });
+  const when = at ? new Date(at).toLocaleTimeString('de-DE', { hour: 'numeric', minute: '2-digit' }) : '';
+  return `Die Gratis-Scans für heute sind verbraucht. ${when ? `Ab etwa ${when} Uhr geht es von selbst weiter.` : 'Morgen geht es von selbst weiter.'}`;
 }
 
 function openBatchChoice(it) {
@@ -2362,6 +2534,7 @@ async function removeBatchItem(it) {
     await DB.putCard(c);
     await loadCards();
   } else if (c) await removeCard(c.id, { undo: false });
+  unpend(it);
   if (it.url) URL.revokeObjectURL(it.url);
   batch.items = batch.items.filter((x) => x !== it);
 }
@@ -4132,7 +4305,7 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'b-close': {
-      const open = (batch?.items || []).filter((x) => ['wait', 'reading', 'matching'].includes(x.status)).length;
+      const open = batch?.stopped && batch.daily ? 0 : (batch?.items || []).filter((x) => ['wait', 'reading', 'matching', 'reread'].includes(x.status)).length;
       const unsure = (batch?.items || []).filter((x) => ['check', 'choose'].includes(x.status)).length;
       if (open && !(await confirmDialog(`Noch ${plural(open, 'Foto ist', 'Fotos sind')} in Arbeit. Trotzdem beenden? Schon gespeicherte Karten bleiben in der Sammlung.`, { ok: 'Beenden' }))) break;
       if (!open && unsure && !(await confirmDialog(`${plural(unsure, 'Karte ist', 'Karten sind')} noch nicht geprüft und nicht gespeichert. Trotzdem beenden?`, { ok: 'Beenden' }))) break;
@@ -4686,6 +4859,7 @@ async function start() {
   if (!welcomed() && (!cards.length || !AI.hasKey())) setTimeout(() => showWelcome({ onDone: () => render() }), 450);
   warmImages();
   checkUpdate();
+  setTimeout(resumePending, 1500);
   // Preise einmal am Tag still im Hintergrund auffrischen (bei Altbestand von One Piece / Yu-Gi-Oh! einmalig auf Cardmarket umstellen)
   const hasUnmigratedCm = cards.some((c) => !isSealed(c) && (gameOf(c) === 'onepiece' || gameOf(c) === 'yugioh') && c.tcgId && !c.cmId)
     || wishes().some((w) => (gameOf(w) === 'onepiece' || gameOf(w) === 'yugioh') && w.tcgId && !w.cmId);

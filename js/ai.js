@@ -169,6 +169,13 @@ function markExhausted(model, retrySec) {
 const isExhausted = (model) => (exhaustedMap()[model] || 0) > Date.now();
 // Neuer Schlüssel: alte Merker gelten nicht mehr
 export function clearExhausted() { store.set(EXHAUSTED_STORE, ''); }
+// 0, wenn ein passendes Modell frei ist; sonst der Zeitpunkt (ms), ab dem das erste wieder frei ist
+export function freeAt({ strong = false } = {}) {
+  const ids = MODELS.map((m) => m.id).filter((id) => !(strong && isLite(id)));
+  const m = exhaustedMap();
+  const times = ids.map((id) => ((m[id] || 0) > Date.now() ? m[id] : 0));
+  return times.some((t) => !t) ? 0 : Math.min(...times);
+}
 
 const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
@@ -360,6 +367,50 @@ export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = fa
     const raw = parseJson(textOf(data));
     const list = Array.isArray(raw?.cards) ? raw.cards : Array.isArray(raw) ? raw : raw && typeof raw === 'object' && 'name' in raw ? [raw] : [];
     return { cards: list.slice(0, 40).map(normalize).filter((c) => c.isCard), model };
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Zweiter Blick auf mehrere einzelne Karten in EINER Anfrage (spart Tageslimit): jedes Bild ist eine
+// ausgeschnittene, vergrößerte Karte. Liefert eine Liste in derselben Reihenfolge, oder null, wenn die
+// Antwort nicht genau eine Karte je Bild enthält (dann lieber einzeln nachfragen).
+const EACH_PROMPT = (n) => [
+  `Du siehst ${n} einzelne Fotos, auf jedem genau eine Sammelkarte (Pokémon, One Piece Card Game oder Yu-Gi-Oh!). Die Fotos sind mit „Bild 1“ bis „Bild ${n}“ beschriftet.`,
+  `Gib in cards genau ${n} Einträge, in derselben Reihenfolge wie die Bilder: Eintrag 1 für Bild 1 und so weiter. Lies jede Karte nur aus ihrem eigenen Bild.`,
+  'Lies die Angaben genau so ab, wie sie gedruckt sind:',
+  ...CARD_RULES,
+  '- box und corners beziehen sich auf das jeweilige Bild.',
+].join('\n');
+
+export async function identifyEach(blobs, { timeoutMs = 220000, strong = false } = {}) {
+  const parts = [];
+  for (let i = 0; i < blobs.length; i += 1) {
+    parts.push({ text: `Bild ${i + 1}:` });
+    parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(blobs[i]) } });
+  }
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  const run = async (model) => {
+    try {
+      return await call({
+        contents: [{ role: 'user', parts: [...parts, { text: EACH_PROMPT(blobs.length) }] }],
+        generationConfig: { responseMimeType: 'application/json', responseJsonSchema: MULTI_SCHEMA, temperature: 0.1 },
+      }, controller.signal, model, undefined, STALL_MS.multi);
+    } catch (ex) {
+      if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
+      return call({
+        contents: [{ role: 'user', parts: [...parts, { text: `${EACH_PROMPT(blobs.length)}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(MULTI_SCHEMA)}` }] }],
+        generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
+      }, controller.signal, model, undefined, STALL_MS.multi);
+    }
+  };
+  try {
+    const { data, model } = await withFallback(run, controller.signal, { strong });
+    const raw = parseJson(textOf(data));
+    const list = Array.isArray(raw?.cards) ? raw.cards : [];
+    if (list.length !== blobs.length) return { cards: null, model };
+    return { cards: list.map(normalize), model };
   } finally {
     clearTimeout(timer);
   }

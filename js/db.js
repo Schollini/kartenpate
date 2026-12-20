@@ -3,7 +3,7 @@
 // Das liegt im Bereich „photos“ als Bild-Text (data:-Adresse), nie als Blob: Safari speichert Blobs
 // als Dateien, die beim erneuten Speichern verloren gehen können.
 const DB_NAME = 'kartenpate';
-const VERSION = 2;
+const VERSION = 3;
 let dbPromise = null;
 
 function open() {
@@ -16,6 +16,8 @@ function open() {
         store.createIndex('createdAt', 'createdAt');
       }
       if (!db.objectStoreNames.contains('photos')) db.createObjectStore('photos', { keyPath: 'id' });
+      // Fotos, die auf die KI warten (z. B. Tageslimit erreicht): { id, img (data:-Text), ai, cut, createdAt }
+      if (!db.objectStoreNames.contains('pending')) db.createObjectStore('pending', { keyPath: 'id' });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -95,6 +97,12 @@ export async function putPhoto(id, full, thumb) {
 export async function deletePhoto(id) {
   return write('photos', (tx) => tx.objectStore('photos').delete(id));
 }
+
+// ---------- Wartende Fotos (werden erkannt, sobald die KI wieder frei ist)
+
+export async function allPending() { return read('pending', (s) => s.getAll()); }
+export async function putPending(rec) { return write('pending', (tx) => tx.objectStore('pending').put(rec)); }
+export async function deletePending(id) { return write('pending', (tx) => tx.objectStore('pending').delete(id)); }
 
 // Bitte an den Browser, die Daten nicht von selbst zu löschen
 export function askPersist() {
