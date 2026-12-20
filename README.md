@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.8: Eigenes Foto ohne abgeschnittenen Rand
+
+Die Ecken, die die KI angibt, liegen oft ein Stück innerhalb der Karte. Beim eigenen Foto fehlte dann unten oder rechts ein Streifen vom Kartenrand. Jetzt sucht die App um jede Kante herum selbst nach dem echten Kartenrand und schneidet dort. Findet sie keinen klaren Rand, lässt sie lieber etwas mehr Platz. Gilt auch für Karten, die aus einem Mappenfoto ausgeschnitten werden.
+
 ## Neu in 2.15.7: Eigenes Foto, wenn kein Kartenbild da ist
 
 - Findet die App für eine gescannte Karte kein Bild (keine Bildadresse oder keins lädt, z. B. bei ganz neuen Sets), wird automatisch das eigene Foto zum Kartenbild: zugeschnitten und gerade gezogen, bei Mappenfotos der Ausschnitt der Karte. Gilt für Einzel-Scan und Stapel. Mit „Wieder Katalogbild verwenden“ auf der Kartenseite kommt man zurück.

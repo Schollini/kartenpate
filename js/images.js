@@ -61,11 +61,13 @@ export function boxToCrop(box) {
   if (!Array.isArray(box) || box.length !== 4) return null;
   const [y0, x0, y1, x1] = box.map(Number);
   if (![y0, x0, y1, x1].every(Number.isFinite)) return null;
-  const pad = 8; // etwas Rand, damit keine Ecke abgeschnitten wird
-  const top = Math.max(0, y0 - pad) / 1000;
-  const left = Math.max(0, x0 - pad) / 1000;
-  const bottom = Math.min(1000, y1 + pad) / 1000;
-  const right = Math.min(1000, x1 + pad) / 1000;
+  // etwas Rand, damit keine Ecke abgeschnitten wird (die KI setzt den Umriss oft etwas zu eng)
+  const padY = Math.max(8, (y1 - y0) * 0.035);
+  const padX = Math.max(8, (x1 - x0) * 0.035);
+  const top = Math.max(0, y0 - padY) / 1000;
+  const left = Math.max(0, x0 - padX) / 1000;
+  const bottom = Math.min(1000, y1 + padY) / 1000;
+  const right = Math.min(1000, x1 + padX) / 1000;
   const w = right - left;
   const h = bottom - top;
   if (w <= 0.1 || h <= 0.1 || w * h < 0.04) return null;
@@ -146,6 +148,76 @@ function warp(img, quad, W, H) {
   return warpFrom(region, local, W, H);
 }
 
+// ---------- Kartenrand genauer finden
+// Die Ecken der KI liegen oft ein Stück innerhalb der Karte, dann fehlt am Rand ein Streifen.
+// Darum: etwas größer ausschneiden und in einem schmalen Streifen um jede Kante nach der
+// deutlichsten Kante (Karte gegen Hintergrund) suchen. Nach innen höchstens ein kleines Stück.
+
+const mapUV = (m, u, v) => {
+  const z = m.g * u + m.h * v + 1;
+  return { x: (m.a * u + m.b * v + m.c) / z, y: (m.d * u + m.e * v + m.f) / z };
+};
+
+const GROW = 1.1; // 5 % je Seite größer suchen
+
+function edgeAt(profile, from, to, fallback) {
+  let best = -1;
+  let bestVal = 0;
+  for (let i = from; i <= to; i += 1) if (profile[i] > bestVal) { bestVal = profile[i]; best = i; }
+  const sorted = [...profile].sort((a, b) => a - b);
+  const median = sorted[Math.floor(sorted.length / 2)] || 0;
+  // Nur eine klare Kante zählt, sonst bleibt es bei der (etwas erweiterten) Angabe der KI
+  if (best < 0 || bestVal < 10 || bestVal < median * 2.2) return fallback;
+  return best;
+}
+
+export function refineQuad(img, quad) {
+  try {
+    const cx = quad.reduce((s, p) => s + p.x, 0) / 4;
+    const cy = quad.reduce((s, p) => s + p.y, 0) / 4;
+    const big = quad.map((p) => ({ x: cx + (p.x - cx) * GROW, y: cy + (p.y - cy) * GROW }));
+    const { region, local } = cropQuadRegion(img, big, 700);
+    const W = 240;
+    const H = 336;
+    const c = warpFrom(region, local, W, H);
+    const d = c.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const g = new Float32Array(W * H);
+    for (let i = 0; i < W * H; i += 1) g[i] = d[i * 4] * 0.3 + d[i * 4 + 1] * 0.59 + d[i * 4 + 2] * 0.11;
+    // Spalten- und Zeilenprofil der Helligkeitssprünge (nur im mittleren Teil, Ecken sind rund)
+    const col = new Float32Array(W);
+    const row = new Float32Array(H);
+    for (let x = 1; x < W - 1; x += 1) {
+      let s = 0;
+      for (let y = Math.round(H * 0.15); y < H * 0.85; y += 1) s += Math.abs(g[y * W + x + 1] - g[y * W + x - 1]);
+      col[x] = s / (H * 0.7);
+    }
+    for (let y = 1; y < H - 1; y += 1) {
+      let s = 0;
+      for (let x = Math.round(W * 0.15); x < W * 0.85; x += 1) s += Math.abs(g[(y + 1) * W + x] - g[(y - 1) * W + x]);
+      row[y] = s / (W * 0.7);
+    }
+    const ai = (1 - 1 / GROW) / 2; // wo die KI-Kante im vergrößerten Ausschnitt liegt
+    const inner = ai + 0.012; // nach innen höchstens so weit
+    const outer = ai - 0.008; // Rückfall: KI-Kante ein Stück nach außen
+    const L = edgeAt(col, 1, Math.round(inner * W), Math.round(outer * W));
+    const R = edgeAt(col, Math.round((1 - inner) * W), W - 2, Math.round((1 - outer) * W));
+    const T = edgeAt(row, 1, Math.round(inner * H), Math.round(outer * H));
+    const B = edgeAt(row, Math.round((1 - inner) * H), H - 2, Math.round((1 - outer) * H));
+    const pad = 0.004; // die Kantenlinie selbst noch mitnehmen
+    const u0 = Math.max(0, L / W - pad);
+    const u1 = Math.min(1, (R + 1) / W + pad);
+    const v0 = Math.max(0, T / H - pad);
+    const v1 = Math.min(1, (B + 1) / H + pad);
+    const ratio = ((v1 - v0) * H) / ((u1 - u0) * W);
+    const want = (H / W); // vergrößerter Ausschnitt hat ungefähr Kartenform
+    if (ratio < want * 0.85 || ratio > want * 1.15) return quad;
+    const m = squareToQuad(big);
+    return [mapUV(m, u0, v0), mapUV(m, u1, v0), mapUV(m, u1, v1), mapUV(m, u0, v1)];
+  } catch {
+    return quad;
+  }
+}
+
 function warpFrom(src, quad, W, H) {
   const sctx = src.getContext('2d', { willReadFrequently: true });
   const sw = src.width;
@@ -216,7 +288,8 @@ function drawCrop(img, maxSide, crop) {
 export async function cardPhotoData(blob, ai) {
   const { img, url } = await loadImage(blob);
   try {
-    const quad = cornersToQuad(ai?.corners, img.naturalWidth, img.naturalHeight);
+    let quad = cornersToQuad(ai?.corners, img.naturalWidth, img.naturalHeight);
+    if (quad) quad = refineQuad(img, quad);
     let full;
     let straightened = false;
     if (quad) {
@@ -259,7 +332,8 @@ function looseBox(box) {
 function cutOne(img, ai, minArea) {
   const W = img.naturalWidth;
   const H = img.naturalHeight;
-  const quad = cornersToQuad(ai?.corners, W, H, minArea);
+  let quad = cornersToQuad(ai?.corners, W, H, minArea);
+  if (quad) quad = refineQuad(img, quad);
   if (quad) {
     // Nur den Bereich um die Karte lesen, nicht das ganze Foto (spart Speicher auf dem iPhone)
     const { region, local } = cropQuadRegion(img, quad);
