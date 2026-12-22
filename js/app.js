@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.18';
+export const APP_VERSION = '2.15.19';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');

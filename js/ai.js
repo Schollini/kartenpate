@@ -188,7 +188,7 @@ const isBusy = (id) => (busyUntil.get(id) || 0) > Date.now();
 // Antwortet ein Modell nach dieser Zeit noch nicht, zusätzlich das nächste fragen. Die erste Antwort zählt.
 const HEDGE_MS = { single: 12000, multi: 16000 };
 
-// Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
+// Erst das gewählte Modell, danach die anderen. Nach einem Serverfehler kommt ein Modell am Ende noch einmal dran.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das Karten schlechter liest.
 // Dann lieber mit „Kontingent aufgebraucht“ abbrechen, und der Stapel wartet.
 const isLite = (id) => /lite/i.test(id);
@@ -210,18 +210,17 @@ async function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS.si
   }
   let lastErr;
   let allDaily = true;
+  const again = new Set();
   const ask = async (model) => {
-    for (let attempt = 0; ; attempt += 1) {
-      try {
-        const data = await run(model);
-        busyUntil.delete(model);
-        return { model, data };
-      } catch (ex) {
-        if (ex.status >= 500) busyUntil.set(model, Date.now() + BUSY_MS);
-        // Kein Warten auf ein hängendes oder gesperrtes Modell: gleich das nächste
-        if (!retryable(ex) || ex.status === 404 || ex.status === 429 || ex.stalled || attempt > 0) return { model, ex };
-        await sleep(2000, signal).catch(() => {});
-      }
+    // Zweiter Versuch beim selben Modell: kurz warten, damit sich Google erholen kann
+    if (again.has(model)) await sleep(2000, signal).catch(() => {});
+    try {
+      const data = await run(model);
+      busyUntil.delete(model);
+      return { model, data };
+    } catch (ex) {
+      if (ex.status >= 500) busyUntil.set(model, Date.now() + BUSY_MS);
+      return { model, ex };
     }
   };
   const running = new Map(); // Modell → Antwort, die noch aussteht
@@ -243,6 +242,8 @@ async function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS.si
     lastErr = hit.ex;
     if (!retryable(hit.ex)) throw hit.ex;
     if (!hit.ex.daily) allDaily = false;
+    // Serverfehler: noch einmal versuchen, aber erst, wenn alle anderen Modelle dran waren
+    if (hit.ex.status >= 500 && !hit.ex.stalled && !again.has(hit.model)) { again.add(hit.model); order.push(hit.model); }
     // Gleich weiter mit dem nächsten Modell, auch wenn noch eines läuft
     if (next < order.length) { running.set(order[next], ask(order[next])); next += 1; }
   }
