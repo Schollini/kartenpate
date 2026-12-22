@@ -24,10 +24,17 @@ const GAMES = [
 
 // Lockerste Stufe (die App kann nur strenger filtern)
 const MIN_REF = 5; // üblicher Preis mindestens 5 €
-const MAX_SHARE = 0.75; // „ab“ höchstens 75 % des üblichen Preises
+const RULES = 2; // Version der Regeln; steigt sie, wird die Liste auch bei unveränderter Preisliste neu berechnet
+const MAX_SHARE = 0.85; // „ab“ höchstens 85 % des üblichen Preises
 const MIN_SHARE = 0.25; // darunter ist es fast immer ein Fehl- oder Schrott-Angebot
-const MAX_DROP = 0.85; // „ab“ höchstens 85 % des gestrigen „ab“
-const MAX_DEALS = 400;
+const MAX_DROP = 0.95; // „ab“ höchstens 95 % des gestrigen „ab“ (die App filtert strenger)
+// Zusätzlich „länger günstig“: weit unter dem üblichen Preis, auch ohne Fall seit gestern.
+// Dafür höherer Mindestwert, damit nicht Tausende Schrott-Angebote die Liste fluten.
+const STALE_MIN_REF = 15;
+const STALE_MAX_SHARE = 0.6;
+const STALE_MIN_SHARE = 0.3;
+const MAX_FRESH = 600;
+const MAX_STALE = 300;
 
 const median3 = (a, b, c) => [a, b, c].sort((x, y) => x - y)[1];
 
@@ -56,7 +63,7 @@ async function lowsFromSingles(game) {
   return null;
 }
 
-async function scanGame(game, prevState, prevDeals) {
+async function scanGame(game, prevState, prevDeals, oldRules) {
   const [catalog, guide, nonsingles] = await Promise.all([
     getJson(`${CM}/productList/products_singles_${game.cm}.json`),
     getJson(`${CM}/priceGuide/price_guide_${game.cm}.json`),
@@ -67,15 +74,21 @@ async function scanGame(game, prevState, prevDeals) {
   if (!prev?.lows || !Object.keys(prev.lows).length) prev = await lowsFromSingles(game.id);
 
   // Noch dieselbe Preisliste wie beim letzten Mal: nichts Neues, alte Treffer behalten
-  if (prev?.createdAt && prev.createdAt === createdAt) {
+  const same = prev?.createdAt && prev.createdAt === createdAt;
+  const rulesOld = oldRules < RULES;
+  if (same && !rulesOld) {
     console.log(`${game.id}: Preisliste unverändert (${createdAt}), Treffer bleiben`);
     return { createdAt, lows: prev.lows, deals: prevDeals.filter((d) => d[0] === game.id), fresh: false };
   }
+  // Gleiche Preisliste, aber neue Regeln: die „seit gestern“-Treffer bleiben (gestern ist nicht mehr bekannt),
+  // die „länger günstig“-Treffer werden aus der Preisliste neu berechnet.
+  const keepFresh = same ? prevDeals.filter((d) => d[0] === game.id && d[8] !== 0) : [];
 
   const exps = buildExps(nonsingles.products);
   const names = new Map((catalog.products || []).map((p) => [p.idProduct, p]));
   const lows = {};
   const deals = [];
+  const stale = [];
   for (const g of guide.priceGuides || []) {
     const p = names.get(g.idProduct);
     if (!p) continue;
@@ -87,13 +100,15 @@ async function scanGame(game, prevState, prevDeals) {
     const ref = median3(t, a7, a30);
     if (ref < MIN_REF) continue;
     lows[g.idProduct] = lo;
-    const before = prev?.lows?.[g.idProduct];
-    if (!before) continue;
     // Üblicher Preis muss stabil sein (sonst eher Datenfehler oder echter Preissturz)
     if (t < 0.6 * a30 || t > 1.6 * a30 || a7 < 0.6 * a30 || a7 > 1.6 * a30) continue;
-    if (lo > MAX_SHARE * ref || lo < MIN_SHARE * ref || lo > MAX_DROP * before) continue;
-    deals.push([game.id, g.idProduct, String(p.name || ''), exps[p.idExpansion] || '', lo, before, round(ref), round(g.avg1)]);
+    const before = prev?.lows?.[g.idProduct];
+    const row = (fresh) => [game.id, g.idProduct, String(p.name || ''), exps[p.idExpansion] || '', lo, before || lo, round(ref), round(g.avg1), fresh];
+    if (!same && before && lo <= MAX_SHARE * ref && lo >= MIN_SHARE * ref && lo <= MAX_DROP * before) deals.push(row(1));
+    else if (ref >= STALE_MIN_REF && lo <= STALE_MAX_SHARE * ref && lo >= STALE_MIN_SHARE * ref) stale.push(row(0));
   }
+  stale.sort((a, b) => (b[6] - b[4]) - (a[6] - a[4]));
+  deals.push(...keepFresh, ...stale.slice(0, MAX_STALE));
   console.log(`${game.id}: ${Object.keys(lows).length} Karten ab ${MIN_REF} €, ${deals.length} auffällig${prev ? '' : ' (kein Vortag, ab morgen Treffer)'}`);
   return { createdAt, lows, deals, fresh: true };
 }
@@ -109,7 +124,7 @@ async function main() {
   const dates = {};
   for (const game of GAMES) {
     try {
-      const r = await scanGame(game, state, prevDeals);
+      const r = await scanGame(game, state, prevDeals, old.rules || 1);
       nextState[game.id] = { createdAt: r.createdAt, lows: r.lows };
       dates[game.id] = r.createdAt;
       all.push(...r.deals);
@@ -125,10 +140,12 @@ async function main() {
   all.sort((a, b) => (b[6] - b[4]) - (a[6] - a[4]));
   const out = {
     v: 1,
+    rules: RULES,
     updated: new Date().toISOString(),
     cardmarket: dates,
-    // Spalten: Spiel, Cardmarket-Produkt, Name, Erweiterung, ab heute, ab gestern, üblicher Preis, Verkaufsschnitt gestern
-    deals: all.slice(0, MAX_DEALS),
+    // Spalten: Spiel, Cardmarket-Produkt, Name, Erweiterung, ab heute, ab gestern, üblicher Preis, Verkaufsschnitt gestern,
+    // 1 = seit gestern gefallen, 0 = nur länger günstig (ab gestern dann = ab heute)
+    deals: [...all.filter((d) => d[8] !== 0).slice(0, MAX_FRESH), ...all.filter((d) => d[8] === 0)],
   };
   await writeFile('data/deals.json', JSON.stringify(out));
   await writeFile(STATE, JSON.stringify(nextState));

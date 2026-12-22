@@ -185,14 +185,14 @@ const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.statu
 const BUSY_MS = 5 * 60000;
 const busyUntil = new Map();
 const isBusy = (id) => (busyUntil.get(id) || 0) > Date.now();
-// Ist in dieser Anfrage schon ein Modell überlastet, beim nächsten nicht so lange auf eine Antwort warten
-const HURRY_MS = 25000;
+// Antwortet ein Modell nach dieser Zeit noch nicht, zusätzlich das nächste fragen. Die erste Antwort zählt.
+const HEDGE_MS = { single: 15000, multi: 22000 };
 
 // Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das Karten schlechter liest.
 // Dann lieber mit „Kontingent aufgebraucht“ abbrechen, und der Stapel wartet.
 const isLite = (id) => /lite/i.test(id);
-async function withFallback(run, signal, { strong = false } = {}) {
+async function withFallback(run, signal, { strong = false, hedgeMs = HEDGE_MS.single } = {}) {
   const first = getModel();
   let all = [first, ...MODELS.map((m) => m.id).filter((id) => id !== first && !(strong && isLite(id)))];
   // Sind die stärkeren Modelle für heute aufgebraucht, darf auch im Stapel Flash-Lite lesen, statt dass
@@ -210,24 +210,41 @@ async function withFallback(run, signal, { strong = false } = {}) {
   }
   let lastErr;
   let allDaily = true;
-  let hurry = order.some(isBusy);
-  for (const model of order) {
-    const last = model === order[order.length - 1];
-    for (let attempt = 0; attempt < 2; attempt += 1) {
+  const ask = async (model) => {
+    for (let attempt = 0; ; attempt += 1) {
       try {
-        const data = await run(model, hurry && !last ? HURRY_MS : 0);
+        const data = await run(model);
         busyUntil.delete(model);
-        return { data, model };
+        return { model, data };
       } catch (ex) {
-        lastErr = ex;
-        if (!retryable(ex)) throw ex;
-        if (!ex.daily) allDaily = false;
-        if (ex.status >= 500) { busyUntil.set(model, Date.now() + BUSY_MS); hurry = true; }
+        if (ex.status >= 500) busyUntil.set(model, Date.now() + BUSY_MS);
         // Kein Warten auf ein hängendes oder gesperrtes Modell: gleich das nächste
-        if (ex.status === 404 || ex.status === 429 || ex.stalled) break;
-        if (attempt === 0) await sleep(2000, signal);
+        if (!retryable(ex) || ex.status === 404 || ex.status === 429 || ex.stalled || attempt > 0) return { model, ex };
+        await sleep(2000, signal).catch(() => {});
       }
     }
+  };
+  const running = new Map(); // Modell → Antwort, die noch aussteht
+  let next = 0;
+  while (next < order.length || running.size) {
+    if (!running.size) { running.set(order[next], ask(order[next])); next += 1; }
+    let timer;
+    const waits = [...running.values()];
+    if (next < order.length) waits.push(new Promise((r) => { timer = setTimeout(r, hedgeMs, null); }));
+    const hit = await Promise.race(waits);
+    clearTimeout(timer);
+    if (!hit) { running.set(order[next], ask(order[next])); next += 1; continue; }
+    running.delete(hit.model);
+    if (!hit.ex) {
+      // Wer deutlich langsamer war als ein später gefragtes Modell, kommt beim nächsten Scan nach hinten
+      for (const slow of running.keys()) if (order.indexOf(slow) < order.indexOf(hit.model)) busyUntil.set(slow, Date.now() + BUSY_MS);
+      return { data: hit.data, model: hit.model };
+    }
+    lastErr = hit.ex;
+    if (!retryable(hit.ex)) throw hit.ex;
+    if (!hit.ex.daily) allDaily = false;
+    // Gleich weiter mit dem nächsten Modell, auch wenn noch eines läuft
+    if (next < order.length) { running.set(order[next], ask(order[next])); next += 1; }
   }
   if (lastErr instanceof AiError) {
     if (allDaily) lastErr.daily = true;
@@ -394,19 +411,19 @@ export async function identifyCard(photoBlob, { timeoutMs = 140000, strong = fal
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = async (model, maxStall) => {
+  const run = async (model) => {
     try {
       return await call({
         contents: [{ role: 'user', parts: [imagePart, { text: PROMPT }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA, temperature: 0.1 },
-      }, controller.signal, model, undefined, maxStall || STALL_MS.single);
+      }, controller.signal, model, undefined, STALL_MS.single);
     } catch (ex) {
       // Falls das Modell das Schema-Feld nicht kennt: Schema als Text mitgeben
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [imagePart, { text: `${PROMPT}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model, undefined, maxStall || STALL_MS.single);
+      }, controller.signal, model, undefined, STALL_MS.single);
     }
   };
   try {
@@ -422,22 +439,22 @@ export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = fa
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = async (model, maxStall) => {
+  const run = async (model) => {
     try {
       return await call({
         contents: [{ role: 'user', parts: [imagePart, { text: MULTI_PROMPT }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: MULTI_SCHEMA, temperature: 0.1 },
-      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
+      }, controller.signal, model, undefined, STALL_MS.multi);
     } catch (ex) {
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [imagePart, { text: `${MULTI_PROMPT}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(MULTI_SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
+      }, controller.signal, model, undefined, STALL_MS.multi);
     }
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal, { strong });
+    const { data, model } = await withFallback(run, controller.signal, { strong, hedgeMs: HEDGE_MS.multi });
     const raw = parseJson(textOf(data));
     const list = Array.isArray(raw?.cards) ? raw.cards : Array.isArray(raw) ? raw : raw && typeof raw === 'object' && 'name' in raw ? [raw] : [];
     const sealed = (Array.isArray(raw?.sealed) ? raw.sealed : []).slice(0, 12).map(normalizeSealed).filter((x) => x.isSealed);
@@ -467,22 +484,22 @@ export async function identifyEach(blobs, { timeoutMs = 220000, strong = false }
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = async (model, maxStall) => {
+  const run = async (model) => {
     try {
       return await call({
         contents: [{ role: 'user', parts: [...parts, { text: EACH_PROMPT(blobs.length) }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: EACH_SCHEMA, temperature: 0.1 },
-      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
+      }, controller.signal, model, undefined, STALL_MS.multi);
     } catch (ex) {
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [...parts, { text: `${EACH_PROMPT(blobs.length)}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(EACH_SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
+      }, controller.signal, model, undefined, STALL_MS.multi);
     }
   };
   try {
-    const { data, model } = await withFallback(run, controller.signal, { strong });
+    const { data, model } = await withFallback(run, controller.signal, { strong, hedgeMs: HEDGE_MS.multi });
     const raw = parseJson(textOf(data));
     const list = Array.isArray(raw?.cards) ? raw.cards : [];
     if (list.length !== blobs.length) return { cards: null, model };
@@ -573,10 +590,10 @@ export async function identifySealed(photoBlob, { timeoutMs = 90000 } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model, maxStall) => call({
+  const run = (model) => call({
     contents: [{ role: 'user', parts: [imagePart, { text: SEALED_PROMPT }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SEALED_SCHEMA, temperature: 0.1 },
-  }, controller.signal, model, undefined, maxStall || STALL_MS.single);
+  }, controller.signal, model, undefined, STALL_MS.single);
   try {
     const { data } = await withFallback(run, controller.signal);
     const r = parseJson(textOf(data)) || {};
@@ -612,10 +629,10 @@ export async function pickSealed(photoBlob, seen, names, { timeoutMs = 60000 } =
   ].join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model, maxStall) => call({
+  const run = (model) => call({
     contents: [{ role: 'user', parts: [imagePart, { text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: PICK_SCHEMA, temperature: 0 },
-  }, controller.signal, model, undefined, maxStall || STALL_MS.single);
+  }, controller.signal, model, undefined, STALL_MS.single);
   try {
     const { data } = await withFallback(run, controller.signal);
     const r = parseJson(textOf(data)) || {};
