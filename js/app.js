@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.15';
+export const APP_VERSION = '2.15.16';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4831,7 +4831,7 @@ app.addEventListener('click', async (e) => {
       openChoiceSheet('Mindestzustand', Deals.CONDS.map(([k, n]) => [k, k ? `${n} oder besser` : n]), Deals.getPrefs().cond, (v) => { Deals.setPrefs({ cond: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in diesem Zustand oder besser.');
       break;
     case 'deals-lang':
-      openChoiceSheet('Sprache', Deals.LANGS, Deals.getPrefs().lang, (v) => { Deals.setPrefs({ lang: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in dieser Sprache.');
+      openChoiceSheet('Sprache', Deals.LANGS, Deals.getPrefs().lang, (v) => { Deals.setPrefs({ lang: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in dieser Sprache (oder diesen Sprachen). Die Liste selbst kann nicht nach Sprache gefiltert werden, weil die Preisliste keine Sprache kennt.');
       break;
     case 'deals-games': {
       const cur = Deals.getPrefs().games;
