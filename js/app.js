@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.20';
+export const APP_VERSION = '2.15.21';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4974,9 +4974,29 @@ app.addEventListener('click', async (e) => {
     case 'deals-cond':
       openChoiceSheet('Mindestzustand', Deals.CONDS.map(([k, n]) => [k, k ? `${n} oder besser` : n]), Deals.getPrefs().cond, (v) => { Deals.setPrefs({ cond: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in diesem Zustand oder besser.');
       break;
-    case 'deals-lang':
-      openChoiceSheet('Sprache', Deals.LANGS, Deals.getPrefs().lang, (v) => { Deals.setPrefs({ lang: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in dieser Sprache (oder diesen Sprachen). Die Liste selbst kann nicht nach Sprache gefiltert werden, weil die Preisliste keine Sprache kennt.');
+    case 'deals-lang': {
+      // Mehrfachauswahl: jede Sprache einzeln an- oder abwählen, nichts gewählt = egal
+      let sel = Deals.getPrefs().lang.split(',').filter(Boolean);
+      const langs = Deals.LANGS.filter(([k]) => k);
+      openSheet(`
+        <h2 class="sheet-title">Sprachen</h2>
+        <p class="sheet-sub">Tippe alle Sprachen an, die du willst. Cardmarket öffnet sich dann nur mit Angeboten in diesen Sprachen. Nichts gewählt heißt egal. Die Liste selbst kann nicht nach Sprache gefiltert werden, weil die Preisliste keine Sprache kennt.</p>
+        <div class="set-list">${langs.map(([k, n]) => `<button class="set-row" type="button" data-l="${esc(k)}" aria-pressed="${sel.includes(k)}"><span class="k">${esc(n)}</span><span class="v">${sel.includes(k) ? icon.check : ''}</span></button>`).join('')}</div>
+        <div class="sheet-actions single"><button class="btn outline" type="button" data-close>Fertig</button></div>`, (form) => {
+        form.addEventListener('click', (e) => {
+          const b = e.target.closest('[data-l]');
+          if (!b) return;
+          e.preventDefault();
+          const k = b.dataset.l;
+          sel = sel.includes(k) ? sel.filter((x) => x !== k) : [...sel, k];
+          Deals.setPrefs({ lang: sel.join(',') });
+          b.setAttribute('aria-pressed', String(sel.includes(k)));
+          b.querySelector('.v').innerHTML = sel.includes(k) ? icon.check : '';
+          render();
+        });
+      });
       break;
+    }
     case 'deals-games': {
       const cur = Deals.getPrefs().games;
       const opts = [['all', 'Alle Spiele'], ...Games.GAMES.map((g) => [g.id, `Nur ${g.name}`])];

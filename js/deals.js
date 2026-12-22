@@ -34,9 +34,6 @@ export const LANGS = [
   ['3', 'Deutsch'],
   ['1', 'Englisch'],
   ['7', 'Japanisch'],
-  ['3,1', 'Deutsch + Englisch'],
-  ['1,7', 'Englisch + Japanisch'],
-  ['3,1,7', 'Deutsch + Englisch + Japanisch'],
   ['2', 'Französisch'],
   ['5', 'Italienisch'],
   ['4', 'Spanisch'],
@@ -50,7 +47,7 @@ export function getPrefs() {
   if (!MINS.includes(out.min)) out.min = DEFAULTS.min;
   if (!LEVELS.some(([k]) => k === out.level)) out.level = DEFAULTS.level;
   if (!CONDS.some(([k]) => k === out.cond)) out.cond = '';
-  if (!LANGS.some(([k]) => k === out.lang)) out.lang = '';
+  out.lang = String(out.lang || '').split(',').filter((k) => k && LANGS.some(([c]) => c === k)).join(',');
   return out;
 }
 export function setPrefs(patch) {
@@ -113,5 +110,5 @@ export function cardmarketUrl(d, p = getPrefs()) {
 }
 
 export const condName = (k) => CONDS.find(([c]) => c === k)?.[1] || 'Egal';
-export const langName = (k) => LANGS.find(([c]) => c === k)?.[1] || 'Egal';
+export const langName = (k) => String(k || '').split(',').map((c) => LANGS.find(([x]) => x === c)?.[1]).filter(Boolean).join(', ') || 'Egal';
 export const levelName = (k) => (LEVELS.find(([c]) => c === k) || LEVELS[1])[1];
