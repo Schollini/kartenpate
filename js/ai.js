@@ -186,7 +186,7 @@ const BUSY_MS = 5 * 60000;
 const busyUntil = new Map();
 const isBusy = (id) => (busyUntil.get(id) || 0) > Date.now();
 // Antwortet ein Modell nach dieser Zeit noch nicht, zusätzlich das nächste fragen. Die erste Antwort zählt.
-const HEDGE_MS = { single: 15000, multi: 22000 };
+const HEDGE_MS = { single: 12000, multi: 16000 };
 
 // Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das Karten schlechter liest.
