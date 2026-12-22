@@ -114,6 +114,8 @@ export async function importBackup(file) {
       // Vitrine: früher eine Liste, heute je Spiel eine Liste
       const has = (sc) => (Array.isArray(sc) ? sc.length : isPlainObj(sc) ? Object.values(sc).some((l) => Array.isArray(l) && l.length) : false);
       if (!has(own.showcase) && has(data.profile.showcase)) merged.showcase = stripProto(data.profile.showcase);
+      const hasMore = (m) => isPlainObj(m) && Object.values(m).some((rows) => Array.isArray(rows) && rows.some((l) => Array.isArray(l) && l.length));
+      if (!hasMore(own.showcaseMore) && hasMore(data.profile.showcaseMore)) merged.showcaseMore = stripProto(data.profile.showcaseMore);
       const avatar = safeDataImg(data.profile.avatar);
       if (!own.avatar && avatar) merged.avatar = avatar;
       if ((!Array.isArray(own.badges) || !own.badges.length) && Array.isArray(data.profile.badges)) {

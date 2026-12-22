@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.23';
+export const APP_VERSION = '2.16.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -220,7 +220,7 @@ function warmImage(list) {
 function warmImages() {
   const idle = window.requestIdleCallback || ((fn) => setTimeout(fn, 400));
   const jobs = [];
-  for (const g of Games.GAMES) for (const id of showcaseIds(g.id)) jobs.push(photoSrc(byId(id)));
+  for (const g of Games.GAMES) for (const n of SHOWCASE_NUMBERS) for (const id of showcaseIds(g.id, n)) jobs.push(photoSrc(byId(id)));
   for (const c of cards.slice(0, 120)) jobs.push(thumbSrc(c));
   const step = () => {
     jobs.splice(0, 6).forEach(warmImage);
@@ -346,7 +346,8 @@ async function mergeCards(target, others) {
   const swap = (ids) => [...new Set((ids || []).map((id) => (gone.has(id) ? target.id : id)))];
   saveAlbums(albums().map((a) => ({ ...a, cardIds: swap(a.cardIds) })));
   const sc = showcaseMap();
-  prefs.profile = { ...prefs.profile, showcase: Object.fromEntries(Object.entries(sc).map(([g, ids]) => [g, swap(ids)])) };
+  const more = Object.entries(showcaseMoreMap()).map(([g, rows]) => [g, (Array.isArray(rows) ? rows : []).map(swap)]);
+  prefs.profile = { ...prefs.profile, showcase: Object.fromEntries(Object.entries(sc).map(([g, ids]) => [g, swap(ids)])), showcaseMore: Object.fromEntries(more) };
   if (!ownPhotos.has(target.id)) {
     const withPhoto = others.find((c) => ownPhotos.has(c.id));
     if (withPhoto) { const o = ownPhotos.get(withPhoto.id); await setOwnPhoto(target.id, o.full, o.thumb); }
@@ -436,6 +437,9 @@ function friendsCtx() {
     profile: prefs.profile,
     equippedBadges: equippedBadges(),
     showcaseIds,
+    showcaseNumbers: SHOWCASE_NUMBERS,
+    selectedShowcase,
+    showcaseTabs,
     qtyOf,
     gameOf,
     value,
@@ -3342,7 +3346,7 @@ function viewCard(id) {
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
       <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
-      <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
+      ${showcasePicker(c)}
       ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       ${cardmarketLinksHtml(c)}
       <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird zugeschnitten …' : ownPhotos.has(c.id) ? 'Eigenes Bild ersetzen' : 'Eigenes Bild einfügen'}</button>
@@ -3765,7 +3769,7 @@ function viewSealed(c) {
     <dl class="kv">${rows.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v}</dd></div>`).join('')}</dl>
     <div class="btn-col">
       <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
-      <button class="btn ${inShowcase(c.id) ? 'outline' : 'ghost'} block" type="button" data-act="sc-toggle" data-id="${esc(c.id)}">${icon.star}${inShowcase(c.id) ? 'Aus der Vitrine nehmen' : 'In die Vitrine stellen'}</button>
+      ${showcasePicker(c)}
       ${c.cmId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       <a class="btn outline block" href="${esc(Sealed.cardmarketUrl(c))}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
       <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird gespeichert …' : ownPhotos.has(c.id) ? 'Eigenes Foto ersetzen' : 'Eigenes Foto einfügen'}</button>
@@ -4029,21 +4033,48 @@ async function addReceivedCardFromTrade(item) {
 // ---------- Vitrine (Lieblingskarten in eigener Reihenfolge)
 
 const SHOWCASE_MAX = 12;
-// Eine Vitrine je Spiel. Früher war es eine Liste (nur Pokémon), die gilt weiter als Pokémon-Vitrine.
+const SHOWCASE_COUNT = 5;
+const SHOWCASE_NUMBERS = Array.from({ length: SHOWCASE_COUNT }, (_, k) => k + 1);
+// Fünf Vitrinen je Spiel. Vitrine 1 liegt wie bisher in profile.showcase (früher eine Liste nur für Pokémon),
+// die Vitrinen 2 bis 5 in profile.showcaseMore. So bleibt alles Alte unverändert.
 function showcaseMap() {
   const sc = prefs.profile.showcase;
   if (Array.isArray(sc)) return { pokemon: sc };
   return sc && typeof sc === 'object' ? sc : {};
 }
-function showcaseIds(game = 'pokemon') {
-  const ids = Array.isArray(showcaseMap()[game]) ? showcaseMap()[game] : [];
-  return ids.filter((id) => byId(id) && gameOf(byId(id)) === game);
+function showcaseMoreMap() {
+  const more = prefs.profile.showcaseMore;
+  return more && typeof more === 'object' && !Array.isArray(more) ? more : {};
 }
-function setShowcase(game, ids) {
-  prefs.profile = { ...prefs.profile, showcase: { ...showcaseMap(), [game]: ids.slice(0, SHOWCASE_MAX) } };
+function showcaseIds(game = 'pokemon', n = 1) {
+  const list = n === 1 ? showcaseMap()[game] : showcaseMoreMap()[game]?.[n - 2];
+  return (Array.isArray(list) ? list : []).filter((id) => byId(id) && gameOf(byId(id)) === game);
+}
+function setShowcase(game, n, ids) {
+  const list = ids.slice(0, SHOWCASE_MAX);
+  if (n === 1) prefs.profile = { ...prefs.profile, showcase: { ...showcaseMap(), [game]: list } };
+  else {
+    const rows = SHOWCASE_NUMBERS.slice(1).map((k) => (k === n ? list : showcaseMoreMap()[game]?.[k - 2] || []));
+    prefs.profile = { ...prefs.profile, showcaseMore: { ...showcaseMoreMap(), [game]: rows } };
+  }
   scheduleFriendsPublish();
 }
-const inShowcase = (id) => !!byId(id) && showcaseIds(gameOf(byId(id))).includes(id);
+const hasShowcase = (game) => SHOWCASE_NUMBERS.some((n) => showcaseIds(game, n).length);
+
+// Gerade gewählte Vitrine (eigene je Spiel, bei Freunden mit Kennung). Ohne Wahl: die erste mit Karten.
+const showcaseSel = {};
+const selectedShowcase = (key, filled) => showcaseSel[key] || filled.indexOf(true) + 1 || 1;
+// Die fünf Quadrate. filled: welche Vitrinen Karten haben; lockEmpty: leere sind nicht antippbar (bei Freunden)
+function showcaseTabs(key, filled, sel, { act = 'sc-tab', lockEmpty = false, label = 'Vitrine' } = {}) {
+  return `<span class="sc-tabs" role="group" aria-label="${esc(label)} wählen">${SHOWCASE_NUMBERS.map((n) => `<button class="sc-tab${n === sel ? ' on' : ''}${filled[n - 1] ? '' : ' empty-tab'}" type="button" data-act="${act}" data-key="${esc(key)}" data-n="${n}" aria-pressed="${n === sel}" aria-label="Vitrine ${n}${filled[n - 1] ? '' : ', leer'}" ${lockEmpty && !filled[n - 1] ? 'disabled' : ''}>${n}</button>`).join('')}</span>`;
+}
+// Auf der Kartenseite: die Karte in eine oder mehrere der fünf Vitrinen stellen
+function showcasePicker(c) {
+  const game = gameOf(c);
+  const inside = SHOWCASE_NUMBERS.map((n) => showcaseIds(game, n).includes(c.id));
+  return `<div class="sc-pick"><span class="sc-pick-label">${icon.star}In die Vitrine</span>
+    <span class="sc-tabs" role="group" aria-label="In die Vitrine stellen">${SHOWCASE_NUMBERS.map((n) => `<button class="sc-tab${inside[n - 1] ? ' on' : ''}" type="button" data-act="sc-toggle" data-id="${esc(c.id)}" data-n="${n}" aria-pressed="${inside[n - 1]}" aria-label="Vitrine ${n}">${n}</button>`).join('')}</span></div>`;
+}
 
 // ---------- Vitrine als Fächer zum Wischen
 
@@ -4155,8 +4186,8 @@ function fanShowHtml(key, game, items) {
     </div>` : ''}
   </div>`;
 }
-function fanHtml(game, show) {
-  return fanShowHtml(game, game, show.map((c) => ({
+function fanHtml(game, n, show) {
+  return fanShowHtml(`${game}:${n}`, game, show.map((c) => ({
     img: photoSrc(c),
     name: c.name,
     attrs: `href="#/karte/${esc(c.id)}"`,
@@ -4174,17 +4205,26 @@ function viewProfile() {
   const evalBadges = evalAllBadges();
   const eqBadges = equippedBadges(evalBadges);
   const unlockedBadges = evalBadges.filter((b) => b.unlocked).length;
-  // Vitrinen untereinander: Pokémon, One Piece, Yu-Gi-Oh!
-  const filled = Games.GAMES.map((g) => ({ g, show: showcaseIds(g.id).map(byId) })).filter((x) => x.show.length);
-  const open = Games.GAMES.filter((g) => gameAll(g.id).length && !showcaseIds(g.id).length);
+  // Vitrinen untereinander: Pokémon, One Piece, Yu-Gi-Oh! Je Spiel fünf, umschaltbar über die Quadrate.
+  const filled = Games.GAMES.filter((g) => hasShowcase(g.id));
+  const open = Games.GAMES.filter((g) => gameAll(g.id).length && !hasShowcase(g.id));
+  let priced = false;
   let showcase;
   if (!cards.length) {
     showcase = `<h2 class="sub-title">Meine Vitrine</h2><div class="empty sc-empty"><div class="ghost-card">${icon.star}</div>
       <p>Hier zeigst du später deine Lieblingskarten. Scann zuerst ein paar Karten.</p></div>`;
   } else {
-    showcase = filled.map(({ g, show }) => `<section class="sc-section">
-      <h2 class="sub-title sc-title">${gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span> <a href="#/vitrine/${g.id}">Bearbeiten</a></h2>
-      ${fanHtml(g.id, show)}</section>`).join('');
+    showcase = filled.map((g) => {
+      const has = SHOWCASE_NUMBERS.map((n) => showcaseIds(g.id, n).length > 0);
+      const n = selectedShowcase(g.id, has);
+      const show = showcaseIds(g.id, n).map(byId);
+      if (show.some((c) => c.price)) priced = true;
+      return `<section class="sc-section">
+      <h2 class="sub-title sc-title">${gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span>${showcaseTabs(g.id, has, n)}</h2>
+      ${show.length ? `${fanHtml(g.id, n, show)}
+      <div class="sc-edit"><a class="link-btn" href="#/vitrine/${g.id}-${n}">${icon.edit}Vitrine ${n} bearbeiten</a></div>`
+        : `<div class="empty sc-empty"><p>Vitrine ${n} ist noch leer.</p><a class="btn primary" href="#/vitrine/${g.id}-${n}">${icon.plus}Karten hineinstellen</a></div>`}</section>`;
+    }).join('');
     if (!filled.length) {
       showcase = `<h2 class="sub-title">Meine Vitrine</h2><div class="empty sc-empty"><div class="ghost-card">${icon.star}</div>
         <p>Such dir deine Lieblingskarten aus und bring sie in deine Reihenfolge. Für jedes Spiel gibt es eine eigene Vitrine.</p>
@@ -4210,13 +4250,18 @@ function viewProfile() {
       <button class="stat" type="button" data-act="toggle-value" aria-pressed="${prefs.hideValue}" aria-label="${prefs.hideValue ? 'Gesamtwert ist ausgeblendet. Anzeigen' : `Gesamtwert ${esc(totalText(cards))}. Ausblenden`}"><span class="n">${esc(totalText(cards, { round: true }))}</span><span class="l">Wert ${prefs.hideValue ? icon.eyeOff : icon.eye}</span></button>
       <a class="stat" href="#/sammlung" data-act="open-collection" data-view="sets"><span class="n">${sets.size}</span><span class="l">Sets</span></a>
     </div>
-    ${showcase}`;
+    ${showcase}
+    ${priced ? priceNote() : ''}`;
 }
 
-function viewShowcaseEdit(gameArg) {
+function viewShowcaseEdit(arg) {
+  const [gameArg, nArg] = String(arg || '').split('-');
   const game = Games.GAMES.some((g) => g.id === gameArg) ? gameArg : 'pokemon';
-  document.title = `${Games.gameName(game)}-Vitrine · Cultor TCG`;
-  const ids = showcaseIds(game);
+  const n = SHOWCASE_NUMBERS.includes(Number(nArg)) ? Number(nArg) : 1;
+  showcaseSel[game] = n; // zurück im Profil liegt die bearbeitete Vitrine vorn
+  document.title = `${Games.gameName(game)}-Vitrine ${n} · Cultor TCG`;
+  const ids = showcaseIds(game, n);
+  const has = SHOWCASE_NUMBERS.map((k) => showcaseIds(game, k).length > 0);
   const chosen = ids.map(byId);
   const others = gameAll(game).filter((c) => !ids.includes(c.id)).sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
   const full = ids.length >= SHOWCASE_MAX;
@@ -4224,21 +4269,22 @@ function viewShowcaseEdit(gameArg) {
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
     <header class="page-hero"><div>
       <p class="eyebrow">${esc(Games.gameName(game))}</p>
-      <h1 class="display">Vitrine</h1>
+      <h1 class="display">Vitrine ${n}</h1>
       <p class="hero-sub">Bis zu ${SHOWCASE_MAX} Lieblingskarten, die erste steht vorn.</p>
     </div></header>
+    <div class="sc-edit-tabs">${showcaseTabs(game, has, n, { act: 'sc-edit-tab' })}</div>
     <h2 class="sub-title">In der Vitrine <span class="count">${ids.length} von ${SHOWCASE_MAX}</span></h2>
     ${chosen.length ? `<ol class="sc-list">${chosen.map((c, i) => `<li>
       <span class="sc-pos" aria-hidden="true">${i + 1}</span>
       <span class="sc-thumb">${cardImg(thumbSrc(c))}</span>
       <span class="sc-info"><b>${esc(c.name)}</b><span>${esc([c.setName, numberLabel(c)].filter(Boolean).join(' · '))}</span></span>
       <span class="sc-btns">
-        <button class="icon-btn" type="button" data-act="sc-up" data-game="${game}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} nach oben" ${i === 0 ? 'disabled' : ''}>${icon.up}</button>
-        <button class="icon-btn" type="button" data-act="sc-down" data-game="${game}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} nach unten" ${i === chosen.length - 1 ? 'disabled' : ''}>${icon.down}</button>
-        <button class="icon-btn" type="button" data-act="sc-remove" data-game="${game}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} aus der Vitrine nehmen">${icon.close}</button>
+        <button class="icon-btn" type="button" data-act="sc-up" data-game="${game}" data-n="${n}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} nach oben" ${i === 0 ? 'disabled' : ''}>${icon.up}</button>
+        <button class="icon-btn" type="button" data-act="sc-down" data-game="${game}" data-n="${n}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} nach unten" ${i === chosen.length - 1 ? 'disabled' : ''}>${icon.down}</button>
+        <button class="icon-btn" type="button" data-act="sc-remove" data-game="${game}" data-n="${n}" data-id="${esc(c.id)}" aria-label="${esc(c.name)} aus der Vitrine nehmen">${icon.close}</button>
       </span></li>`).join('')}</ol>` : '<p class="muted">Noch leer. Tipp unten auf eine Karte, um sie hineinzustellen.</p>'}
     <h2 class="sub-title">Aus deiner Sammlung ${full ? '<span class="count">Vitrine ist voll</span>' : ''}</h2>
-    ${others.length ? `<div class="choice-grid">${others.map((c) => `<button class="choice" type="button" data-act="sc-add" data-game="${game}" data-id="${esc(c.id)}" ${full ? 'disabled' : ''} aria-label="${esc(c.name)} in die Vitrine">
+    ${others.length ? `<div class="choice-grid">${others.map((c) => `<button class="choice" type="button" data-act="sc-add" data-game="${game}" data-n="${n}" data-id="${esc(c.id)}" ${full ? 'disabled' : ''} aria-label="${esc(c.name)} in die Vitrine">
       ${cardImg(thumbSrc(c))}<span><b>${esc(c.name)}</b>${c.price ? esc(fmtPrice(c.price.value, c.price.currency)) : ''}</span></button>`).join('')}</div>`
       : `<p class="muted">${gameCards(game).length ? 'Alle Karten stehen schon in der Vitrine.' : `Du hast noch keine ${esc(Games.gameName(game))}-Karten.`}</p>`}
     <div class="btn-col"><button class="btn primary block" type="button" data-act="back-profile">Fertig</button></div>`;
@@ -4845,21 +4891,22 @@ app.addEventListener('click', async (e) => {
     case 'sc-toggle': {
       const id = el.dataset.id || arg;
       const scGame = el.dataset.game || gameOf(byId(id));
-      const ids = showcaseIds(scGame);
+      const n = Number(el.dataset.n) || 1;
+      const ids = showcaseIds(scGame, n);
       const i = ids.indexOf(id);
       if (act === 'sc-add' || (act === 'sc-toggle' && i < 0)) {
-        if (ids.length >= SHOWCASE_MAX) { toast(`In die Vitrine passen ${SHOWCASE_MAX} Karten. Nimm vorher eine heraus.`); break; }
+        if (ids.length >= SHOWCASE_MAX) { toast(`In eine Vitrine passen ${SHOWCASE_MAX} Karten. Nimm vorher eine heraus.`); break; }
         if (i < 0) ids.push(id);
-        if (act === 'sc-toggle') toast('In die Vitrine gestellt', { label: 'Ansehen', run: () => { location.hash = '#/profil'; } });
+        if (act === 'sc-toggle') toast(`In Vitrine ${n} gestellt`, { label: 'Ansehen', run: () => { showcaseSel[scGame] = n; location.hash = '#/profil'; } });
       } else if (act === 'sc-remove' || act === 'sc-toggle') {
         if (i >= 0) ids.splice(i, 1);
-        if (act === 'sc-toggle') toast('Aus der Vitrine genommen');
+        if (act === 'sc-toggle') toast(`Aus Vitrine ${n} genommen`);
       } else if (act === 'sc-up' && i > 0) {
         [ids[i - 1], ids[i]] = [ids[i], ids[i - 1]];
       } else if (act === 'sc-down' && i >= 0 && i < ids.length - 1) {
         [ids[i + 1], ids[i]] = [ids[i], ids[i + 1]];
       }
-      setShowcase(scGame, ids);
+      setShowcase(scGame, n, ids);
       render();
       // Fokus beim verschobenen Knopf halten, damit man mehrmals tippen kann
       if (act === 'sc-up' || act === 'sc-down') app.querySelector(`[data-act="${act}"][data-id="${CSS.escape(id)}"]:not([disabled])`)?.focus();
@@ -4915,6 +4962,15 @@ app.addEventListener('click', async (e) => {
 
     case 'name':
     case 'profile-edit': openProfileSheet(); break;
+    case 'sc-tab':
+      showcaseSel[el.dataset.key] = Number(el.dataset.n);
+      render();
+      app.querySelector(`[data-act="sc-tab"][data-key="${CSS.escape(el.dataset.key)}"][data-n="${el.dataset.n}"]`)?.focus({ preventScroll: true });
+      break;
+    case 'sc-edit-tab':
+      history.replaceState(history.state, '', `#/vitrine/${el.dataset.key}-${el.dataset.n}`);
+      render();
+      break;
     case 'fan-prev': fanGo(el.closest('[data-fan]'), -1); break;
     case 'fan-next': fanGo(el.closest('[data-fan]'), 1); break;
     case 'model':

@@ -480,6 +480,7 @@ export function openPickFriendSheet(ctx) {
     (snap.dups || []).forEach(push);
     (snap.albums || []).forEach((a) => (a.cards || []).forEach(push));
     Object.values(snap.showcase || {}).forEach((arr) => arr.forEach(push));
+    Object.values(snap.showcaseMore || {}).forEach((rows) => rows.forEach((arr) => arr.forEach(push)));
     const t = q.trim().toLowerCase();
     return (t ? out.filter((c) => `${c.name} ${c.setName || ''}`.toLowerCase().includes(t)) : out).slice(0, 80);
   };

@@ -92,6 +92,7 @@ export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
       updatedAt: Date.now(),
       profile: { name, avatar },
       showcase: {},
+      showcaseMore: {},
       dups: [],
       albums: [],
       wishes: [],
@@ -127,15 +128,18 @@ export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
     profileOut.setCount = new Set(visibleCards.map((c) => `${gameOf(c)}:${c.setId || c.setName}`).filter((k) => !k.endsWith(':'))).size;
   }
 
+  // showcase ist Vitrine 1 (verstehen auch ältere App-Stände), showcaseMore sind die Vitrinen 2 bis 5
   const showcase = {};
+  const showcaseMore = {};
   if (p.showcase && typeof ctx.showcaseIds === 'function') {
     for (const g of Games.GAMES) {
       if (!allowedGames.has(g.id)) continue;
-      const list = (ctx.showcaseIds(g.id) || []).map((id) => byId.get(id))
+      const [first, ...rest] = [1, 2, 3, 4, 5].map((n) => (ctx.showcaseIds(g.id, n) || []).map((id) => byId.get(id))
         .filter((c) => c && allowedGames.has(gameOf(c)) && withinCap(c))
-        .slice(0, 10)
-        .map((c) => packCard(c, packOpts));
-      if (list.length) showcase[g.id] = list;
+        .slice(0, 12)
+        .map((c) => packCard(c, packOpts)));
+      if (first.length) showcase[g.id] = first;
+      if (rest.some((l) => l.length)) showcaseMore[g.id] = rest;
     }
   }
 
@@ -200,6 +204,7 @@ export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
     updatedAt: Date.now(),
     profile: profileOut,
     showcase,
+    showcaseMore,
     dups,
     albums: sharedAlbums,
     wishes: sharedWishes,
@@ -208,6 +213,9 @@ export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
     sets: sharedSets,
   };
 }
+
+// Alle Karten aus allen fünf Vitrinen eines Freundes
+const showcaseCards = (snap) => [...Object.values(snap?.showcase || {}), ...Object.values(snap?.showcaseMore || {}).flat()].flat();
 
 export function computeMatches(friendSnap, ownCards, ownWishes, qtyOf = (c) => Math.max(1, Math.round(Number(c?.qty) || 1))) {
   if (!friendSnap || friendSnap.sharing === false) return { wantFromFriend: [], friendWantsFromMe: [] };
@@ -472,7 +480,7 @@ export function viewFriends(ctx) {
       } else if (snap?.sharing === false) {
         tags.push('Teilen pausiert');
       } else if (snap) {
-        const scCount = Object.values(snap.showcase || {}).reduce((n, l) => n + l.length, 0);
+        const scCount = showcaseCards(snap).length;
         if (scCount) tags.push('Vitrine');
         if (snap.dups?.length) tags.push(`${snap.dups.length} Doppelte`);
         if (snap.albums?.length) tags.push(snap.albums.length === 1 ? snap.albums[0].name : `${snap.albums.length} Alben`);
@@ -567,27 +575,35 @@ export function viewFriendDetail(id, ctx) {
       </section>`);
     }
 
+    let vitrinePrices = false;
     for (const g of Games.GAMES) {
-      const sc = snap.showcase?.[g.id] || [];
-      if (!sc.length) continue;
+      const rows = [snap.showcase?.[g.id] || [], ...(snap.showcaseMore?.[g.id] || [])];
+      const has = ctx.showcaseNumbers.map((n) => !!rows[n - 1]?.length);
+      if (!has.includes(true)) continue;
+      const key = `fr:${f.id}:${g.id}`;
+      let n = ctx.selectedShowcase(key, has);
+      if (!has[n - 1]) n = has.indexOf(true) + 1;
       // Wie im eigenen Profil: Karten im Kreis zum Wischen
-      const items = sc.map((c) => {
+      const items = rows[n - 1].map((c) => {
         const idx = pushCard(c);
         const sub = [c.setName, c.localId].filter(Boolean).join(' · ');
         const price = c.price ? ctx.fmtPrice(c.price.value, c.price.currency) : '';
+        if (price) vitrinePrices = true;
         return {
           img: FriendsNet.friendCardImages(c, 'high'),
           name: c.name,
           attrs: `data-act="fr-card" data-fid="${esc(f.id)}" data-i="${idx}"`,
-          caption: (i, n) => `<b>${esc(c.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}
-            <span class="fan-price">${price ? esc(price) : ''}<span class="muted">${price ? ' · ' : ''}${i + 1} von ${n}</span></span>`,
+          caption: (i, total) => `<b>${esc(c.name)}</b>${sub ? `<span>${esc(sub)}</span>` : ''}
+            <span class="fan-price">${price ? esc(price) : ''}<span class="muted">${price ? ' · ' : ''}${i + 1} von ${total}</span></span>`,
         };
       });
       sections.push(`<section class="sc-section fr-sec">
-        <h2 class="sub-title sc-title">${ctx.gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span></h2>
-        ${ctx.fanShowHtml(`fr:${f.id}:${g.id}`, g.id, items)}
+        <h2 class="sub-title sc-title">${ctx.gameBadge(g.id, 'sm')}<span>Vitrine · ${esc(g.name)}</span>${ctx.showcaseTabs(key, has, n, { lockEmpty: true })}</h2>
+        ${ctx.fanShowHtml(`${key}:${n}`, g.id, items)}
       </section>`);
     }
+    // Cardmarket verlangt den Quellenhinweis überall, wo Preise stehen
+    if (vitrinePrices) sections.push('<p class="muted small price-note">Preise: Cardmarket, einmal am Tag abgeglichen (bei manchen Karten TCGplayer).</p>');
 
     if (snap.dups?.length) {
       sections.push(`<section class="fr-sec">
@@ -953,7 +969,7 @@ export function openPrivacySheet(ctx, friendId = null) {
         return;
       }
       const snap = buildSnapshotFor(f || null, ctx, p);
-      const scN = Object.values(snap.showcase || {}).reduce((n, l) => n + l.length, 0);
+      const scN = showcaseCards(snap).length;
       const bits = [];
       if (snap.profile?.badges?.length) bits.push(`Abzeichen ${snap.profile.badges.length}`);
       if (scN) bits.push(`Vitrine ${scN}`);

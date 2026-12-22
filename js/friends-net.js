@@ -6,7 +6,7 @@ import { FIREBASE } from './firebase-config.js';
 
 const STORAGE_KEY = 'karten.social';
 const INVITE_DAYS = 7;
-const MAX_ARRAY = { showcase: 10, dups: 500, albums: 30, wishes: 300, sealed: 300, collection: 600, sets: 200 };
+const MAX_ARRAY = { showcase: 12, dups: 500, albums: 30, wishes: 300, sealed: 300, collection: 600, sets: 200 };
 
 const GAMES_LIST = ['pokemon', 'onepiece', 'yugioh'];
 const GAMES_SET = new Set(GAMES_LIST);
@@ -144,6 +144,18 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
       }
     }
   }
+  const showcaseMore = {};
+  if (sharing && isPlainObj(raw.showcaseMore)) {
+    for (const g of GAMES_SET) {
+      if (!Array.isArray(raw.showcaseMore[g])) continue;
+      // Genau vier Plätze (Vitrine 2 bis 5), leere bleiben leer, damit die Nummern stimmen
+      const rows = [0, 1, 2, 3].map((k) => {
+        const row = raw.showcaseMore[g][k];
+        return Array.isArray(row) ? row.slice(0, MAX_ARRAY.showcase).map(sanitizeCard).filter(Boolean) : [];
+      });
+      if (rows.some((l) => l.length)) showcaseMore[g] = rows;
+    }
+  }
   const listOf = (arr, limit, fn) => (sharing && Array.isArray(arr) ? arr.slice(0, limit).map(fn).filter(Boolean) : []);
   const dups = listOf(raw.dups, MAX_ARRAY.dups, sanitizeCard);
   const albums = [];
@@ -176,6 +188,7 @@ export function sanitizeFriendSnap(raw, fallbackName = '') {
         : {}),
     },
     showcase,
+    showcaseMore,
     dups,
     albums,
     wishes,
