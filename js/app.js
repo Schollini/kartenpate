@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.21';
+export const APP_VERSION = '2.15.22';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4967,13 +4967,13 @@ app.addEventListener('click', async (e) => {
       const before = Deals.loaded()?.updated;
       toast('Prüfe auf neue Preise …');
       const d = await Deals.load({ force: true });
+      dealsShown = 60;
       render();
-      toast(!d ? 'Keine Verbindung, später nochmal versuchen' : d.updated !== before ? 'Neue Schnäppchen geladen' : 'Schon aktuell. Cardmarket veröffentlicht die Preise nur einmal am Tag (nachts).');
+      const n = d ? Deals.matches().length : 0;
+      const mine = `${plural(n, 'Treffer', 'Treffer')} mit deinen Einstellungen`;
+      toast(!d ? 'Keine Verbindung, später nochmal versuchen' : d.updated !== before ? `Neue Preise geladen: ${mine}` : `Nichts Neues von Cardmarket (nur einmal am Tag nachts). Jetzt: ${mine}`);
       break;
     }
-    case 'deals-cond':
-      openChoiceSheet('Mindestzustand', Deals.CONDS.map(([k, n]) => [k, k ? `${n} oder besser` : n]), Deals.getPrefs().cond, (v) => { Deals.setPrefs({ cond: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in diesem Zustand oder besser.');
-      break;
     case 'deals-lang': {
       // Mehrfachauswahl: jede Sprache einzeln an- oder abwählen, nichts gewählt = egal
       let sel = Deals.getPrefs().lang.split(',').filter(Boolean);

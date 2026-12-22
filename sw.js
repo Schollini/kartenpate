@@ -1,7 +1,7 @@
 // Offline-Unterstützung (wie bei Pflanzpate).
 // Normal gilt: erst das Netz, damit neue Versionen sofort ankommen. Antwortet das Netz beim Start
 // nicht schnell genug, startet die App aus dem Zwischenspeicher, komplett aus einem Stand.
-const CACHE = 'karten-2.15.21';
+const CACHE = 'karten-2.15.22';
 const ASSETS = [
   './',
   './index.html',
