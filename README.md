@@ -2,7 +2,7 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
-## Neu in 2.15.19 (und 2.15.18): Karten sicherer erkennen, versiegelte Boxen im normalen Scan
+## Neu in 2.15.20 (und 2.15.18, 2.15.19): Karten sicherer erkennen, versiegelte Boxen im normalen Scan
 
 Rückmeldung: Vor allem One-Piece-Karten machten Probleme, versiegelte Boxen (One Piece, Yu-Gi-Oh!) wurden gar nicht erkannt.
 

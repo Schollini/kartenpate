@@ -616,7 +616,8 @@ const PICK_SCHEMA = {
   required: ['best', 'others', 'sure'],
 };
 
-export async function pickSealed(photoBlob, seen, names, { timeoutMs = 60000 } = {}) {
+// Höchstens 15 Sekunden: Die Vorauswahl nach Namen ist schon gut, und bestätigt wird das Produkt ohnehin von Hand.
+export async function pickSealed(photoBlob, seen, names, { timeoutMs = 15000 } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const prompt = [
     'Auf dem Foto ist ein versiegeltes Sammelkarten-Produkt. Gelesen wurde bisher: ' + JSON.stringify({ name: seen.name, nameEn: seen.nameEn, setName: seen.setName, setCode: seen.setCode, type: seen.type, language: seen.language }) + '.',
@@ -635,7 +636,7 @@ export async function pickSealed(photoBlob, seen, names, { timeoutMs = 60000 } =
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: PICK_SCHEMA, temperature: 0 },
   }, controller.signal, model, undefined, STALL_MS.single);
   try {
-    const { data } = await withFallback(run, controller.signal);
+    const { data } = await withFallback(run, controller.signal, { hedgeMs: 6000 });
     const r = parseJson(textOf(data)) || {};
     const ok = (i) => Number.isInteger(i) && i >= 0 && i < names.length;
     return {
