@@ -2,6 +2,10 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.17: Wertverlauf der Sammlung
+
+Ein Tipp auf „Deine Sammlung“ auf der Startseite öffnet den Verlauf des Gesamtwerts (7 Tage, 30 Tage, alles), getrennt nach neuen Karten und Preisänderungen. Berechnet aus den je Karte gemerkten Preisen; entfernte oder verkaufte Karten fehlen auch rückwirkend. „Depot-Verlauf“ unter Kurse rechnet jetzt genauso.
+
 ## Neu in 2.15.13: Set-Logos für (fast) alle Sets
 
 Wunsch: In der Set-Liste fehlten bei vielen Sets die Logos (z. B. Promos, ältere Sets), stattdessen stand nur das Kürzel da.
