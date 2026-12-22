@@ -7,11 +7,15 @@ const KEY = 'karten.deals';
 const DEFAULTS = { on: true, games: GAMES.map((g) => g.id), min: 15, level: 'normal', cond: '', lang: '' };
 
 // Strenge: „ab“ höchstens so viel vom üblichen Preis und vom gestrigen „ab“
+// Vierter Wert: Anteil am üblichen Preis, fünfter: Anteil am gestrigen „ab“, sechster: auch Karten, die nur länger günstig sind
 export const LEVELS = [
-  ['loose', 'Locker', 'Ab 25 % unter dem üblichen Preis', 0.75, 0.85],
-  ['normal', 'Normal', 'Ab 35 % unter dem üblichen Preis, deutlich günstiger als gestern', 0.65, 0.75],
-  ['strict', 'Nur Krasses', 'Mindestens halber Preis, viel günstiger als gestern', 0.5, 0.6],
+  ['all', 'Alles Günstige', 'Auch Karten, die schon länger weit unter dem üblichen Preis stehen', 0.85, 0.95, true],
+  ['wide', 'Breit', 'Ab 15 % unter dem üblichen Preis, schon bei kleinem Fall seit gestern', 0.85, 0.95, false],
+  ['loose', 'Locker', 'Ab 25 % unter dem üblichen Preis', 0.75, 0.85, false],
+  ['normal', 'Normal', 'Ab 35 % unter dem üblichen Preis, deutlich günstiger als gestern', 0.65, 0.75, false],
+  ['strict', 'Nur Krasses', 'Mindestens halber Preis, viel günstiger als gestern', 0.5, 0.6, false],
 ];
+export const STALE_SHARE = 0.6; // „länger günstig“: höchstens 60 % des üblichen Preises
 export const MINS = [5, 15, 50, 100];
 
 // Cardmarket-Skala, Nummern wie im Filter von Cardmarket (minCondition)
@@ -75,6 +79,7 @@ export const loaded = () => cache;
 
 const toDeal = (r) => ({
   game: r[0], id: r[1], name: r[2], exp: r[3], low: r[4], before: r[5], usual: r[6], sold: r[7],
+  fresh: r[8] !== 0, // false = nur länger günstig, nicht seit gestern gefallen
   off: 1 - r[4] / r[6],
 });
 
@@ -83,8 +88,16 @@ export function matches(p = getPrefs(), data = cache) {
   if (!data?.deals) return [];
   const lv = LEVELS.find(([k]) => k === p.level) || LEVELS[1];
   return data.deals.map(toDeal)
-    .filter((d) => p.games.includes(d.game) && d.usual >= p.min && d.low <= lv[3] * d.usual && d.low <= lv[4] * d.before)
+    .filter((d) => p.games.includes(d.game) && d.usual >= p.min
+      && (d.fresh ? d.low <= lv[3] * d.usual && d.low <= lv[4] * d.before : lv[5] && d.low <= STALE_SHARE * d.usual))
     .sort((a, b) => (b.usual - b.low) - (a.usual - a.low));
+}
+
+// Wie viele Treffer hätte jede Strenge mit den übrigen Einstellungen? (für die Auswahl)
+export function countsByLevel(p = getPrefs(), data = cache) {
+  const out = {};
+  for (const [k] of LEVELS) out[k] = matches({ ...p, level: k }, data).length;
+  return out;
 }
 
 // Direkter Cardmarket-Link, gleich gefiltert auf Mindestzustand und Sprache

@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.13';
+export const APP_VERSION = '2.15.15';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -751,6 +751,7 @@ function moversStrip() {
 // ---------- Schnäppchen-Alarm (auffällige Angebote über alle Karten, js/deals.js)
 
 let dealsRequested = false;
+let dealsShown = 60;
 function ensureDeals() {
   if (dealsRequested || Deals.loaded()) return;
   dealsRequested = true;
@@ -763,7 +764,7 @@ function dealRow(d, p) {
     <span class="deal-info"><span class="deal-top"><b>${esc(d.name)}</b><span class="deal-pct">${esc(pctOff(d))}</span></span>
       <small>${esc([d.exp, Games.gameName(d.game)].filter(Boolean).join(' · '))}</small>
       <span class="deal-price">ab <b>${esc(fmtMoney(d.low))}</b> · üblich <s>${esc(fmtMoney(d.usual))}</s></span>
-      <small>Gestern noch ab ${esc(fmtMoney(d.before))}</small></span>
+      <small>${d.fresh ? `Gestern noch ab ${esc(fmtMoney(d.before))}` : 'Schon länger günstig'}</small></span>
     ${icon.external}</a>`;
 }
 function dealsSection() {
@@ -792,12 +793,13 @@ function viewDeals() {
   if (!p.on) body = '<p class="muted">Der Schnäppchen-Alarm ist aus.</p>';
   else if (!data) body = '<p class="muted">Schnäppchen werden geladen …</p>';
   else if (!list.length) body = `<p class="muted">Heute ist nichts auffällig${p.level === 'strict' || p.min >= 50 ? '. Mit lockereren Einstellungen findest du mehr' : ''}.</p>`;
-  else body = `<div class="deal-list">${list.slice(0, 60).map((d) => dealRow(d, p)).join('')}</div>`;
+  else body = `<div class="deal-list">${list.slice(0, dealsShown).map((d) => dealRow(d, p)).join('')}</div>${list.length > dealsShown ? `<button class="set-row" type="button" data-act="deals-more"><span class="k">Mehr anzeigen</span><span class="v">${list.length - dealsShown} weitere${icon.chevron}</span></button>` : ''}`;
   return `
     <div class="top-bar"><button class="glass-btn" type="button" data-act="back-home" aria-label="Zurück">${icon.back}</button></div>
     <header class="page-hero"><div><h1 class="display">Schnäppchen</h1>
       <p class="muted">Auffällige Angebote über alle Karten auf Cardmarket${when ? `, Stand ${esc(when)}` : ''}.</p></div></header>
     <div class="set-list">
+      <button class="set-row" type="button" data-act="deals-refresh"><span class="k">${icon.refresh || icon.sparkle}Jetzt aktualisieren</span><span class="v">${when ? esc(when) : ''}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="deals-toggle" aria-pressed="${p.on}"><span class="k">${icon.tag}Schnäppchen-Alarm</span><span class="v">${p.on ? 'An' : 'Aus'}</span></button>
       ${p.on ? `<button class="set-row" type="button" data-act="deals-games"><span class="k">${icon.cards}Spiele</span><span class="v">${esc(gamesTxt)}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="deals-min"><span class="k">${icon.star}Karten ab Wert</span><span class="v">${p.min} €${icon.chevron}</span></button>
@@ -807,7 +809,7 @@ function viewDeals() {
     </div>
     ${p.on && list.length ? `<h2 class="sub-title">${plural(list.length, 'Treffer', 'Treffer')}</h2>` : ''}
     ${body}
-    <p class="muted small deals-note">So entsteht die Liste: Einmal am Tag prüft die App alle Karten auf Cardmarket. Gezeigt wird nur, was seit gestern plötzlich deutlich günstiger angeboten wird als üblich.
+    <p class="muted small deals-note">So entsteht die Liste: Cardmarket veröffentlicht seine Preise einmal am Tag (nachts), morgens prüft die App alle Karten. Gezeigt wird, was seit gestern deutlich günstiger angeboten wird als üblich. Mit „Alles Günstige“ kommen auch Karten dazu, die schon länger weit unter dem üblichen Preis stehen (dort kann auch mal ein beschädigtes oder fremdsprachiges Angebot dabei sein). „Jetzt aktualisieren“ holt den neuesten Stand, falls er schon da ist.
       „ab“ ist das günstigste Angebot, egal in welchem Zustand oder welcher Sprache. Ein Tipp öffnet Cardmarket schon gefiltert auf deinen Mindestzustand und deine Sprache: Dort siehst du, ob das Schnäppchen für dich wirklich da ist.</p>`;
 }
 
@@ -4811,9 +4813,20 @@ app.addEventListener('click', async (e) => {
     case 'deals-min':
       openChoiceSheet('Karten ab Wert', Deals.MINS.map((m) => [String(m), `ab ${m} €`]), String(Deals.getPrefs().min), (v) => { Deals.setPrefs({ min: Number(v) }); render(); }, 'Nur Karten, die üblicherweise mindestens so viel wert sind.');
       break;
-    case 'deals-level':
-      openChoiceSheet('Wie streng', Deals.LEVELS.map(([k, n, d]) => [k, `${n}: ${d}`]), Deals.getPrefs().level, (v) => { Deals.setPrefs({ level: v }); render(); });
+    case 'deals-level': {
+      const cnt = Deals.countsByLevel();
+      openChoiceSheet('Wie streng', Deals.LEVELS.map(([k, n, d]) => [k, `${n} (${cnt[k]}): ${d}`]), Deals.getPrefs().level, (v) => { Deals.setPrefs({ level: v }); dealsShown = 60; render(); }, 'In Klammern: so viele Treffer gibt es heute mit deinen übrigen Einstellungen.');
       break;
+    }
+    case 'deals-more': dealsShown += 60; render(); break;
+    case 'deals-refresh': {
+      const before = Deals.loaded()?.updated;
+      toast('Prüfe auf neue Preise …');
+      const d = await Deals.load({ force: true });
+      render();
+      toast(!d ? 'Keine Verbindung, später nochmal versuchen' : d.updated !== before ? 'Neue Schnäppchen geladen' : 'Schon aktuell. Cardmarket veröffentlicht die Preise nur einmal am Tag (nachts).');
+      break;
+    }
     case 'deals-cond':
       openChoiceSheet('Mindestzustand', Deals.CONDS.map(([k, n]) => [k, k ? `${n} oder besser` : n]), Deals.getPrefs().cond, (v) => { Deals.setPrefs({ cond: v }); render(); }, 'Cardmarket öffnet sich dann nur mit Angeboten in diesem Zustand oder besser.');
       break;
