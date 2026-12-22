@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.22';
+export const APP_VERSION = '2.15.23';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -695,6 +695,10 @@ function viewStart() {
     ${moversStrip()}`;
 }
 
+// Cardmarket verlangt, dass Nutzer offen erfahren, woher die Preise kommen
+const PRICE_NOTE = 'Preise: Cardmarket, einmal am Tag abgeglichen (bei manchen Karten TCGplayer).';
+const priceNote = (cls = '') => `<p class="muted small price-note ${cls}">${PRICE_NOTE}</p>`;
+
 // Wertkarte oben auf der Startseite: Gesamtwert und Veränderung
 function dayChange() {
   const today = todayISO();
@@ -728,7 +732,7 @@ function valueCard() {
     <button class="vc-value" type="button" data-act="value-history" aria-label="${hidden ? 'Wertverlauf, Wert ist ausgeblendet' : `Gesamtwert ${esc(fmtMoney(totalValue(cards)))}. Wertverlauf ansehen`}"><span>${hidden ? `${HIDDEN} €` : esc(fmtMoney(totalValue(cards)))}</span><small>Verlauf ${icon.chevron}</small></button>
     <div class="vc-bottom"><span>${plural(countOf(onlyCards()), 'Karte', 'Karten')}${nSealed ? ` · ${nSealed} Sealed` : ''}${nGames > 1 ? ` in ${nGames} Spielen` : ''}</span>
       ${ch ? `<a class="vc-move ${dir}" href="#/sammlung" data-act="open-collection" data-view="kurse"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span> ${esc(fmtPct(ch.pct).replace(/^[+−-]/, ''))} ${esc(ch.label)}</a>` : ''}</div>
-  </div>`;
+  </div>${priceNote('vc-note')}`;
 }
 
 // Größter Gewinner und Verlierer
@@ -1970,6 +1974,7 @@ function viewCollection() {
     </div>
     ${cards.length ? `<div class="hero-actions"><button class="round-btn ${refreshing ? 'spin' : ''}" type="button" data-act="refresh" aria-label="Preise aktualisieren">${icon.refresh}</button></div>` : ''}
   </header>
+  ${own.length ? priceNote() : ''}
   ${gameSwitch()}`;
   const view = own.length ? collView() : ['wishes', 'sealed'].includes(collView()) ? collView() : '';
   const nWish = gameWishes().length;
@@ -2304,7 +2309,7 @@ function wishesHtml() {
   return `<button class="btn outline block" type="button" data-act="wish-add">${icon.plus}Karte auf die Wunschliste</button>
     ${list.length ? `${hits.length ? `<p class="muted small wish-hits">${icon.heart}${plural(hits.length, 'Karte ist', 'Karten sind')} unter deinem Zielpreis.</p>` : ''}
       <div class="card-grid wish-grid">${list.map(wishTile).join('')}</div>
-      <p class="muted small" style="margin-top:16px">Die Preise werden zusammen mit deiner Sammlung aktualisiert. Leg auf der Karte einen Zielpreis fest, dann sagt dir die App, wenn sie darunter fällt.</p>`
+      <p class="muted small" style="margin-top:16px">Die Preise (Cardmarket, einmal am Tag, bei manchen Karten TCGplayer) werden zusammen mit deiner Sammlung aktualisiert. Leg auf der Karte einen Zielpreis fest, dann sagt dir die App, wenn sie darunter fällt.</p>`
     : `<div class="empty album-empty"><p>Hier sammelst du Karten, die du noch suchst. Die App beobachtet ihren Preis und sagt dir, wenn eine günstiger wird.</p></div>`}`;
 }
 

@@ -655,6 +655,7 @@ export function viewFriendDetail(id, ctx) {
             ${sortOpts.map(([val, lbl]) => `<option value="${val}"${activeSort === val ? ' selected' : ''}>${esc(lbl)}</option>`).join('')}
           </select>
         </div>
+        ${hasPrices ? '<p class="muted small price-note">Preise: Cardmarket, einmal am Tag abgeglichen (bei manchen Karten TCGplayer).</p>' : ''}
       </div>`;
 
       const contentHtml = activeMode === 'cards'

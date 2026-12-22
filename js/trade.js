@@ -311,6 +311,8 @@ export function viewTrade(partnerArg, ctx) {
       </div>
     </div>
 
+    <p class="muted small price-note">Preise: Cardmarket, einmal am Tag abgeglichen (bei manchen Karten TCGplayer).</p>
+
     <section class="tr-sec">
       <div class="tr-sec-head">
         <h2 class="sub-title">Ich gebe <span class="count">${draft.give.reduce((n, x) => n + x.qty, 0)}</span></h2>
