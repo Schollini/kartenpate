@@ -277,7 +277,7 @@ const CARD_RULES = [
   '- Pokémon: number und total aus der Sammlernummer unten, z. B. „025/165“ (number vor dem Schrägstrich, total danach; bei Promos ohne Schrägstrich total leer). setCode ist das kleine Kürzel aus drei Buchstaben daneben (z. B. „PAL“), bei älteren Karten leer. cardCode leer.',
   '- One Piece: cardCode ist die Kartennummer ganz unten rechts neben der Seltenheit, z. B. „OP01-120“, „ST10-001“, „EB01-012“, „PRB01-001“ oder „P-001“. Vorn stehen die Buchstaben OP, ST, EB oder PRB und zwei Ziffern, nach dem Bindestrich drei Ziffern. Die Schrift ist sehr klein: Lies jede Ziffer einzeln und verwechsle 0, 6, 8 und 9 sowie 1 und 7 nicht. Die Nummer steht auf Karten jeder Sprache in lateinischen Zeichen. number, total und setCode leer.',
   '- One Piece, name: der große Name unten in der Mitte, ohne die Zeile mit Typ oder Gruppe (z. B. „Straw Hat Crew“). nameEn in der offiziellen Schreibweise mit Punkten, z. B. „Monkey.D.Luffy“, „Portgas.D.Ace“, „Trafalgar Law“. Bei japanischen Karten übersetzt du den Namen.',
-  '- One Piece, rarityMark und version: Schau genau auf das Seltenheitszeichen bei der Kartennummer. Steht dort zusätzlich ein Stern, ist es „parallel“. Steht dort „SP“ oder ist es ein Steckbrief (Wanted Poster), ist es „sp“. Besteht der Hintergrund aus Manga-Seiten in Schwarz-Weiß, ist es „manga“. Trägt die Karte einen Aufdruck wie „WINNER“, „FINALIST“, „PARTICIPANT“, „JUDGE“ oder ein Turnier-Logo, ist es „promo“. Ohne Stern und Aufdruck ist es „normal“. Kannst du die Stelle nicht erkennen, „unknown“. Dass die Karte glänzt, sagt nichts über die Ausgabe. altArt ist true bei „parallel“, „sp“ und „manga“.',
+  '- One Piece, rarityMark und version: Schau genau auf das Seltenheitszeichen bei der Kartennummer. Steht dort zusätzlich ein Stern, ist es „parallel“. Steht dort „SP“ oder ist es ein Steckbrief (Wanted Poster), ist es „sp“. Besteht der Hintergrund aus Manga-Seiten in Schwarz-Weiß, ist es „manga“. Trägt die Karte einen Aufdruck wie „WINNER“, „FINALIST“, „PARTICIPANT“, „JUDGE“ oder ein Turnier-Logo, ist es „promo“. Sonst „unknown“, denn bei frühen Sets haben auch Parallel-Karten keinen Stern. Erfinde keinen Stern. Dass die Karte glänzt oder das Bild bis zum Rand geht, sagt nichts über die Ausgabe. altArt ist true bei „parallel“, „sp“ und „manga“.',
   '- One Piece, DON!!-Karten haben keine Kartennummer: name und nameEn „DON!! Card“, dahinter in Klammern die abgebildete Figur, z. B. „DON!! Card (Luffy)“. cardCode leer.',
   '- Yu-Gi-Oh!: cardCode ist der Set-Code rechts unter dem Bild (bei Pendel-Karten links unten), z. B. „LOB-DE001“, „MP23-EN045“ oder „SS01-DEA01“. Nicht die achtstellige Zahl unten links nehmen. Lies jede Ziffer einzeln. nameEn ist der offizielle englische Kartenname. number, total und setCode leer.',
   '- finish (nur Pokémon): Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, „holo“. Kein Glanz: „normal“. Unsicher oder anderes Spiel: „unknown“.',
@@ -349,12 +349,12 @@ const s = (v) => (typeof v === 'string' ? v.trim() : '');
 // Ausgabe einer One-Piece-Karte: Was gedruckt ist (Stern, „SP“), zählt mehr als die Einschätzung der KI
 function versionOf(raw, mark) {
   if (raw?.game !== 'onepiece') return 'unknown';
-  const v = ['normal', 'parallel', 'sp', 'manga', 'promo'].includes(raw?.version) ? raw.version : 'unknown';
+  const v = raw?.version;
   if (v === 'manga' || v === 'promo') return v;
   if (/\bSP\b/.test(mark)) return 'sp';
   if (/[★☆*]|\bTR\b/.test(mark)) return v === 'sp' ? 'sp' : 'parallel';
-  // „normal“, aber zugleich anders gestaltet: widerspricht sich, lieber nachfragen
-  return v === 'normal' && raw?.altArt === true ? 'unknown' : v;
+  // Ohne Stern bleibt es offen: Parallel-Karten der frühen Sets (OP01 …) haben keinen, und geraten wäre teuer
+  return v === 'sp' ? 'sp' : 'unknown';
 }
 
 function normalize(raw) {

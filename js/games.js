@@ -288,7 +288,7 @@ function nameFits(ai, name) {
 // die App zeigt sie zuerst, fragt aber nach. mismatch: Name und Nummer passen nicht zusammen, genauer hinsehen.
 export async function findOnePiece(ai) {
   const code = readOpCode(ai.cardCode) || readOpCode(ai.number);
-  const version = ai.version || (ai.altArt ? 'parallel' : 'unknown');
+  const version = ai.version || 'unknown';
   let list = code ? await opVersions(code, ai) : [];
   // Nummern aus der Cardmarket-Liste haben keinen Namen zum Vergleichen
   const checkable = list.length > 0 && !list[0].listOnly;

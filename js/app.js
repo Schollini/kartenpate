@@ -1292,7 +1292,7 @@ function viewScan() {
 function opText(list) {
   if (new Set(list.map((d) => d.code)).size > 1) return 'Die Nummer war nicht sicher zu lesen. Vergleich die Nummer unten rechts und tipp auf deine Karte.';
   if (list.length === 1) return 'Schau kurz, ob es die richtige ist, und tipp sie an.';
-  return 'Diese Karte gibt es in mehreren Versionen. Tipp auf deine. Ein Stern neben der Seltenheit unten rechts heißt Parallel.';
+  return 'Diese Karte gibt es in mehreren Versionen. Vergleich das Bild und tipp auf deine.';
 }
 function detailLine(d) {
   const set = d.set?.name || d.setName || '';
