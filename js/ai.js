@@ -180,6 +180,14 @@ export function freeAt() {
 
 const retryable = (ex) => ex instanceof AiError && (ex.status >= 500 || ex.status === 429 || ex.status === 404);
 
+// Überlastete Modelle (Google meldet „high demand“ oder antwortet gar nicht) kommen für ein paar Minuten
+// ans Ende der Reihe. Sonst wartet jeder Scan aufs Neue über eine Minute auf dasselbe Modell.
+const BUSY_MS = 5 * 60000;
+const busyUntil = new Map();
+const isBusy = (id) => (busyUntil.get(id) || 0) > Date.now();
+// Ist in dieser Anfrage schon ein Modell überlastet, beim nächsten nicht so lange auf eine Antwort warten
+const HURRY_MS = 25000;
+
 // Erst das gewählte Modell (bei Serverfehler zweimal), danach die anderen.
 // strong: nicht auf das einfachere Modell (Flash-Lite) ausweichen, das Karten schlechter liest.
 // Dann lieber mit „Kontingent aufgebraucht“ abbrechen, und der Stapel wartet.
@@ -192,7 +200,8 @@ async function withFallback(run, signal, { strong = false } = {}) {
   // Nummer im Katalog eindeutig trifft, alles andere steht unter „Bitte prüfen“.
   if (strong && all.every((id) => isExhausted(id))) all = [...all, ...MODELS.map((m) => m.id).filter((id) => isLite(id) && !all.includes(id))];
   // Modelle mit aufgebrauchtem Tageslimit gar nicht erst fragen
-  const order = all.filter((id) => !isExhausted(id));
+  const free = all.filter((id) => !isExhausted(id));
+  const order = [...free.filter((id) => !isBusy(id)), ...free.filter(isBusy)];
   if (!order.length) {
     const err = new AiError('Das kostenlose Tageslimit von Google für die KI ist für heute aufgebraucht. Morgen geht es wieder.');
     err.status = 429;
@@ -201,14 +210,19 @@ async function withFallback(run, signal, { strong = false } = {}) {
   }
   let lastErr;
   let allDaily = true;
+  let hurry = order.some(isBusy);
   for (const model of order) {
+    const last = model === order[order.length - 1];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
-        return { data: await run(model), model };
+        const data = await run(model, hurry && !last ? HURRY_MS : 0);
+        busyUntil.delete(model);
+        return { data, model };
       } catch (ex) {
         lastErr = ex;
         if (!retryable(ex)) throw ex;
         if (!ex.daily) allDaily = false;
+        if (ex.status >= 500) { busyUntil.set(model, Date.now() + BUSY_MS); hurry = true; }
         // Kein Warten auf ein hängendes oder gesperrtes Modell: gleich das nächste
         if (ex.status === 404 || ex.status === 429 || ex.stalled) break;
         if (attempt === 0) await sleep(2000, signal);
@@ -380,19 +394,19 @@ export async function identifyCard(photoBlob, { timeoutMs = 140000, strong = fal
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = async (model) => {
+  const run = async (model, maxStall) => {
     try {
       return await call({
         contents: [{ role: 'user', parts: [imagePart, { text: PROMPT }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SCHEMA, temperature: 0.1 },
-      }, controller.signal, model);
+      }, controller.signal, model, undefined, maxStall || STALL_MS.single);
     } catch (ex) {
       // Falls das Modell das Schema-Feld nicht kennt: Schema als Text mitgeben
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [imagePart, { text: `${PROMPT}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model);
+      }, controller.signal, model, undefined, maxStall || STALL_MS.single);
     }
   };
   try {
@@ -408,18 +422,18 @@ export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = fa
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = async (model) => {
+  const run = async (model, maxStall) => {
     try {
       return await call({
         contents: [{ role: 'user', parts: [imagePart, { text: MULTI_PROMPT }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: MULTI_SCHEMA, temperature: 0.1 },
-      }, controller.signal, model, undefined, STALL_MS.multi);
+      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
     } catch (ex) {
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [imagePart, { text: `${MULTI_PROMPT}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(MULTI_SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model, undefined, STALL_MS.multi);
+      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
     }
   };
   try {
@@ -453,18 +467,18 @@ export async function identifyEach(blobs, { timeoutMs = 220000, strong = false }
   }
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = async (model) => {
+  const run = async (model, maxStall) => {
     try {
       return await call({
         contents: [{ role: 'user', parts: [...parts, { text: EACH_PROMPT(blobs.length) }] }],
         generationConfig: { responseMimeType: 'application/json', responseJsonSchema: EACH_SCHEMA, temperature: 0.1 },
-      }, controller.signal, model, undefined, STALL_MS.multi);
+      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
     } catch (ex) {
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
         contents: [{ role: 'user', parts: [...parts, { text: `${EACH_PROMPT(blobs.length)}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(EACH_SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
-      }, controller.signal, model, undefined, STALL_MS.multi);
+      }, controller.signal, model, undefined, maxStall || STALL_MS.multi);
     }
   };
   try {
@@ -559,10 +573,10 @@ export async function identifySealed(photoBlob, { timeoutMs = 90000 } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => call({
+  const run = (model, maxStall) => call({
     contents: [{ role: 'user', parts: [imagePart, { text: SEALED_PROMPT }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: SEALED_SCHEMA, temperature: 0.1 },
-  }, controller.signal, model);
+  }, controller.signal, model, undefined, maxStall || STALL_MS.single);
   try {
     const { data } = await withFallback(run, controller.signal);
     const r = parseJson(textOf(data)) || {};
@@ -598,10 +612,10 @@ export async function pickSealed(photoBlob, seen, names, { timeoutMs = 60000 } =
   ].join('\n');
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
-  const run = (model) => call({
+  const run = (model, maxStall) => call({
     contents: [{ role: 'user', parts: [imagePart, { text: prompt }] }],
     generationConfig: { responseMimeType: 'application/json', responseJsonSchema: PICK_SCHEMA, temperature: 0 },
-  }, controller.signal, model);
+  }, controller.signal, model, undefined, maxStall || STALL_MS.single);
   try {
     const { data } = await withFallback(run, controller.signal);
     const r = parseJson(textOf(data)) || {};

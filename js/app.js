@@ -3529,11 +3529,14 @@ async function runSealedScan(token) {
     // 1. Breite Vorauswahl aus dem Katalog, 2. die KI sucht mit dem Foto das passende Produkt heraus
     const list = await Sealed.shortlist(ai);
     let pick = { best: -1, others: [], sure: false };
-    if (list.length) pick = await AI.pickSealed(s.blob, ai, list.map((x) => x.n)).catch(() => pick);
+    let picked = false;
+    if (list.length) pick = await AI.pickSealed(s.blob, ai, list.map((x) => x.n)).then((r) => { picked = true; return r; }, () => pick);
     if (sealedScan?.token !== token) return;
     const chosen = [pick.best, ...pick.others].filter((i) => i >= 0).map((i) => list[i]);
     const rest = (await Sealed.matchAi(ai)).filter((x) => !chosen.includes(x));
-    s.best = pick.best >= 0 ? list[pick.best] : null;
+    // Antwortet die KI beim Aussuchen nicht (überlastet), den besten Namens-Treffer vorschlagen
+    if (!picked && rest.length) chosen.push(rest.shift());
+    s.best = pick.best >= 0 ? list[pick.best] : !picked ? chosen[0] || null : null;
     s.candidates = [...chosen, ...rest].slice(0, 12);
     s.status = 'choose';
   } catch (ex) {
