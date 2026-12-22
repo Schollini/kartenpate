@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.13';
+export const APP_VERSION = '2.15.14';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -958,7 +958,7 @@ function updateJobsPill() {
   const showBatch = !!batch && page !== 'stapel';
   const parked = showBatch && batch.stopped && batch.daily ? batch.items.filter((x) => x.status === 'wait').length : 0;
   const bOpen = showBatch && !parked ? batch.items.filter((x) => ['wait', 'reading', 'matching', 'reread'].includes(x.status)).length : 0;
-  const bHelp = showBatch ? batch.items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length : 0;
+  const bHelp = showBatch ? batch.items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error', 'sealed'].includes(x.status)).length : 0;
   const n = busy.length + bOpen;
   let text = '';
   let spin = false;
@@ -986,8 +986,18 @@ async function runScan(s) {
     if (!s.aiBlob) s.aiBlob = await Img.prepareForAi(s.file, Img.FULL_PHOTO_SIDE);
     if (!alive(s)) return;
     if (!s.ai) {
-      const { cards: found } = await AI.identifyCards(s.aiBlob);
+      const { cards: found, sealed } = await AI.identifyCards(s.aiBlob);
       if (!alive(s)) return;
+      // Versiegeltes Produkt statt Karte: gleich im Sealed-Katalog weitersuchen, ohne zweites Lesen
+      if (!found.length && sealed.length === 1) { sealedFromScan(s, sealed[0]); return; }
+      if (sealed.length && found.length !== 1) {
+        const show = viewingScan(s);
+        const { file } = s;
+        dropScan(s);
+        await addCutCards(file, found, { navigate: show, sealed });
+        toast(`${found.length + sealed.length} Produkte auf dem Foto gefunden. Sie stehen im Stapel.`, show ? null : { label: 'Stapel öffnen', run: () => { location.hash = '#/stapel'; } }, 7000);
+        return;
+      }
       if (!found.length) { s.ai = { isCard: false, problem: '' }; s.status = 'notcard'; }
       // Mehrere Karten auf dem Foto: jede ausschneiden und im Stapel einzeln erkennen
       else if (found.length > 1 && s.priceOnly) {
@@ -998,7 +1008,7 @@ async function runScan(s) {
         s.list = await Promise.all(found.map(async (ai) => {
           try {
             const m = await matchAi(ai);
-            const d = m.best || (m.candidates.length === 1 ? m.candidates[0] : null);
+            const d = m.best || m.guess || (m.candidates.length === 1 ? m.candidates[0] : null);
             const c = d ? await buildScanCard(ai, d, { id: `preview-${uuid()}`, qty: 1 }) : null;
             return { ai, c, sure: !!(m.sure && m.best) };
           } catch { return { ai, c: null, sure: false }; }
@@ -1018,9 +1028,18 @@ async function runScan(s) {
     if (s.status !== 'notcard' && s.status !== 'pricedMany') {
       s.status = 'matching';
       if (viewingScan(s)) render(); else updateJobsPill();
-      const { best, candidates } = await matchAi(s.ai);
+      let m = await matchAi(s.ai);
       if (!alive(s)) return;
+      // Nichts gefunden, oder Name und Nummer passen nicht zusammen: die Karte vergrößert noch einmal lesen
+      if (!m.best && (!m.candidates.length || m.mismatch) && !s.reread) {
+        s.reread = true;
+        const again = await secondLook(s).catch(() => null);
+        if (!alive(s)) return;
+        if (again) { s.ai = again.ai; m = again.m; }
+      }
+      const { best, candidates } = m;
       s.candidates = candidates;
+      s.guess = m.guess || null;
       if (best) await saveScan(best, s);
       else s.status = candidates.length ? 'choose' : 'nomatch';
     }
@@ -1042,6 +1061,28 @@ async function runScan(s) {
   if (!alive(s)) return;
   if (viewingScan(s)) render();
   else notifyBgScan(s);
+}
+
+// Zweiter Blick auf eine einzelne Karte: ausgeschnitten und vergrößert. Liefert { ai, m }, wenn es besser passt.
+async function secondLook(s) {
+  const crop = await Img.cutForReread(s.file, s.ai).catch(() => null);
+  if (!crop) return null;
+  const { card: ai2 } = await AI.identifyCard(await Img.prepareForAi(crop), { strong: true });
+  if (!ai2.isCard) return null;
+  const m = await matchAi(ai2);
+  // box und corners gehören zum ganzen Foto, nicht zum Ausschnitt
+  const ai = { ...ai2, box: s.ai.box, corners: s.ai.corners, rotation: s.ai.rotation };
+  return m.best || m.guess || (m.candidates.length && !m.mismatch) ? { ai, m } : null;
+}
+
+// Vom normalen Scan (oder aus dem Stapel) in die Sealed-Erkennung: Das Produkt ist schon gelesen
+function sealedFromScan(s, ai) {
+  const show = viewingScan(s);
+  const { file, priceOnly } = s;
+  const open = () => startSealedScan(file, { ai, priceOnly });
+  dropScan(s);
+  if (show) open();
+  else toast(`${ai.nameEn || ai.name || 'Sealed-Produkt'} erkannt`, { label: 'Ansehen', run: open }, 9000);
 }
 
 // Gelesene Karte in der passenden Datenbank suchen. Liefert { best, candidates, sure }:
@@ -1175,9 +1216,9 @@ function viewScan() {
 
   if (s.status === 'choose') {
     return `${top}
-      <div class="scan-status"><h1>${s.ai?.game === 'onepiece' ? 'Welche Version ist es?' : 'Welche ist es?'}</h1>
-        <p>${read ? `Gelesen: ${esc(read)}. ` : ''}${s.ai?.game === 'onepiece' ? 'Diese Karte gibt es in mehreren Versionen (normal, Parallel, Alternate Art). Tipp auf deine.' : ygoRarityChoice(s.candidates) ? `Diesen Set-Code gibt es in ${s.candidates.length} Seltenheiten (${esc(s.candidates.map((d) => d.rarity).join(', '))}). Das Bild ist gleich, achte auf den Glanz deiner Karte und tipp auf die richtige.` : 'Mehrere Karten passen, tipp auf die richtige.'}</p></div>
-      <div class="choice-grid">${s.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'scan-pick', k)).join('')}</div>
+      <div class="scan-status"><h1>${s.candidates.length === 1 ? 'Ist es diese?' : s.ai?.game === 'onepiece' && new Set(s.candidates.map((d) => d.code)).size === 1 ? 'Welche Version ist es?' : 'Welche ist es?'}</h1>
+        <p>${read ? `Gelesen: ${esc(read)}. ` : ''}${s.ai?.game === 'onepiece' ? opText(s.candidates) : ygoRarityChoice(s.candidates) ? `Diesen Set-Code gibt es in ${s.candidates.length} Seltenheiten (${esc(s.candidates.map((d) => d.rarity).join(', '))}). Das Bild ist gleich, achte auf den Glanz deiner Karte und tipp auf die richtige.` : s.candidates.length === 1 ? 'Nicht ganz sicher. Tipp sie an, wenn sie stimmt.' : 'Mehrere Karten passen, tipp auf die richtige.'}</p></div>
+      <div class="choice-grid">${s.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'scan-pick', k, d === s.guess)).join('')}</div>
       <div class="btn-col choice-more">
         <button class="btn outline block" type="button" data-act="scan-search">${icon.search}Nicht dabei? Selbst suchen</button>
         ${s.priceOnly ? '' : '<button class="link-btn quiet" type="button" data-act="scan-plain">Ohne Preis speichern</button>'}
@@ -1247,6 +1288,12 @@ function viewScan() {
     </div>`;
 }
 
+// Hinweis zur Auswahl bei One Piece: mehrere Ausgaben einer Nummer oder verschiedene Karten?
+function opText(list) {
+  if (new Set(list.map((d) => d.code)).size > 1) return 'Die Nummer war nicht sicher zu lesen. Vergleich die Nummer unten rechts und tipp auf deine Karte.';
+  if (list.length === 1) return 'Schau kurz, ob es die richtige ist, und tipp sie an.';
+  return 'Diese Karte gibt es in mehreren Versionen. Tipp auf deine. Ein Stern neben der Seltenheit unten rechts heißt Parallel.';
+}
 function detailLine(d) {
   const set = d.set?.name || d.setName || '';
   const total = d.set?.cardCount?.official;
@@ -1257,11 +1304,15 @@ function detailLine(d) {
 function ygoRarityChoice(list) {
   return list?.length > 1 && list.every((d) => d.game === 'yugioh' && d.code && d.code === list[0].code && d.ygoId === list[0].ygoId);
 }
-function choiceBtn(d, act, idx) {
+function choiceBtn(d, act, idx, likely = false) {
   const price = d.price?.value ? ` · ${fmtPrice(d.price.value, d.price.currency)}` : '';
+  // One Piece: Die Ausgabe steht in Klammern hinter dem Namen und wäre sonst abgeschnitten
+  const extra = d.game === 'onepiece' && d.code ? (d.name.match(/[([][^)\]]+[)\]]/g) || []).map((x) => x.slice(1, -1)).filter((x) => !/^\d+$/.test(x) && x !== d.code) : [];
+  const version = extra.join(', ');
+  const name = d.game === 'onepiece' && d.code ? d.name.replace(/\s*[([][^)\]]+[)\]]/g, '').trim() || d.name : d.name;
   return `<button class="choice" type="button" data-act="${act}" data-idx="${idx}">
     ${cardImg(thumbSrc(d), '')}
-    <span><b>${esc(d.name)}</b>${esc(detailLine(d) + price)}</span></button>`;
+    <span>${likely ? '<em class="likely">Wahrscheinlich diese</em>' : ''}<b>${esc(name)}</b>${version ? `<em class="ver">${esc(version)}</em>` : ''}${esc(detailLine(d) + price)}</span></button>`;
 }
 
 // ---------- Preis anzeigen
@@ -2383,13 +2434,14 @@ function addToBatch(files) {
 }
 
 // Aus einem Foto mit mehreren Karten je Karte einen Eintrag machen (ersetzt den Eintrag des Fotos)
-async function splitBatchItem(b, it, found) {
+async function splitBatchItem(b, it, found, sealed = []) {
   const blobs = await Img.cutCards(it.file, found).catch(() => found.map(() => null));
   const group = uuid(); // Karten aus einem Foto: unsichere bekommen zusammen EINEN zweiten Blick
   const fresh = found.map((ai, k) => (blobs[k]
     ? batchItem(blobs[k], { ai: { ...ai, corners: null, box: null }, cut: true, group })
     // Umriss unbrauchbar: mit dem ganzen Foto weiter, ohne zweiten Blick
     : batchItem(it.file, { ai, reread: true })));
+  for (const x of sealed) fresh.push(batchItem(it.file, { status: 'sealed', sealed: x }));
   const idx = b.items.indexOf(it);
   if (it.url) URL.revokeObjectURL(it.url);
   if (idx >= 0) b.items.splice(idx, 1, ...fresh);
@@ -2397,11 +2449,11 @@ async function splitBatchItem(b, it, found) {
 }
 
 // Vom Einzel-Scan: ein Foto mit mehreren Karten in den Stapel übernehmen
-async function addCutCards(file, found, { navigate = true } = {}) {
+async function addCutCards(file, found, { navigate = true, sealed = [] } = {}) {
   if (!batch) batch = { items: [], running: false };
   const it = batchItem(file, { status: 'reading' });
   batch.items.push(it);
-  await splitBatchItem(batch, it, found);
+  await splitBatchItem(batch, it, found, sealed);
   if (!navigate) updateJobsPill();
   else if (parseRoute().page !== 'stapel') location.hash = '#/stapel';
   else render();
@@ -2474,7 +2526,7 @@ async function rereadGroup(b, group) {
         x.status = 'matching';
         const m2 = await matchAi(ai2);
         if (!batchAlive(b)) return;
-        const better = m2.sure || (m2.best && !m.best) || (m2.candidates.length && !m.candidates.length);
+        const better = betterMatch(m2, m);
         if (better) { x.ai = ai2; m = m2; }
       }
       await finishBatchItem(x, m);
@@ -2485,10 +2537,12 @@ async function rereadGroup(b, group) {
     batchError(b, left, ex);
   }
 }
+// Ist der zweite Blick besser als der erste?
+const betterMatch = (m2, m) => m2.sure || (m2.best && !m.best) || (m2.candidates.length && (!m.candidates.length || (m.mismatch && !m2.mismatch)));
 async function finishBatchItem(it, m) {
   it.candidates = m.candidates;
   if (m.sure && m.best) await saveBatchItem(it, m.best);
-  else if (m.best || m.candidates.length === 1) { it.guess = m.best || m.candidates[0]; it.status = 'check'; }
+  else if (m.best || m.guess || m.candidates.length === 1) { it.guess = m.best || m.guess || m.candidates[0]; it.status = 'check'; }
   else it.status = m.candidates.length ? 'choose' : 'nomatch';
 }
 function batchError(b, items, ex) {
@@ -2623,9 +2677,11 @@ async function processBatchItem(b, it) {
     renderBatch();
     if (!it.ai) {
       if (!it.aiBlob) it.aiBlob = await Img.prepareForAi(it.file, it.cut ? 1600 : Img.FULL_PHOTO_SIDE);
-      const { cards: found } = await AI.identifyCards(it.aiBlob, { strong: true });
+      const { cards: found, sealed } = await AI.identifyCards(it.aiBlob, { strong: true });
       if (!batchAlive(b)) return;
       b.quotaHits = 0;
+      if (!found.length && sealed.length === 1) { [it.sealed] = sealed; it.status = 'sealed'; return; }
+      if (sealed.length && found.length !== 1) { await splitBatchItem(b, it, found, sealed); return; }
       if (!found.length) { it.ai = { isCard: false, problem: '' }; it.status = 'notcard'; return; }
       if (found.length > 1) { await splitBatchItem(b, it, found); return; }
       [it.ai] = found;
@@ -2640,7 +2696,7 @@ async function processBatchItem(b, it) {
     // Zweiter Blick, wenn es nicht sicher passt: die Karte vergrößert noch einmal lesen lassen.
     // (Bei One Piece mit gelesener Nummer nicht: dort wählt man ohnehin die Version.
     // Bei Yu-Gi-Oh! auch nicht, wenn nur die Seltenheit offen ist: Die steht nicht auf der Karte.)
-    const versions = (it.ai.game === 'onepiece' && it.ai.cardCode && m.candidates.length) || m.rarityChoice;
+    const versions = (it.ai.game === 'onepiece' && it.ai.cardCode && m.candidates.length && !m.mismatch) || m.rarityChoice;
     // Karte aus einem Foto mit mehreren: erst sammeln, dann alle unsicheren zusammen in EINER Anfrage
     if (!m.sure && !it.reread && !versions && it.group && it.cut) { it.status = 'reread'; return; }
     if (!m.sure && !it.reread && !versions) {
@@ -2657,7 +2713,7 @@ async function processBatchItem(b, it) {
           renderBatch();
           const m2 = await matchAi(ai2);
           if (!batchAlive(b)) return;
-          const better = m2.sure || (m2.best && !m.best) || (m2.candidates.length && !m.candidates.length);
+          const better = betterMatch(m2, m);
           if (better) { it.ai = ai2; m = m2; }
         }
       } else it.reread = true;
@@ -2691,6 +2747,10 @@ function batchRow(it) {
     title = it.ai?.name || 'Mehrere Treffer';
     sub = it.ai?.game === 'onepiece' ? 'Welche Version? Bitte auswählen.' : ygoRarityChoice(it.candidates) ? `Welche Seltenheit? ${it.candidates.map((d) => d.rarity).join(' oder ')}` : 'Mehrere Karten passen.';
     actions = `<button class="btn ghost small" type="button" data-act="b-choose" data-id="${esc(it.id)}">Auswählen</button>`;
+  } else if (it.status === 'sealed') {
+    title = it.sealed?.nameEn || it.sealed?.name || 'Sealed-Produkt';
+    sub = `Sealed · ${Sealed.typeName(it.sealed?.type)}`;
+    actions = `<button class="btn primary small" type="button" data-act="b-sealed" data-id="${esc(it.id)}">Zuordnen</button>`;
   } else {
     title = { notcard: 'Keine Karte erkannt', nomatch: 'Nicht gefunden', error: 'Fehler' }[it.status] || 'Fehler';
     sub = it.status === 'error' ? it.error : it.status === 'nomatch' ? `${read ? `Gelesen: ${read}` : ''}` : (it.ai?.problem || '');
@@ -2716,7 +2776,7 @@ function viewBatch() {
   const items = batch?.items || [];
   const done = items.filter((x) => x.status === 'done' && x.cardId && byId(x.cardId));
   const open = items.filter((x) => ['wait', 'reading', 'matching', 'reread'].includes(x.status)).length;
-  const todo = items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error'].includes(x.status)).length;
+  const todo = items.filter((x) => ['check', 'choose', 'nomatch', 'notcard', 'error', 'sealed'].includes(x.status)).length;
   const checks = items.filter((x) => x.status === 'check').length;
   const sum = done.reduce((s2, x) => s2 + (value(byId(x.cardId)) || 0), 0);
   const errors = items.filter((x) => x.status === 'error').length;
@@ -2758,7 +2818,7 @@ function openBatchChoice(it) {
     <h2 class="sheet-title">${it.ai?.game === 'onepiece' ? 'Welche Version ist es?' : 'Welche ist es?'}</h2>
     <p class="sheet-sub">${esc([it.ai?.name, it.ai?.cardCode || [it.ai?.number, it.ai?.total].filter(Boolean).join('/')].filter(Boolean).join(' · '))}</p>
     ${it.cut ? `<div class="b-own">${cardImg(it.url, 'Dein Foto')}<span>Dein Foto</span></div>` : ''}
-    <div class="choice-grid">${it.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'pick', k)).join('')}</div>
+    <div class="choice-grid">${it.candidates.slice(0, 24).map((d, k) => choiceBtn(d, 'pick', k, d === it.guess)).join('')}</div>
     <div class="sheet-actions"><button class="btn outline" type="button" data-search>${icon.search}Selbst suchen</button><button class="btn outline" type="button" data-plain>Ohne Preis speichern</button></div>`, (form) => {
     form.addEventListener('click', async (e) => {
       const b = e.target.closest('[data-act="pick"]');
@@ -3446,11 +3506,12 @@ async function pickSealed(x, game, { name = '' } = {}) {
 
 // Foto einer Verpackung: KI liest Produkt und Art, die App sucht passende Einträge im Katalog
 let sealedScan = null; // { token, file, url, status, ai, candidates, error }
-function startSealedScan(file) {
-  if (!AI.hasKey()) { openKeySheet(() => startSealedScan(file)); return; }
+// ai: schon gelesen (vom normalen Scan). batchId: Eintrag im Stapel, der danach erledigt ist.
+function startSealedScan(file, { ai = null, priceOnly = false, batchId = '' } = {}) {
+  if (!AI.hasKey()) { openKeySheet(() => startSealedScan(file, { ai, priceOnly, batchId })); return; }
   if (sealedScan?.url) URL.revokeObjectURL(sealedScan.url);
   const token = uuid();
-  sealedScan = { token, file, url: URL.createObjectURL(file), status: 'reading', ai: null, candidates: [], error: '' };
+  sealedScan = { token, file, url: URL.createObjectURL(file), status: ai ? 'matching' : 'reading', ai, candidates: [], error: '', priceOnly, batchId };
   if (parseRoute().page === 'sealed-scan') render();
   else location.hash = '#/sealed-scan';
   runSealedScan(token);
@@ -3459,7 +3520,7 @@ async function runSealedScan(token) {
   const s = sealedScan;
   try {
     s.blob = await Img.prepareForAi(s.file);
-    const ai = await AI.identifySealed(s.blob);
+    const ai = s.ai || await AI.identifySealed(s.blob);
     if (sealedScan?.token !== token) return;
     s.ai = ai;
     if (!ai.isSealed) { s.status = 'none'; render(); return; }
@@ -3496,16 +3557,22 @@ async function finishSealedScan(x) {
       if (out) await setOwnPhoto(item.id, out.full, out.thumb);
     } else toast(`Schon in der Sammlung, jetzt ×${qtyOf(item)}`);
     prefs.game = game;
+    const fromBatch = batch?.items.find((y) => y.id === s.batchId);
     closeSealedScan(false);
-    location.hash = `#/karte/${item.id}`;
+    if (fromBatch) {
+      Object.assign(fromBatch, { status: 'done', cardId: item.id, merged });
+      location.hash = '#/stapel';
+    } else location.hash = `#/karte/${item.id}`;
   } catch (ex) {
     toast(ex.message || 'Speichern hat nicht geklappt.');
   }
 }
 function closeSealedScan(go = true) {
   if (sealedScan?.url) URL.revokeObjectURL(sealedScan.url);
+  const fromBatch = !!sealedScan?.batchId && !!batch;
   sealedScan = null;
-  if (go) { setCollView('sealed'); location.hash = '#/sammlung'; }
+  if (go && fromBatch) location.hash = '#/stapel';
+  else if (go) { setCollView('sealed'); location.hash = '#/sammlung'; }
 }
 
 function viewSealedScan() {
@@ -3524,9 +3591,9 @@ function viewSealedScan() {
     const more = list.slice(start, s.showAll ? 12 : start + 4);
     return `${top}${stage}
       <div class="scan-status"><h1>${s.best ? 'Ist es das?' : list.length ? 'Nicht sicher gefunden' : 'Nicht im Katalog gefunden'}</h1>
-        <p>Auf der Verpackung: ${esc(seen)}${s.ai.language ? ` · ${esc(langName(s.ai.language) || s.ai.language)}` : ''}</p></div>
+        <p>Auf der Verpackung: ${esc(seen)}${s.ai.language ? ` · ${esc(langName(s.ai.language) || s.ai.language)}` : ''}</p>${s.priceOnly ? '<p class="muted small">Nur Preis checken: Es wird nichts gespeichert, solange du nichts antippst.</p>' : ''}</div>
       ${s.best ? `<div class="sealed-list">${sealedChoice(s.best, 'ss-pick', 0, 'best')}</div>
-        <button class="btn primary block ss-yes" type="button" data-act="ss-pick" data-idx="0">${icon.check}Ja, das ist es</button>` : ''}
+        <button class="btn primary block ss-yes" type="button" data-act="ss-pick" data-idx="0">${icon.check}${s.priceOnly ? 'Stimmt, in meine Sammlung' : 'Ja, das ist es'}</button>` : ''}
       ${more.length ? `<h2 class="sub-title">${s.best ? 'Oder eins davon?' : 'Vielleicht eins davon?'}</h2>
         <div class="sealed-list">${more.map((x) => sealedChoice(x, 'ss-pick', list.indexOf(x))).join('')}</div>
         ${!s.showAll && list.length > start + 4 ? '<button class="link-btn" type="button" data-act="ss-more">Mehr anzeigen</button>' : ''}` : ''}
@@ -4503,6 +4570,11 @@ app.addEventListener('click', async (e) => {
       if (it) openBatchChoice(it);
       break;
     }
+    case 'b-sealed': {
+      const it = batch?.items.find((x) => x.id === el.dataset.id);
+      if (it?.sealed) startSealedScan(it.file, { ai: it.sealed, batchId: it.id });
+      break;
+    }
     case 'b-search': {
       const it = batch?.items.find((x) => x.id === el.dataset.id);
       if (it) openBatchSearch(it);
@@ -4521,7 +4593,7 @@ app.addEventListener('click', async (e) => {
       sealedInput.click();
       break;
     case 'sealed-search': openSealedSearch({ game: prefs.game, onPick: (x, q) => pickSealed(x, prefs.game, { name: q }) }); break;
-    case 'scan-as-sealed': if (scan?.file) startSealedScan(scan.file); break;
+    case 'scan-as-sealed': if (scan?.file) startSealedScan(scan.file, { priceOnly: scan.priceOnly }); break;
     case 'ss-pick': {
       const s2 = sealedScan;
       if (!s2) break;
@@ -4538,7 +4610,7 @@ app.addEventListener('click', async (e) => {
       openSealedSearch({ game: s2.ai?.game || prefs.game, prefill: pre, onPick: (x) => finishSealedScan(x) });
       break;
     }
-    case 'ss-retry': if (sealedScan) startSealedScan(sealedScan.file); break;
+    case 'ss-retry': if (sealedScan) startSealedScan(sealedScan.file, { ai: sealedScan.ai, priceOnly: sealedScan.priceOnly, batchId: sealedScan.batchId }); break;
     case 'ss-close': closeSealedScan(); break;
     case 'sealed-condition': openSealedConditionSheet(el.dataset.id || arg); break;
     case 'own-value': openOwnValueSheet(el.dataset.id || arg); break;

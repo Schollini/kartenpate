@@ -352,6 +352,8 @@ button { font: inherit; color: inherit; }
 .choice .card-img { box-shadow: var(--card-shadow); }
 .choice span { font-size: 13px; line-height: 1.25; }
 .choice b { font-size: 13px; display: block; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.choice .likely { display: block; font-style: normal; font-weight: 600; font-size: 12px; color: var(--accent); }
+.choice .ver { display: block; font-style: normal; font-weight: 600; font-size: 12px; }
 .choice-more { margin-top: 18px; }
 
 /* ---------- Kartenseite */

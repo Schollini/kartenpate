@@ -2,6 +2,8 @@
 // Der Katalog mit Euro-Preisen kommt einmal am Tag von Cardmarket, abgeglichen von einer GitHub Action
 // (tools/sealed.mjs) und neben der App als data/sealed-<spiel>.json abgelegt.
 
+import { loadOnePiece } from './cm-prices.js';
+
 export const TYPES = [
   ['booster', 'Booster'],
   ['display', 'Display'],
@@ -55,9 +57,12 @@ const tokens = (s) => plain(s).split(' ').filter((w) => w && !STOP.has(w));
 // Deutsche Bezeichnungen, die auf Cardmarket englisch heißen
 const SYNONYMS = [
   [/top[ -]?trainer[ -]?box/gi, 'elite trainer box'],
-  [/\bdisplay\b/gi, 'booster box display'],
+  [/\b(booster[ -]?)?display([ -]?box)?\b/gi, 'booster box'],
   [/\bthemendeck\b/gi, 'theme deck'],
   [/\bstrukturdeck\b/gi, 'structure deck'],
+  [/\bstartdeck\b/gi, 'starter deck'],
+  [/\bstarterdeck\b/gi, 'starter deck'],
+  [/\bbooster[ -]?pack(ung|chen)?s?\b/gi, 'booster'],
   [/\bkollektion\b/gi, 'collection'],
   [/\bsammelbox\b/gi, 'collection box'],
   [/karmesin (und|&) purpur/gi, 'scarlet violet'],
@@ -116,10 +121,46 @@ function withoutSeries(words) {
 }
 const hasWord = (have, w) => have.has(w) || [...have].some((h) => h.startsWith(w) || (w.length >= 5 && h.includes(w)));
 
+// ---------- Aufgedruckte Kennung (One Piece: „OP-09“, „ST-21“) → Erweiterungen auf Cardmarket
+// Der Katalog nennt die Kennung nicht. Die Einzelkarten-Liste kennt aber zu jeder Kartennummer die
+// Erweiterung: Die, in denen (fast) alle Karten einer Kennung stecken, sind die gesuchten. So passen auch
+// neue Sets von selbst.
+async function expansionsOf(ai) {
+  if (ai.game !== 'onepiece') return new Set();
+  const text = [ai.setCode, ai.name, ai.nameEn].filter(Boolean).join(' ').toUpperCase();
+  const codes = [...text.matchAll(/\b(OP|EB|PRB|ST)[ -]?(\d{1,2})\b/g)].map((m) => `${m[1]}${m[2].padStart(2, '0')}`);
+  if (!codes.length) return new Set();
+  const data = await loadOnePiece().catch(() => null);
+  const count = new Map();
+  let total = 0;
+  for (const [code, rows] of Object.entries(data?.byCode || {})) {
+    if (code.split('-')[0] !== codes[0]) continue;
+    total += 1;
+    for (const e of new Set(rows.map((r) => r[1]))) count.set(e, (count.get(e) || 0) + 1);
+  }
+  return new Set([...count].filter(([, n]) => n >= total * 0.9).map(([e]) => e));
+}
+
+// Zusätze, die nicht zum Foto passen (andere Sprache, Versandkarton …), nach hinten
+const ASIA = /\((non-english|asia region legal?|asia region lega|japanese|ocg|jp|chinese)\)/i;
+function penalty(item, ai) {
+  const read = `${ai.name || ''} ${ai.nameEn || ''}`;
+  let p = 0;
+  const asian = /^(ja|zh)$/.test(ai.language || '');
+  if (ai.game !== 'pokemon' && ai.language) {
+    if (/\(korean\)/i.test(item.n)) p += ai.language === 'ko' ? 0 : 0.3;
+    else if (ASIA.test(item.n) !== asian) p += 0.2;
+  }
+  for (const re of [/\bcase\b/i, /\bsleeved\b/i, /\bpre-?errata\b/i, /\b(deck|card) pack\b/i, /\bbonus\b/i, /\b(release event|pre-?release|dash|tournament|winner)\b/i, /\bdemo\b/i]) {
+    if (re.test(item.n) && !re.test(read)) p += 0.25;
+  }
+  return p;
+}
+
 // Vorauswahl für die KI: bis zu 40 Katalog-Einträge, unter denen das fotografierte Produkt sein sollte.
 // Breit gefasst (Erweiterung, englischer und deutscher Name, Art), die KI sucht danach mit dem Foto aus.
 export async function shortlist(ai, max = 40) {
-  const { items } = await catalog(ai.game || 'pokemon');
+  const [{ items }, exps] = await Promise.all([catalog(ai.game || 'pokemon'), expansionsOf(ai)]);
   const qEn = withoutSeries(tokens(english(ai.nameEn)));
   const qDe = withoutSeries(tokens(english(ai.name)));
   const set = withoutSeries(tokens(english(ai.setName)));
@@ -131,7 +172,8 @@ export async function shortlist(ai, max = 40) {
       s += n === set.length ? 0.35 : n ? 0.1 * n / set.length : 0;
     }
     if (ai.type && x.t === ai.type) s += 0.15;
-    return { x, s };
+    if (exps.has(x.x)) s = Math.max(s, 0.6) + (ai.type && x.t === ai.type ? 0.8 : 0.6);
+    return { x, s: s >= 0.3 ? Math.max(0.3, s - penalty(x, ai)) : s };
   }).filter((r) => r.s >= 0.3).sort((a, b) => b.s - a.s || b.x.i - a.x.i);
   const out = scored.slice(0, max).map((r) => r.x);
   // Dazu die neuesten Produkte derselben Art: Falls die Erweiterung nur auf Deutsch gelesen wurde
@@ -145,15 +187,16 @@ export async function shortlist(ai, max = 40) {
 
 // Ergebnis der Foto-Erkennung im Katalog suchen. Liefert Treffer, beste zuerst.
 export async function matchAi(ai) {
-  const { items } = await catalog(ai.game || 'pokemon');
+  const [{ items }, exps] = await Promise.all([catalog(ai.game || 'pokemon'), expansionsOf(ai)]);
   const queries = [ai.nameEn, ai.name, [ai.setName, typeName(ai.type)].filter(Boolean).join(' ')]
     .filter(Boolean).map((q) => tokens(english(q)));
-  if (!queries.length) return [];
+  if (!queries.length && !exps.size) return [];
   const scored = items.map((x) => {
-    let s = Math.max(...queries.map((w) => score(x, w)));
+    let s = Math.max(0, ...queries.map((w) => score(x, w)));
     if (ai.type && x.t === ai.type) s += 0.15;
     if (ai.setName && tokens(ai.setName).every((w) => tokens(x.n).includes(w))) s += 0.1;
-    return { x, s };
+    if (exps.has(x.x)) s = Math.max(s, 0.6) + (ai.type && x.t === ai.type ? 0.8 : 0.6);
+    return { x, s: s >= 0.5 ? Math.max(0.5, s - penalty(x, ai)) : s };
   }).filter((r) => r.s >= 0.5).sort((a, b) => b.s - a.s || b.x.i - a.x.i);
   return scored.slice(0, 12).map((r) => r.x);
 }

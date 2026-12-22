@@ -194,7 +194,12 @@ export async function findCard(ai, prefLang = 'de') {
     }
     // Weg 2: Sets mit passender Kartenzahl durchsehen (hilft, wenn der Name falsch gelesen wurde).
     // Das aufgedruckte Set-Kürzel (z. B. PAL) passt bei neueren Sets zum Kürzel der Datenbank (tcgOnline).
-    if (num && total && found.size !== 1) {
+    // Auch nachsehen, wenn der einzige Treffer aus einem Set mit anderer Kartenzahl stammt (gleicher Name und gleiche
+    // Nummer in einem anderen Set).
+    const only = found.size === 1 ? [...found.values()][0] : null;
+    const onlySet = only && total ? (await setList(lang).catch(() => [])).find((s) => s.id === setIdOf(only.id)) : null;
+    const wrongSet = !!onlySet?.cardCount?.official && onlySet.cardCount.official !== total;
+    if (num && total && (found.size !== 1 || wrongSet)) {
       const sets = (await setList(lang)).filter((s) => s.cardCount?.official === total && !isDigital(`${s.id}-0`)).slice(0, 30);
       const details = await Promise.all(sets.map((s) => get(`/${lang}/sets/${enc(s.id)}`).catch(() => null)));
       for (const set of details) {
@@ -233,7 +238,8 @@ export async function findCard(ai, prefLang = 'de') {
   // sonst landet bei einer falsch gelesenen Nummer irgendeine Karte aus dem Set in der Sammlung.
   const q = first ? matchQuality(ai, first.card) : null;
   const code = first ? codeHits.has(first.card.id) : false;
-  const clear = !!first && (!second || first.score - second.score >= 1.5) && first.score >= 4 && (q.name >= 0.6 || (code && q.num));
+  // Widerspricht die aufgedruckte Kartenzahl dem Set, ist es wohl eine andere Ausgabe: dann nachfragen
+  const clear = !!first && q.totalOk && (!second || first.score - second.score >= 1.5) && first.score >= 4 && (q.name >= 0.6 || (code && q.num));
   // Sicher (darf ohne Nachfrage gespeichert werden): Name und Nummer passen, Kartenzahl und KP widersprechen nicht
   const sure = clear && q.num && q.totalOk && q.hpOk && (q.name >= 0.8 || (code && q.name >= 0.5));
   return { best: clear ? first.card : null, candidates, sure };

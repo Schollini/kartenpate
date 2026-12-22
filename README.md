@@ -2,6 +2,16 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
+## Neu in 2.15.14: Karten sicherer erkennen, versiegelte Boxen im normalen Scan
+
+Rückmeldung: Vor allem One-Piece-Karten machten Probleme, versiegelte Boxen (One Piece, Yu-Gi-Oh!) wurden gar nicht erkannt.
+
+- **Boxen, Booster und Decks:** Der normale Scan, der Stapel und „Preis checken“ erkennen jetzt auch Verpackungen und suchen gleich im Sealed-Katalog weiter. Vorher hieß es „Keine Karte erkannt“. Bei One Piece hilft die aufgedruckte Kennung (z. B. OP-09); welche Erweiterung dazugehört, ergibt sich aus der täglichen Kartenliste. Asiatische und europäische Ausgaben werden unterschieden.
+- **One Piece:** Lesefehler in der Nummer werden ausgebessert (0P01-12O). Neue Decks, die die Kartendatenbank noch nicht kennt (z. B. ST-37, ST-38), kommen aus der Cardmarket-Liste. Ausgaben aus Boostern, Decks und Turnieren stehen zusammen zur Auswahl. Der Stern neben der Seltenheit verrät Parallel-Karten: „Wahrscheinlich diese“ steht dann vorn. DON!!-Karten werden gefunden.
+- **Name gegen Nummer prüfen (One Piece, Yu-Gi-Oh!):** Passen sie nicht zusammen, liest die App die Karte vergrößert noch einmal und fragt nach, statt eine falsche Karte zu speichern.
+- **Yu-Gi-Oh!:** Speed-Duel-Codes (SS01-DEA01) und alte Codes ohne Sprachkürzel werden gefunden.
+- **Pokémon:** Widerspricht die aufgedruckte Kartenzahl dem gefundenen Set, sucht die App in den passenden Sets und fragt nach.
+
 ## Neu in 2.15.13: Set-Logos für (fast) alle Sets
 
 Wunsch: In der Set-Liste fehlten bei vielen Sets die Logos (z. B. Promos, ältere Sets), stattdessen stand nur das Kürzel da.

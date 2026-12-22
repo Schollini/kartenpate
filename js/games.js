@@ -2,6 +2,7 @@
 // Marktpreise in Euro aus dem täglichen Cardmarket-Abgleich (js/cm-prices.js),
 // mit TCGplayer/YGOPRODeck als Fallback. Pokémon läuft über tcg.js (TCGdex, Cardmarket).
 import * as CM from './cm-prices.js';
+import { similarity } from './tcg.js';
 
 export const GAMES = [
   { id: 'pokemon', name: 'Pokémon', short: 'Pokémon', cardmarket: 'Pokemon' },
@@ -123,12 +124,45 @@ const OP = 'https://optcgapi.com/api';
 // „op01-120“, „OP01 120“ → „OP01-120“; „P-001“, „ST01-001“, „EB01-001“, „PRB01-001“
 export const normOpCode = CM.normOpCode;
 
-function opDetail(x) {
+// Von der KI gelesene Nummer: typische Lesefehler ausbessern („0P01-12O“, „OP01-120 SEC“, „OP-01 120“)
+const DIGIT_FIX = { O: '0', Q: '0', D: '0', I: '1', L: '1', Z: '2', S: '5', B: '8' };
+const fixDigits = (v) => v.replace(/[OQDILZSB]/g, (c) => DIGIT_FIX[c]);
+export function readOpCode(v) {
+  const t = String(v || '').toUpperCase().replace(/[‐-―−_]/g, '-').replace(/[^A-Z0-9-]/g, '');
+  const m = t.match(/^(PRB|PR8|[O0Q]P|[S5]T|E[B8])-?([\dOQDILZSB]{2})-?([\dOQDILZSB]{3})(?!\d)/);
+  if (m) {
+    const kind = { '0P': 'OP', QP: 'OP', '5T': 'ST', E8: 'EB', PR8: 'PRB' }[m[1]] || m[1];
+    const code = `${kind}${fixDigits(m[2])}-${fixDigits(m[3])}`;
+    if (/\d{2}-\d{3}$/.test(code)) return code;
+  }
+  const p = t.match(/^P-?([\dOQDILZSB]{3})(?!\d)/);
+  if (p) return `P-${fixDigits(p[1])}`;
+  return normOpCode(t);
+}
+
+// Art der Ausgabe, wie sie auf der Karte zu sehen ist
+export function opVersionOf(d) {
+  const n = String(d?.name || '');
+  if (d?.promo) return 'promo';
+  if (/manga|super alternate/i.test(n)) return 'manga';
+  if (/wanted|\(sp\)|\bsp\b/i.test(n)) return 'sp';
+  if (/parallel|alternate|\balt\b|\btr\b|treasure|gold|signature|full art/i.test(n)) return 'parallel';
+  return 'normal';
+}
+// Name ohne die Zusätze der Datenbank: „Monkey.D.Luffy (118) (Parallel)“ → „Monkey.D.Luffy“
+const opPlainName = (n) => String(n || '').replace(/\s*[([][^)\]]*[)\]]/g, '').trim();
+
+function opDetail(x, kind = '') {
   const code = x.card_set_id || '';
+  // Turnier- und Aktionskarten tragen die Nummer der normalen Karte: eigene Kennung, damit sie nicht als dieselbe zählen
+  const promo = kind === 'promos' && !/^P-/i.test(code);
+  const imageId = x.card_image_id || code;
   const value = num(x.market_price) ?? num(x.inventory_price);
   return {
     game: 'onepiece',
-    id: x.card_image_id || code,
+    id: promo && imageId === code ? `${code}_pr0` : imageId,
+    promo,
+    power: parseInt(x.card_power, 10) || 0,
     code,
     name: x.card_name || '',
     setId: code.split('-')[0] || x.set_id || '',
@@ -144,11 +178,90 @@ function opDetail(x) {
   };
 }
 
-async function opVersions(code) {
-  const kind = code.startsWith('ST') ? ['decks'] : code.startsWith('P-') ? ['promos'] : ['sets', 'decks', 'promos'];
-  for (const k of kind) {
-    const list = await getJson(`${OP}/${k}/card/${encodeURIComponent(code)}/`);
-    if (Array.isArray(list) && list.length) return CM.enrichList(list.map(opDetail), { usdToEur });
+// Eine DON!!-Karte (hat keine Kartennummer)
+function donDetail(x) {
+  return { ...opDetail({ ...x, card_set_id: '' }), id: x.card_image_id || x.optcg_don_name || '', setId: x.set_id || 'DON' };
+}
+
+// Ohne eigenen Preis nicht irgendeine Ausgabe derselben Nummer nehmen: Eine Turnierkarte ist sonst
+// plötzlich so viel wert wie die normale (oder umgekehrt)
+async function opEnrich(list, lang = '') {
+  const asian = /^(ja|ko|zh)/.test(lang);
+  if (asian) for (const d of list) d.language = lang;
+  await CM.enrichList(list.filter((d) => !d.promo || d.price), { usdToEur });
+  for (const d of list) delete d.language;
+  return list;
+}
+
+// Kennt die Kartendatenbank die Nummer (noch) nicht, z. B. bei ganz neuen Decks, kommen die Ausgaben aus
+// der täglichen Cardmarket-Liste. Die hat keine Bilder und keine Namen: Der Name kommt vom Foto.
+async function opFromCardmarket(code, ai = null) {
+  const lang = ai?.language || '';
+  const { candidates } = await CM.candidatesFor({ game: 'onepiece', code, language: lang }).catch(() => ({ candidates: [] }));
+  const asian = /^(ja|ko|zh)/.test(lang);
+  const own = candidates.filter((c) => c.isJp === asian);
+  const seen = new Map();
+  return [...(own.length ? own : candidates)].sort((a, b) => a.price.value - b.price.value).slice(0, 12).map((c) => {
+    const k = (seen.get(c.expId) || 0) + 1;
+    seen.set(c.expId, k);
+    return {
+      game: 'onepiece', id: `cm:${c.id}`, code, promo: false, power: 0,
+      name: `${ai?.nameEn || ai?.name || code}${k > 1 ? ` (Version ${k})` : ''}`,
+      setId: code.split('-')[0], setName: c.expName || '', rarity: '', image: '', imageSmall: '',
+      cmId: c.id, cmExp: c.expName || '', price: c.price, listOnly: true,
+    };
+  });
+}
+
+// Alle Ausgaben einer Kartennummer: aus Boostern, Decks und Aktionen zusammen. Dieselbe Nummer steckt oft in
+// mehreren davon (z. B. ST01-012 im Deck, als Parallel-Karte in OP-05), deshalb überall nachsehen.
+async function opVersions(code, ai = null) {
+  const kinds = code.startsWith('P-') ? ['promos'] : code.startsWith('ST') ? ['decks', 'sets', 'promos'] : ['sets', 'decks', 'promos'];
+  const res = await Promise.allSettled(kinds.map((k) => getJson(`${OP}/${k}/card/${encodeURIComponent(code)}/`)));
+  const list = [];
+  const seen = new Set();
+  res.forEach((r, i) => {
+    for (const x of (r.status === 'fulfilled' && Array.isArray(r.value) ? r.value : [])) {
+      const d = opDetail(x, kinds[i]);
+      if (seen.has(d.id)) continue;
+      seen.add(d.id);
+      list.push(d);
+    }
+  });
+  if (list.length) return opEnrich(list, ai?.language);
+  const cm = await opFromCardmarket(code, ai);
+  if (cm.length) return cm;
+  const failed = res.find((r) => r.status === 'rejected');
+  if (failed) throw failed.reason;
+  return [];
+}
+
+// Die Datenbank findet Namen nur in genau ihrer Schreibweise: „Monkey D. Luffy“ heißt dort „Monkey.D.Luffy“.
+// Deshalb mehrere Schreibweisen, zuletzt nur das längste Wort.
+export function opNameQueries(name) {
+  const n = opPlainName(name).replace(/[’`´]/g, "'").replace(/\s+/g, ' ').trim();
+  if (!n) return [];
+  const dotted = n.replace(/[\s.]+D[\s.]+/i, '.D.');
+  const words = n.split(/[\s.]+/).filter((w) => w.length > 2).sort((a, b) => b.length - a.length);
+  return [...new Set([dotted, n, dotted.replace(/\s+/g, '.'), words[0]].filter(Boolean))];
+}
+async function opByName(name) {
+  if (/\bdon\s*!+/i.test(name)) {
+    const extra = String(name).replace(/don\s*!+/ig, ' ').replace(/\bcards?\b/ig, ' ').replace(/[()]/g, ' ').trim();
+    const all = await getJson(`${OP}/allDonCards/`).catch(() => null);
+    const list = (Array.isArray(all) ? all : []).map(donDetail);
+    const words = CM.normCardName(extra).split(' ').filter((w) => w.length > 2);
+    const hit = (d) => words.filter((w) => CM.normCardName(`${d.name} ${d.setName}`).includes(w)).length;
+    return words.length ? list.sort((a, b) => hit(b) - hit(a)) : list;
+  }
+  for (const q of opNameQueries(name)) {
+    const res = await Promise.allSettled(['sets', 'decks', 'promos'].map(async (k) => {
+      const l = await getJson(`${OP}/${k}/filtered/?card_name=${encodeURIComponent(q)}`);
+      return (Array.isArray(l) ? l : []).map((x) => opDetail(x, k));
+    }));
+    const out = res.flatMap((r) => (r.status === 'fulfilled' ? r.value : []));
+    if (out.length) return out;
+    if (res.every((r) => r.status === 'rejected')) throw res[0].reason;
   }
   return [];
 }
@@ -158,28 +271,55 @@ export async function searchOnePiece(query) {
   if (!q) return [];
   const code = normOpCode(q);
   if (code) return opVersions(code);
-  const out = [];
-  for (const k of ['sets', 'decks', 'promos']) {
-    const list = await getJson(`${OP}/${k}/filtered/?card_name=${encodeURIComponent(q)}`).catch(() => null);
-    if (Array.isArray(list)) out.push(...list.map(opDetail));
-    if (out.length > 60) break;
-  }
-  return CM.enrichList(out.slice(0, 60), { usdToEur });
+  return opEnrich((await opByName(q)).slice(0, 60));
 }
 
-// Versionen zur erkannten Karte. Klar ist es nur, wenn es genau eine gibt (sonst normal/Parallel wählen).
+// Wie viele Zeichen unterscheiden zwei Kartennummern? (gleich lang, sonst weit weg)
+const codeDistance = (a, b) => (a.length !== b.length ? 9 : [...a].filter((c, i) => c !== b[i]).length);
+const hasLatin = (v) => /[a-z]{2}/i.test(v || '');
+// Passt der gelesene Name zum Treffer? null: nicht zu beurteilen (z. B. nur japanisch gelesen)
+function nameFits(ai, name) {
+  const read = [ai.nameEn, ai.name].filter(hasLatin);
+  if (!read.length) return null;
+  return Math.max(...read.map((r) => similarity(opPlainName(r), opPlainName(name)))) >= 0.55;
+}
+
+// Ausgaben zur erkannten Karte. sure: darf ohne Nachfrage gespeichert werden. guess: wahrscheinlichste Ausgabe,
+// die App zeigt sie zuerst, fragt aber nach. mismatch: Name und Nummer passen nicht zusammen, genauer hinsehen.
 export async function findOnePiece(ai) {
-  const code = normOpCode(ai.cardCode || ai.number);
-  let list = code ? await opVersions(code) : [];
-  const byCode = list.length > 0;
-  if (!list.length && ai.name) list = await searchOnePiece(ai.name);
-  if (!list.length) return { best: null, candidates: [] };
-  // Die Versionen unterscheiden sich im Preis teils um das Hundertfache (normal, Reprint, Parallel,
-  // Manga, SP): deshalb immer auswählen lassen. Passend zum Hinweis der KI zuerst normal oder zuerst Alt-Art.
-  const alt = (d) => /parallel|alternate|manga|\bsp\b|gold|wanted/i.test(d.name);
-  list.sort((a, b) => (ai.altArt ? alt(b) - alt(a) : alt(a) - alt(b)));
-  // Sicher nur, wenn die Kartennummer gelesen wurde und es genau eine Version gibt
-  return { best: list.length === 1 ? list[0] : null, candidates: list, sure: byCode && list.length === 1 };
+  const code = readOpCode(ai.cardCode) || readOpCode(ai.number);
+  const version = ai.version || (ai.altArt ? 'parallel' : 'unknown');
+  let list = code ? await opVersions(code, ai) : [];
+  // Nummern aus der Cardmarket-Liste haben keinen Namen zum Vergleichen
+  const checkable = list.length > 0 && !list[0].listOnly;
+  const mismatch = checkable && nameFits(ai, list[0].name) === false;
+  const byCode = list.length > 0 && !mismatch;
+  if (!byCode) {
+    const name = ai.nameEn || ai.name;
+    const found = name ? await opByName(name).catch((ex) => { if (list.length) return []; throw ex; }) : [];
+    // Am ehesten ist es eine Karte dieses Namens, deren Nummer fast der gelesenen entspricht
+    const rank = (d) => (code ? Math.min(4, codeDistance(code, d.code)) * 3 : 0)
+      + (ai.power && d.power && d.power !== ai.power ? 2 : 0)
+      + (version !== 'unknown' && opVersionOf(d) !== version ? 1 : 0);
+    const near = found.map((d) => ({ d, r: rank(d) })).sort((a, b) => a.r - b.r).map((x) => x.d);
+    const close = code ? near.filter((d) => codeDistance(code, d.code) <= 1) : [];
+    const more = await opEnrich(near.slice(0, 24), ai.language);
+    list = [...more.filter((d) => close.includes(d)), ...list, ...more.filter((d) => !close.includes(d))];
+    return { best: null, candidates: list.slice(0, 24), sure: false, mismatch: mismatch || (!code && list.length > 1) };
+  }
+  // Die Ausgaben unterscheiden sich im Preis teils um das Hundertfache (normal, Parallel, Manga, SP).
+  // Was die KI auf der Karte gesehen hat (Stern neben der Seltenheit, „SP“, Manga-Bild), kommt nach vorn.
+  const order = { normal: 0, parallel: 1, sp: 2, manga: 3, promo: 4 };
+  const reprint = (d) => (/reprint/i.test(d.name) ? 1 : 0);
+  const rank = (d) => (version !== 'unknown' && opVersionOf(d) === version ? -10 : 0) + order[opVersionOf(d)] + reprint(d) * 0.5;
+  list = list.map((d, i) => ({ d, i, r: rank(d) })).sort((a, b) => a.r - b.r || a.i - b.i).map((x) => x.d);
+  const regular = list.filter((d) => !d.promo);
+  // Sicher nur, wenn es (außer Turnierkarten) genau eine Ausgabe gibt und das Foto dazu passt
+  const plain = version === 'normal' || version === 'unknown';
+  const sure = regular.length === 1 && !regular[0].listOnly && plain && opVersionOf(regular[0]) === 'normal';
+  if (sure) return { best: regular[0], candidates: list, sure: true };
+  const same = list.filter((d) => opVersionOf(d) === version);
+  return { best: null, guess: version !== 'unknown' && same.length ? same[0] : null, candidates: list, sure: false };
 }
 
 export async function freshOnePiece(card, { force = false } = {}) {
@@ -191,7 +331,8 @@ export async function freshOnePiece(card, { force = false } = {}) {
     const cmOnly = await CM.freshCard(card, { fresh: true, force, usdToEur });
     if (cmOnly) return { price: cmOnly.price, cmId: cmOnly.cmId, cmExp: cmOnly.cmExp };
   }
-  const list = await opVersions(card.code || card.localId);
+  if (!(card?.code || card?.localId)) return null; // DON!!-Karten haben keine Nummer
+  const list = await opVersions(card.code || card.localId, card);
   const same = list.find((d) => d.id === card.tcgId) || list.find((d) => d.name === card.name);
   if (same?.price) return { price: same.price, cmId: same.cmId || null, cmExp: same.cmExp || '' };
   return CM.freshCard(card, { fresh: true, force, usdToEur });
@@ -203,11 +344,24 @@ const YGO = 'https://db.ygoprodeck.com/api/v7';
 const YGO_LANGS = ['de', 'fr', 'it', 'pt'];
 
 // „LOB-DE001“ → „LOB-EN001“ (die Datenbank kennt nur die englischen Codes)
+// Auch alte Codes mit einem Buchstaben (LOB-G001) und Speed-Duel-Codes (SS01-DEA01)
+const YGO_CODE = /^([A-Z0-9]{2,5})-(DE|EN|FR|IT|ES|SP|PT|JP|JA|KR|AE|SC|TC|G|E|F|I|S|P)?([A-Z]?\d{2,3})$/;
 export function normYgoCode(v) {
-  const t = String(v || '').toUpperCase().replace(/\s+/g, '');
-  const m = t.match(/^([A-Z0-9]{2,5})-([A-Z]{0,2})(\d{2,3})$/);
+  const m = String(v || '').toUpperCase().replace(/\s+/g, '').match(YGO_CODE);
   if (!m) return '';
-  return `${m[1]}-EN${m[3].padStart(3, '0')}`;
+  return `${m[1]}-EN${/^\d+$/.test(m[3]) ? m[3].padStart(3, '0') : m[3]}`;
+}
+// Von der KI gelesener Code: Lesefehler bei den Ziffern ausbessern und alle Schreibweisen der Datenbank liefern
+export function readYgoCodes(v) {
+  const t = String(v || '').toUpperCase().replace(/[‐-―−_]/g, '-').replace(/[^A-Z0-9-]/g, '');
+  const m = t.match(/^([A-Z0-9]{2,5})-?((?:DE|EN|FR|IT|ES|SP|PT|JP|JA|KR|AE|SC|TC)?)([A-Z0-9]{3,4})$/);
+  const fixed = m && !YGO_CODE.test(t) ? `${m[1]}-${m[2]}${m[3].slice(0, -2)}${fixDigits(m[3].slice(-2))}` : t;
+  const tail = fixed.match(/^(.*-(?:[A-Z]{2})?)([OQ])(\d{2})$/);
+  const main = normYgoCode(YGO_CODE.test(fixed) && !tail ? fixed : tail ? `${tail[1]}${fixDigits(tail[2])}${tail[3]}` : fixed) || normYgoCode(fixed);
+  if (!main) return [];
+  // Die ersten Sets gab es auch ganz ohne Sprachkürzel (LOB-001)
+  const old = main.match(/^([A-Z]{3})-EN(\d{3})$/);
+  return old ? [main, `${old[1]}-${old[2]}`] : [main];
 }
 
 // Seltenheiten, die es zum selben Set-Code gibt (z. B. PTDN-EN034: Ultra Rare und Ultimate Rare)
@@ -312,23 +466,45 @@ export async function searchYugioh(query, lang = '') {
   return CM.enrichList((d?.data || []).map((c) => ygoDetail(c, null, actualLang)), { usdToEur });
 }
 
+// Alle Ausgaben einer Karte, deren Set-Kürzel zum gelesenen Code passt (z. B. Nummer verlesen, Kürzel richtig)
+async function ygoPrintsInSet(ygoId, prefix, lang) {
+  const card = (lang ? await ygoCardById(ygoId, lang).catch(() => null) : null) || await ygoCardById(ygoId).catch(() => null);
+  const prints = (card?.card_sets || []).filter((p) => String(p.set_code || '').split('-')[0] === prefix);
+  const actualLang = card?.name_en ? lang : '';
+  return prints.slice(0, 8).map((p) => ygoDetail(card, p, actualLang));
+}
+
 export async function findYugioh(ai) {
   const lang = YGO_LANGS.includes(ai.language) ? ai.language : '';
-  const code = normYgoCode(ai.cardCode || ai.number);
-  if (code) {
+  const raw = String(ai.cardCode || '').toUpperCase();
+  const codes = readYgoCodes(ai.cardCode || ai.number);
+  let wrong = [];
+  for (const code of codes) {
     const list = await ygoByCodeAll(code, lang);
+    if (!list.length) continue;
+    // Passt der Name nicht zum Code, wurde wohl eine Ziffer falsch gelesen (oder es ist eine japanische Karte,
+    // deren Nummern anders laufen): dann nicht einfach speichern
+    const fits = nameFits(ai, list[0].name);
+    const fitsEn = list[0].nameEn ? nameFits(ai, list[0].nameEn) : fits;
     // Den aufgedruckten Code behalten (z. B. LOB-DE001), abgefragt wird mit dem englischen
-    for (const d of list) d.printedCode = String(ai.cardCode || '').toUpperCase();
+    for (const d of list) d.printedCode = raw;
+    if (fits === false && fitsEn === false) { wrong = wrong.length ? wrong : list; continue; }
     // Gibt es den Code in mehreren Seltenheiten (z. B. Ultra und Ultimate Rare), fragt die App nach
     if (list.length === 1) return { best: list[0], candidates: list, sure: true };
-    if (list.length > 1) return { best: null, candidates: list, sure: false, rarityChoice: true };
+    return { best: null, candidates: list, sure: false, rarityChoice: true };
   }
-  const list = await searchYugioh(ai.name, lang);
+  const list = ai.name ? await searchYugioh(ai.name, lang) : [];
   if (!list.length && ai.nameEn) list.push(...await searchYugioh(ai.nameEn));
   const exact = list.filter((d) => d.name.toLowerCase() === ai.name.toLowerCase() || d.name.toLowerCase() === (ai.nameEn || '').toLowerCase());
+  const rest = list.filter((d) => !exact.includes(d));
+  // Name genau gefunden und Set-Kürzel gelesen: die Ausgaben aus diesem Set anbieten
+  if (exact.length === 1 && codes.length) {
+    const inSet = await CM.enrichList(await ygoPrintsInSet(exact[0].ygoId, codes[0].split('-')[0], lang), { usdToEur });
+    if (inSet.length) return { best: null, candidates: [...inSet, ...exact, ...wrong].slice(0, 24), sure: false, mismatch: true };
+  }
   // Ohne Set-Code nie sicher: Der Name allein sagt nicht, welche Ausgabe (und welcher Preis) es ist.
   // Ein einzelner Treffer der unscharfen Namenssuche zählt nur, wenn der Name genau passt.
-  return { best: exact.length === 1 ? exact[0] : null, candidates: [...exact, ...list.filter((d) => !exact.includes(d))].slice(0, 24), sure: false };
+  return { best: exact.length === 1 && !wrong.length ? exact[0] : null, candidates: [...exact, ...wrong, ...rest].slice(0, 24), sure: false, mismatch: true };
 }
 
 export async function freshYugioh(card, { force = false } = {}) {

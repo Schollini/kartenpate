@@ -231,7 +231,10 @@ const SCHEMA = {
   properties: {
     isCard: { type: 'boolean', description: 'true, wenn eine Sammelkarte aus Pokémon, One Piece oder Yu-Gi-Oh! zu sehen ist' },
     game: { type: 'string', enum: ['pokemon', 'onepiece', 'yugioh', 'other'], description: 'Welches Sammelkartenspiel' },
-    cardCode: { type: 'string', description: 'One Piece: Kartennummer wie OP01-120, ST01-001, EB01-001 oder P-001. Yu-Gi-Oh!: Set-Code wie LOB-DE001 oder RA01-EN054. Bei Pokémon leer' },
+    cardCode: { type: 'string', description: 'One Piece: Kartennummer unten rechts wie OP01-120, ST01-001, EB01-001, PRB01-001 oder P-001. Yu-Gi-Oh!: Set-Code wie LOB-DE001 oder RA01-EN054. Bei Pokémon leer' },
+    rarityMark: { type: 'string', description: 'One Piece: das Seltenheitszeichen unten rechts bei der Kartennummer genau wie gedruckt, z. B. C, UC, R, SR, SEC, L, SP oder TR. Ist daneben oder darüber ein Stern gedruckt, häng ★ an, z. B. SR★. Sonst leer' },
+    version: { type: 'string', enum: ['normal', 'parallel', 'sp', 'manga', 'promo', 'unknown'], description: 'One Piece: welche Ausgabe der Karte es ist. Andere Spiele: unknown' },
+    power: { type: 'integer', description: 'One Piece: die große Kraft-Zahl (Power) oben rechts, z. B. 6000. Sonst 0' },
     altArt: { type: 'boolean', description: 'One Piece und Yu-Gi-Oh!: true bei Parallel-, Alternate- oder Manga-Art, also wenn die Karte anders gestaltet ist als die normale Version' },
     name: { type: 'string', description: 'Kartenname genau wie aufgedruckt; bei Pokémon mit Zusatz wie ex, V, VMAX, VSTAR, GX' },
     nameEn: { type: 'string', description: 'Der englische Name derselben Karte, z. B. Charizard ex für Glurak-ex' },
@@ -249,7 +252,7 @@ const SCHEMA = {
     condition: { type: 'string', enum: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO', 'unknown'], description: 'Geschätzter Zustand nach der Cardmarket-Skala, nur nach dem, was auf dem Foto zu sehen ist' },
     conditionNote: { type: 'string', description: 'Ein kurzer Satz auf Deutsch, was am Zustand auffällt, z. B. Leicht weiße Kante oben rechts. Leer, wenn nichts auffällt oder nicht beurteilbar' },
   },
-  required: ['isCard', 'game', 'cardCode', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'nameSide', 'problem', 'condition', 'conditionNote'],
+  required: ['isCard', 'game', 'cardCode', 'rarityMark', 'version', 'power', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'nameSide', 'problem', 'condition', 'conditionNote'],
 };
 
 const CARD_RULES = [
@@ -258,8 +261,11 @@ const CARD_RULES = [
   '- nameEn: derselbe Name auf Englisch (z. B. Glurak → Charizard, „Blauäugiger w. Drache“ → Blue-Eyes White Dragon).',
   '- language: die Sprache, in der die Karte gedruckt ist. Entscheide nach dem Fließtext, nicht nach dem Namen. Pokémon: „KP“ und „Schwäche“ = Deutsch, „HP“ und „Weakness“ = Englisch.',
   '- Pokémon: number und total aus der Sammlernummer unten, z. B. „025/165“ (number vor dem Schrägstrich, total danach; bei Promos ohne Schrägstrich total leer). setCode ist das kleine Kürzel aus drei Buchstaben daneben (z. B. „PAL“), bei älteren Karten leer. cardCode leer.',
-  '- One Piece: cardCode ist die Kartennummer unten rechts, z. B. „OP01-120“, „ST10-001“, „EB01-012“ oder „P-001“. number, total und setCode leer. altArt true bei Parallel- oder Alternate-Art.',
-  '- Yu-Gi-Oh!: cardCode ist der Set-Code rechts unter dem Bild, z. B. „LOB-DE001“ oder „MP23-EN045“. number, total und setCode leer.',
+  '- One Piece: cardCode ist die Kartennummer ganz unten rechts neben der Seltenheit, z. B. „OP01-120“, „ST10-001“, „EB01-012“, „PRB01-001“ oder „P-001“. Vorn stehen die Buchstaben OP, ST, EB oder PRB und zwei Ziffern, nach dem Bindestrich drei Ziffern. Die Schrift ist sehr klein: Lies jede Ziffer einzeln und verwechsle 0, 6, 8 und 9 sowie 1 und 7 nicht. Die Nummer steht auf Karten jeder Sprache in lateinischen Zeichen. number, total und setCode leer.',
+  '- One Piece, name: der große Name unten in der Mitte, ohne die Zeile mit Typ oder Gruppe (z. B. „Straw Hat Crew“). nameEn in der offiziellen Schreibweise mit Punkten, z. B. „Monkey.D.Luffy“, „Portgas.D.Ace“, „Trafalgar Law“. Bei japanischen Karten übersetzt du den Namen.',
+  '- One Piece, rarityMark und version: Schau genau auf das Seltenheitszeichen bei der Kartennummer. Steht dort zusätzlich ein Stern, ist es „parallel“. Steht dort „SP“ oder ist es ein Steckbrief (Wanted Poster), ist es „sp“. Besteht der Hintergrund aus Manga-Seiten in Schwarz-Weiß, ist es „manga“. Trägt die Karte einen Aufdruck wie „WINNER“, „FINALIST“, „PARTICIPANT“, „JUDGE“ oder ein Turnier-Logo, ist es „promo“. Ohne Stern und Aufdruck ist es „normal“. Kannst du die Stelle nicht erkennen, „unknown“. Dass die Karte glänzt, sagt nichts über die Ausgabe. altArt ist true bei „parallel“, „sp“ und „manga“.',
+  '- One Piece, DON!!-Karten haben keine Kartennummer: name und nameEn „DON!! Card“, dahinter in Klammern die abgebildete Figur, z. B. „DON!! Card (Luffy)“. cardCode leer.',
+  '- Yu-Gi-Oh!: cardCode ist der Set-Code rechts unter dem Bild (bei Pendel-Karten links unten), z. B. „LOB-DE001“, „MP23-EN045“ oder „SS01-DEA01“. Nicht die achtstellige Zahl unten links nehmen. Lies jede Ziffer einzeln. nameEn ist der offizielle englische Kartenname. number, total und setCode leer.',
   '- finish (nur Pokémon): Glänzt der Rahmen bzw. Hintergrund um das Bild, ist es „reverse“. Glänzt nur das Bild, „holo“. Kein Glanz: „normal“. Unsicher oder anderes Spiel: „unknown“.',
   '- hp: Pokémon-KP, sonst 0.',
   '- box und corners: der Umriss und die vier Ecken der Karte möglichst genau auf der äußeren Kante, damit die App die Karte bei Bedarf ausschneiden und gerade ziehen kann. Liegt die Karte schräg oder gedreht, gib die Ecken so an, wie die Karte aufrecht gelesen wird: oben links ist die Ecke links neben dem Kartennamen.',
@@ -273,28 +279,72 @@ const PROMPT = [
   '- Ist keine Sammelkarte dieser drei Spiele zu sehen, setze isCard auf false und lass die übrigen Felder leer bzw. 0.',
 ].join('\n');
 
+// ---------- Sealed-Produkte (Booster, Display, Elite-Trainer-Box, Tin …)
+
+const SEALED_SCHEMA = {
+  type: 'object',
+  properties: {
+    isSealed: { type: 'boolean', description: 'Ist ein verpacktes Produkt eines der drei Spiele zu sehen (keine einzelne Karte)?' },
+    game: { type: 'string', enum: ['pokemon', 'onepiece', 'yugioh', 'other'] },
+    name: { type: 'string', description: 'Produktname, wie er auf der Verpackung steht (Originalsprache)' },
+    nameEn: { type: 'string', description: 'Englischer Produktname, wie Cardmarket ihn führt, z. B. "Paldea Evolved Booster Box", "151 Elite Trainer Box", "Stellar Crown Booster", "Romance Dawn Booster Box", "Legacy of the Master Booster Box", "Rarity Collection 5 Booster Box", "Structure Deck: Dragons Collide"' },
+    setName: { type: 'string', description: 'Offizieller englischer Name der Erweiterung, wie auf Cardmarket, z. B. "Paldea Evolved" (deutsch: Entwicklungen in Paldea), "Journey Together" (Reisegefährten); leer, wenn keine' },
+    setCode: { type: 'string', description: 'Aufgedruckte Kennung der Erweiterung, z. B. One Piece "OP-09", "EB-02", "PRB-01" oder "ST-21". Leer, wenn keine zu sehen ist' },
+    type: { type: 'string', enum: ['booster', 'display', 'etb', 'tin', 'blister', 'box', 'deck', 'special', 'other'] },
+    language: { type: 'string', description: 'Sprache der Verpackung als Kürzel (de, en, fr, it, es, ja, ko, zh)' },
+    condition: { type: 'string', enum: ['sealed', 'damaged', 'open', 'unknown'] },
+    box: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] des Produkts, 0–1000' },
+    problem: { type: 'string' },
+  },
+  required: ['isSealed', 'game', 'name', 'nameEn', 'setName', 'setCode', 'type', 'language', 'condition', 'box', 'problem'],
+};
+
+const SEALED_RULES = [
+  '- type: booster = einzelnes Booster-Päckchen; display = Karton mit vielen Boostern (Booster Box, meist 18, 20, 24 oder 36 Päckchen); etb = Elite-/Top-Trainer-Box; tin = Metalldose; blister = Plastikverpackung mit Booster und Promo; box = Kollektion, Premium- oder Geschenkbox; deck = Themen-, Struktur-, Starter- oder Battle-Deck; special = Special Edition; sonst other.',
+  '- nameEn: so, wie das Produkt auf Cardmarket heißen würde: englischer Name der Erweiterung plus Art, z. B. „Paldea Evolved Booster Box“. Deutsche und japanische Namen übersetzt du in den offiziellen englischen Namen (Karmesin & Purpur = Scarlet & Violet, Top-Trainer-Box = Elite Trainer Box).',
+  '- One Piece: Auf Boxen und Boostern steht eine Kennung wie „OP-09“ oder „[OP-09]“, auf Decks „ST-21“. Schreib sie in setCode. Der Name der Erweiterung steht groß daneben, z. B. „EMPERORS IN THE NEW WORLD“. „ONE PIECE CARD GAME“ allein ist nicht der Name.',
+  '- Yu-Gi-Oh!: Der Name der Erweiterung oder des Decks steht groß auf der Front, z. B. „Quarter Century Stampede“ oder „Structure Deck: Blue-Eyes White Destiny“. „Yu-Gi-Oh! TRADING CARD GAME“, „KONAMI“, „1st Edition“ und die Zahl der Karten sind nicht der Name. Auch Mega-Tins und 25th-Anniversary-Boxen zählen dazu.',
+  '- language: die Sprache, die auf der Verpackung steht. Bei japanischer Schrift ja, auch wenn der Titel englisch ist.',
+  '- condition: sealed = Folie/Verpackung unbeschädigt zu sehen; damaged = beschädigt; open = geöffnet; unknown = nicht zu erkennen.',
+];
+
 // Mehrere Karten auf einem Foto: zuerst alle finden. Die App schneidet danach jede Karte
 // in voller Auflösung aus und lässt unsichere Karten noch einmal einzeln lesen.
 const MULTI_SCHEMA = {
   type: 'object',
   properties: {
     cards: { type: 'array', items: SCHEMA, description: 'Ein Eintrag je Karte, deren Vorderseite zu sehen ist, in Lesereihenfolge (Reihe für Reihe von oben links nach unten rechts)' },
+    sealed: { type: 'array', items: SEALED_SCHEMA, description: 'Ein Eintrag je Verpackung (Booster, Booster-Box, Deck, Tin …), sonst leer' },
   },
-  required: ['cards'],
+  required: ['cards', 'sealed'],
 };
 
 const MULTI_PROMPT = [
   'Auf dem Foto liegen eine oder mehrere Sammelkarten (Pokémon, One Piece Card Game oder Yu-Gi-Oh!). Gib in cards für jede Karte, deren Vorderseite zu sehen ist, einen eigenen Eintrag, in Lesereihenfolge: Reihe für Reihe von oben links nach unten rechts. Vergiss keine Karte und zähl keine doppelt.',
-  'Karten, die zum großen Teil verdeckt oder nur von hinten zu sehen sind, lässt du weg. Ist gar keine Karte zu sehen, ist cards leer.',
+  'Karten, die zum großen Teil verdeckt oder nur von hinten zu sehen sind, lässt du weg. Ist keine Karte zu sehen, ist cards leer.',
   'Lies bei jeder Karte die Angaben genau so ab, wie sie gedruckt sind:',
   ...CARD_RULES,
   '- box und corners beziehen sich immer auf das ganze Foto. Sie müssen genau diese eine Karte umschließen und dürfen keine Nachbarkarte mit einschließen.',
+  'Verpackungen: Ist statt einer Karte ein verpacktes Produkt zu sehen (Booster-Päckchen, Booster-Box/Display, Deck, Tin, Trainer-Box oder andere Box, versiegelt oder geöffnet, von vorn, oben oder der Seite), kommt es in sealed und NICHT in cards. Figuren und Karten, die nur auf der Verpackung abgebildet sind, sind keine Karten. Eine einzelne Karte in Schutzhülle, Toploader oder Bewertungs-Case ist dagegen eine Karte. Ohne Verpackung ist sealed leer. Für jede Verpackung gilt:',
+  ...SEALED_RULES,
   '- Sind die Karten klein und die Nummer nicht sicher lesbar, lass number, total und cardCode lieber leer: Die App schaut sich die Karte danach vergrößert an.',
 ].join('\n');
 
 const s = (v) => (typeof v === 'string' ? v.trim() : '');
 
+// Ausgabe einer One-Piece-Karte: Was gedruckt ist (Stern, „SP“), zählt mehr als die Einschätzung der KI
+function versionOf(raw, mark) {
+  if (raw?.game !== 'onepiece') return 'unknown';
+  const v = ['normal', 'parallel', 'sp', 'manga', 'promo'].includes(raw?.version) ? raw.version : 'unknown';
+  if (v === 'manga' || v === 'promo') return v;
+  if (/\bSP\b/.test(mark)) return 'sp';
+  if (/[★☆*]|\bTR\b/.test(mark)) return v === 'sp' ? 'sp' : 'parallel';
+  // „normal“, aber zugleich anders gestaltet: widerspricht sich, lieber nachfragen
+  return v === 'normal' && raw?.altArt === true ? 'unknown' : v;
+}
+
 function normalize(raw) {
+  const mark = s(raw?.rarityMark).toUpperCase();
   const lang = LANG_CODES.includes(raw?.language) ? raw.language : 'unknown';
   const number = s(raw?.number).replace(/\s+/g, '').replace(/\/.*$/, '');
   let total = s(raw?.total).replace(/\D/g, '');
@@ -304,6 +354,9 @@ function normalize(raw) {
     isCard: raw?.isCard !== false && !!s(raw?.name) && game !== 'other',
     game: game === 'other' ? 'pokemon' : game,
     cardCode: s(raw?.cardCode).toUpperCase().replace(/\s+/g, ''),
+    rarityMark: mark,
+    version: versionOf(raw, mark),
+    power: Number.isFinite(Number(raw?.power)) ? Math.max(0, Math.round(Number(raw.power))) : 0,
     altArt: raw?.altArt === true,
     name: s(raw?.name),
     nameEn: s(raw?.nameEn),
@@ -350,7 +403,7 @@ export async function identifyCard(photoBlob, { timeoutMs = 140000, strong = fal
   }
 }
 
-// Alle Karten auf einem Foto. Liefert eine Liste (bei einer Karte mit einem Eintrag).
+// Alle Karten auf einem Foto (bei einer Karte eine Liste mit einem Eintrag), dazu versiegelte Produkte.
 export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = false } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const controller = new AbortController();
@@ -373,7 +426,8 @@ export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = fa
     const { data, model } = await withFallback(run, controller.signal, { strong });
     const raw = parseJson(textOf(data));
     const list = Array.isArray(raw?.cards) ? raw.cards : Array.isArray(raw) ? raw : raw && typeof raw === 'object' && 'name' in raw ? [raw] : [];
-    return { cards: list.slice(0, 40).map(normalize).filter((c) => c.isCard), model };
+    const sealed = (Array.isArray(raw?.sealed) ? raw.sealed : []).slice(0, 12).map(normalizeSealed).filter((x) => x.isSealed);
+    return { cards: list.slice(0, 40).map(normalize).filter((c) => c.isCard), sealed, model };
   } finally {
     clearTimeout(timer);
   }
@@ -382,6 +436,7 @@ export async function identifyCards(photoBlob, { timeoutMs = 220000, strong = fa
 // Zweiter Blick auf mehrere einzelne Karten in EINER Anfrage (spart Tageslimit): jedes Bild ist eine
 // ausgeschnittene, vergrößerte Karte. Liefert eine Liste in derselben Reihenfolge, oder null, wenn die
 // Antwort nicht genau eine Karte je Bild enthält (dann lieber einzeln nachfragen).
+const EACH_SCHEMA = { type: 'object', properties: { cards: { type: 'array', items: SCHEMA } }, required: ['cards'] };
 const EACH_PROMPT = (n) => [
   `Du siehst ${n} einzelne Fotos, auf jedem genau eine Sammelkarte (Pokémon, One Piece Card Game oder Yu-Gi-Oh!). Die Fotos sind mit „Bild 1“ bis „Bild ${n}“ beschriftet.`,
   `Gib in cards genau ${n} Einträge, in derselben Reihenfolge wie die Bilder: Eintrag 1 für Bild 1 und so weiter. Lies jede Karte nur aus ihrem eigenen Bild.`,
@@ -402,12 +457,12 @@ export async function identifyEach(blobs, { timeoutMs = 220000, strong = false }
     try {
       return await call({
         contents: [{ role: 'user', parts: [...parts, { text: EACH_PROMPT(blobs.length) }] }],
-        generationConfig: { responseMimeType: 'application/json', responseJsonSchema: MULTI_SCHEMA, temperature: 0.1 },
+        generationConfig: { responseMimeType: 'application/json', responseJsonSchema: EACH_SCHEMA, temperature: 0.1 },
       }, controller.signal, model, undefined, STALL_MS.multi);
     } catch (ex) {
       if (!(ex instanceof AiError) || ex.status !== 400) throw ex;
       return call({
-        contents: [{ role: 'user', parts: [...parts, { text: `${EACH_PROMPT(blobs.length)}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(MULTI_SCHEMA)}` }] }],
+        contents: [{ role: 'user', parts: [...parts, { text: `${EACH_PROMPT(blobs.length)}\n\nAntworte nur mit JSON nach diesem Schema:\n${JSON.stringify(EACH_SCHEMA)}` }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.1 },
       }, controller.signal, model, undefined, STALL_MS.multi);
     }
@@ -473,33 +528,32 @@ export async function testKey(rawKey, { onStatus = null } = {}) {
   throw lastErr || new AiError('Der Gemini-Schlüssel konnte nicht geprüft werden.');
 }
 
-// ---------- Sealed-Produkte (Booster, Display, Elite-Trainer-Box, Tin …)
-
-const SEALED_SCHEMA = {
-  type: 'object',
-  properties: {
-    isSealed: { type: 'boolean', description: 'Ist ein verpacktes Produkt eines der drei Spiele zu sehen (kein einzelne Karte)?' },
-    game: { type: 'string', enum: ['pokemon', 'onepiece', 'yugioh', 'other'] },
-    name: { type: 'string', description: 'Produktname, wie er auf der Verpackung steht (Originalsprache)' },
-    nameEn: { type: 'string', description: 'Englischer Produktname, wie Cardmarket ihn führt, z. B. "Paldea Evolved Booster Box", "151 Elite Trainer Box", "Stellar Crown Booster", "Romance Dawn Booster Box", "Structure Deck: Dragons Collide"' },
-    setName: { type: 'string', description: 'Offizieller englischer Name der Erweiterung, wie auf Cardmarket, z. B. "Paldea Evolved" (deutsch: Entwicklungen in Paldea), "Journey Together" (Reisegefährten); leer, wenn keine' },
-    type: { type: 'string', enum: ['booster', 'display', 'etb', 'tin', 'blister', 'box', 'deck', 'special', 'other'] },
-    language: { type: 'string', description: 'Sprache der Verpackung als Kürzel (de, en, fr, it, es, ja, ko, zh)' },
-    condition: { type: 'string', enum: ['sealed', 'damaged', 'open', 'unknown'] },
-    box: { type: 'array', items: { type: 'integer' }, description: '[ymin, xmin, ymax, xmax] des Produkts, 0–1000' },
-    problem: { type: 'string' },
-  },
-  required: ['isSealed', 'game', 'name', 'nameEn', 'setName', 'type', 'language', 'condition', 'box', 'problem'],
-};
+// ---------- Sealed-Produkte: eigenes Foto der Verpackung
 
 const SEALED_PROMPT = [
   'Du siehst ein Foto eines versiegelten Sammelkarten-Produkts (Pokémon, One Piece Card Game oder Yu-Gi-Oh!), zum Beispiel einen Booster, ein Display (Booster-Box), eine Elite-Trainer-Box (deutsch: Top-Trainer-Box), eine Tin-Box, einen Blister, eine Kollektion oder ein Deck.',
-  '- type: booster = einzelnes Booster-Päckchen; display = Karton mit vielen Boostern (Booster Box); etb = Elite-/Top-Trainer-Box; tin = Metalldose; blister = Plastikverpackung mit Booster und Promo; box = Kollektion, Premium- oder Geschenkbox; deck = Themen-, Struktur-, Starter- oder Battle-Deck; special = Special Edition; sonst other.',
-  '- nameEn: so, wie das Produkt auf Cardmarket heißen würde: englischer Name der Erweiterung plus Art, z. B. „Paldea Evolved Booster Box“. Deutsche Namen übersetzt du (Karmesin & Purpur = Scarlet & Violet, Top-Trainer-Box = Elite Trainer Box).',
-  '- condition: sealed = Folie/Verpackung unbeschädigt zu sehen; damaged = beschädigt; open = geöffnet; unknown = nicht zu erkennen.',
+  '- Die Verpackung darf auch geöffnet, schräg, von oben oder von der Seite zu sehen sein.',
+  ...SEALED_RULES,
   '- Rate nichts. Ist der Name nicht lesbar, beschreib in problem, was fehlt.',
   '- Ist kein solches Produkt zu sehen (z. B. eine einzelne Karte), setze isSealed auf false.',
 ].join('\n');
+
+function normalizeSealed(r) {
+  const game = ['pokemon', 'onepiece', 'yugioh'].includes(r?.game) ? r.game : 'pokemon';
+  return {
+    isSealed: r?.isSealed !== false && !!(s(r?.name) || s(r?.nameEn) || s(r?.setCode)) && r?.game !== 'other',
+    game,
+    name: s(r?.name),
+    nameEn: s(r?.nameEn),
+    setName: s(r?.setName),
+    setCode: s(r?.setCode).toUpperCase().replace(/[^A-Z0-9-]/g, ''),
+    type: s(r?.type) || 'other',
+    language: s(r?.language).toLowerCase().slice(0, 2),
+    condition: ['sealed', 'damaged', 'open'].includes(r?.condition) ? r.condition : '',
+    box: Array.isArray(r?.box) && r.box.length === 4 ? r.box.map(Number) : null,
+    problem: s(r?.problem),
+  };
+}
 
 export async function identifySealed(photoBlob, { timeoutMs = 90000 } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
@@ -512,20 +566,7 @@ export async function identifySealed(photoBlob, { timeoutMs = 90000 } = {}) {
   try {
     const { data } = await withFallback(run, controller.signal);
     const r = parseJson(textOf(data)) || {};
-    const str = (v) => String(v ?? '').trim();
-    const game = ['pokemon', 'onepiece', 'yugioh'].includes(r.game) ? r.game : 'pokemon';
-    return {
-      isSealed: r.isSealed !== false && !!(str(r.name) || str(r.nameEn)) && r.game !== 'other',
-      game,
-      name: str(r.name),
-      nameEn: str(r.nameEn),
-      setName: str(r.setName),
-      type: str(r.type) || 'other',
-      language: str(r.language).toLowerCase().slice(0, 2),
-      condition: ['sealed', 'damaged', 'open'].includes(r.condition) ? r.condition : '',
-      box: Array.isArray(r.box) && r.box.length === 4 ? r.box.map(Number) : null,
-      problem: str(r.problem),
-    };
+    return normalizeSealed(r);
   } finally {
     clearTimeout(timer);
   }
@@ -546,10 +587,12 @@ const PICK_SCHEMA = {
 export async function pickSealed(photoBlob, seen, names, { timeoutMs = 60000 } = {}) {
   const imagePart = { inline_data: { mime_type: 'image/jpeg', data: await blobToBase64(photoBlob) } };
   const prompt = [
-    'Auf dem Foto ist ein versiegeltes Sammelkarten-Produkt. Gelesen wurde bisher: ' + JSON.stringify({ name: seen.name, nameEn: seen.nameEn, setName: seen.setName, type: seen.type }) + '.',
-    'Hier sind Produkte aus dem Cardmarket-Katalog (englische Namen, gelten für alle Sprachen). Welches davon ist genau das Produkt auf dem Foto?',
+    'Auf dem Foto ist ein versiegeltes Sammelkarten-Produkt. Gelesen wurde bisher: ' + JSON.stringify({ name: seen.name, nameEn: seen.nameEn, setName: seen.setName, setCode: seen.setCode, type: seen.type, language: seen.language }) + '.',
+    'Hier sind Produkte aus dem Cardmarket-Katalog (englische Namen). Welches davon ist genau das Produkt auf dem Foto?',
     'Achte auf: Erweiterung (deutsche Verpackungen haben deutsche Namen, z. B. Reisegefährten = Journey Together, Prismatische Entwicklungen = Prismatic Evolutions, Karmesin & Purpur = Scarlet & Violet), Art (einzelner Booster, Booster Box/Display mit 36 oder 18 Boostern, Elite/Top-Trainer-Box, Pokémon-Center-Ausgabe, Tin, Blister, Kollektion, Bundle), abgebildete Pokémon oder Figuren und Zusätze wie „Case“ (mehrere Kartons).',
-    'Ist keines davon richtig, setze best auf -1.',
+    seen.game === 'pokemon' ? '' : 'Die Sprache entscheidet mit, der Preis ist sehr verschieden: „(Non-English)“, „(Asia Region Legal)“, „(Japanese)“ und „(OCG)“ sind japanische bzw. asiatische Ausgaben, „(Korean)“ koreanische. Eine Verpackung auf Deutsch, Englisch oder einer anderen europäischen Sprache ist der Eintrag ohne diesen Zusatz.',
+    'Einträge mit „Case“ sind Versandkartons mit mehreren Boxen: nur wählen, wenn ein solcher Karton zu sehen ist. „Sleeved Booster“ ist ein Booster in einer Papphülle, „Deck Pack“ und „Bonus Pack“ sind kleine Beigaben, kein ganzes Deck.',
+    'Stimmt die Erweiterung mit keinem Eintrag überein, setze best auf -1. Nimm nie eine andere Erweiterung, nur weil sie ähnlich aussieht.',
     '',
     ...names.map((n, k) => `${k}: ${n}`),
   ].join('\n');
