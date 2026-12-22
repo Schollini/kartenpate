@@ -979,7 +979,10 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .vc-top { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: rgba(255, 255, 255, .82); }
 .vc-eye { appearance: none; border: 0; background: rgba(255, 255, 255, .14); color: #fff; width: 34px; height: 34px; border-radius: 50%; display: grid; place-items: center; cursor: pointer; margin: -4px -6px -4px 0; }
 .vc-eye svg { width: 18px; height: 18px; }
-.vc-value { font: 700 36px/1.05 var(--display); letter-spacing: -0.03em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.value-card { cursor: pointer; }
+.vc-value { appearance: none; border: 0; background: none; color: inherit; padding: 0; width: 100%; display: flex; align-items: baseline; justify-content: space-between; gap: 10px; cursor: pointer; font: 700 36px/1.05 var(--display); letter-spacing: -0.03em; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.vc-value small { font: 600 13px/1 var(--display); letter-spacing: 0; color: rgba(255, 255, 255, .82); display: inline-flex; align-items: center; gap: 2px; }
+.vc-value small svg { width: 14px; height: 14px; }
 .vc-bottom { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-top: 8px; font-size: 13.5px; color: rgba(255, 255, 255, .82); flex-wrap: wrap; }
 .vc-move { color: #fff; text-decoration: none; font-weight: 700; font-size: 13px; background: rgba(255, 255, 255, .16); padding: 4px 10px; border-radius: 999px; white-space: nowrap; }
 .vc-move span { font-size: 10px; }

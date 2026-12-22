@@ -2,7 +2,7 @@
 
 Sammelkarten aus **Pokémon**, **One Piece** und **Yu-Gi-Oh!** scannen, den aktuellen Preis sehen und die Sammlung verwalten. Als Web-App fürs iPhone, gebaut wie Cultor Flora. (Bis 2.0.2 hieß die App „Kartenpate“.)
 
-## Neu in 2.15.17: Karten sicherer erkennen, versiegelte Boxen im normalen Scan
+## Neu in 2.15.18: Karten sicherer erkennen, versiegelte Boxen im normalen Scan
 
 Rückmeldung: Vor allem One-Piece-Karten machten Probleme, versiegelte Boxen (One Piece, Yu-Gi-Oh!) wurden gar nicht erkannt.
 
@@ -12,6 +12,10 @@ Rückmeldung: Vor allem One-Piece-Karten machten Probleme, versiegelte Boxen (On
 - **Yu-Gi-Oh!:** Speed-Duel-Codes (SS01-DEA01) und alte Codes ohne Sprachkürzel werden gefunden.
 - **Google überlastet:** Überlastete KI-Modelle kommen für fünf Minuten ans Ende der Reihe, statt bei jedem Scan über eine Minute zu warten.
 - **Pokémon:** Widerspricht die aufgedruckte Kartenzahl dem gefundenen Set, sucht die App in den passenden Sets und fragt nach.
+
+## Neu in 2.15.17: Wertverlauf der Sammlung
+
+Ein Tipp auf „Deine Sammlung“ auf der Startseite öffnet den Verlauf des Gesamtwerts (7 Tage, 30 Tage, alles), getrennt nach neuen Karten und Preisänderungen. Berechnet aus den je Karte gemerkten Preisen; entfernte oder verkaufte Karten fehlen auch rückwirkend. „Depot-Verlauf“ unter Kurse rechnet jetzt genauso.
 
 ## Neu in 2.15.13: Set-Logos für (fast) alle Sets
 

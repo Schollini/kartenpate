@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.15.17';
+export const APP_VERSION = '2.15.18';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -722,10 +722,10 @@ function valueCard() {
   const dir = ch && Math.abs(ch.pct) >= 0.0005 ? (ch.pct > 0 ? 'up' : 'down') : 'flat';
   const nGames = Games.GAMES.filter((g) => gameAll(g.id).length).length;
   const nSealed = countOf(cards.filter(isSealed));
-  return `<div class="value-card">
+  return `<div class="value-card" data-act="value-history">
     <div class="vc-top"><span>Deine Sammlung</span>
       <button class="vc-eye" type="button" data-act="toggle-value" aria-pressed="${hidden}" aria-label="${hidden ? 'Wert anzeigen' : 'Wert ausblenden'}">${hidden ? icon.eyeOff : icon.eye}</button></div>
-    <div class="vc-value">${hidden ? `${HIDDEN} €` : esc(fmtMoney(totalValue(cards)))}</div>
+    <button class="vc-value" type="button" data-act="value-history" aria-label="${hidden ? 'Wertverlauf, Wert ist ausgeblendet' : `Gesamtwert ${esc(fmtMoney(totalValue(cards)))}. Wertverlauf ansehen`}"><span>${hidden ? `${HIDDEN} €` : esc(fmtMoney(totalValue(cards)))}</span><small>Verlauf ${icon.chevron}</small></button>
     <div class="vc-bottom"><span>${plural(countOf(onlyCards()), 'Karte', 'Karten')}${nSealed ? ` · ${nSealed} Sealed` : ''}${nGames > 1 ? ` in ${nGames} Spielen` : ''}</span>
       ${ch ? `<a class="vc-move ${dir}" href="#/sammlung" data-act="open-collection" data-view="kurse"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span> ${esc(fmtPct(ch.pct).replace(/^[+−-]/, ''))} ${esc(ch.label)}</a>` : ''}</div>
   </div>`;
@@ -3001,35 +3001,103 @@ function moverRow(c, m, maxAbsPct = 0.05) {
     <span class="mover-num"><b>${esc(fmtPrice(m.to, m.currency))}</b>${movePill(m)}</span></a>`;
 }
 
+// ---------- Wertverlauf der Sammlung
+
+const localDay = (v) => {
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+// Wert je Tag, aus den gemerkten Preisen berechnet. Eine Karte zählt erst ab dem Tag, an dem sie dazukam.
+// Entfernte oder verkaufte Karten sind nicht mehr gespeichert und fehlen deshalb auch rückwirkend.
+function valueHistory(list) {
+  const today = todayISO();
+  const items = list.map((c) => {
+    const own = isSealed(c) && c.ownValue > 0;
+    const hist = own ? [] : (c.history || []).filter((h) => h.d && Number.isFinite(h.v));
+    return { c, hist, added: localDay(c.createdAt) || hist[0]?.d || today };
+  }).filter((x) => value(x.c) != null);
+  const dates = new Set([today]);
+  for (const x of items) {
+    dates.add(x.added);
+    for (const h of x.hist) if (h.d > x.added) dates.add(h.d);
+  }
+  const valueAt = (x, d) => {
+    let hit = x.hist[0];
+    for (const h of x.hist) { if (h.d > d) break; hit = h; }
+    const v = d >= today || !hit ? value(x.c) : Games.toEur(hit.v, hit.c || 'EUR');
+    return v * qtyOf(x.c);
+  };
+  return [...dates].filter((d) => d <= today).sort().map((d) => {
+    let v = 0;
+    let added = 0; // Anteil durch Karten, die an diesem Tag dazukamen
+    for (const x of items) {
+      if (x.added > d) continue;
+      const now = valueAt(x, d);
+      v += now;
+      if (x.added === d) added += now;
+    }
+    return { d, v: +v.toFixed(2), added };
+  });
+}
+const dayPoint = (p, from, span) => ({
+  v: p.v,
+  label: fmtDate(p.d, { day: 'numeric', month: 'numeric', year: '2-digit' }),
+  short: fmtDate(p.d, { day: 'numeric', month: 'numeric' }),
+  x: span ? (Date.parse(p.d) - from) / span : undefined,
+});
+function valueChart(days) {
+  const from = Date.parse(days[0].d);
+  const span = Date.parse(days[days.length - 1].d) - from;
+  return lineChart(days.map((p) => dayPoint(p, from, span)), { currency: 'EUR', aria: 'Sammlungswert im Verlauf' });
+}
+
+const VALUE_RANGES = [[7, '7 Tage'], [30, '30 Tage'], [0, 'Alles']];
+let valueRange = 0;
+function valueHistoryBody() {
+  const all = valueHistory(cards);
+  let days = all;
+  if (valueRange && all.length) {
+    const start = localDay(Date.now() - valueRange * DAY);
+    const before = all.filter((p) => p.d <= start).pop();
+    days = [...(before ? [{ ...before, d: start }] : []), ...all.filter((p) => p.d > start)];
+  }
+  const pills = `<div class="pills sort-pills" role="group" aria-label="Zeitraum">${VALUE_RANGES.map(([k, l]) => `<button class="pill" type="button" data-range="${k}" aria-pressed="${valueRange === k}">${l}</button>`).join('')}</div>`;
+  if (days.length < 2) return `${pills}<p class="muted">Noch zu wenig Werte für einen Verlauf. Ab morgen siehst du hier eine Linie.</p>`;
+  const diff = days[days.length - 1].v - days[0].v;
+  const added = days.slice(1).reduce((sum, p) => sum + p.added, 0);
+  const row = (label, v) => `<div class="set-row static"><span class="k">${label}</span><span class="v gain ${v > 0.004 ? 'up' : v < -0.004 ? 'down' : ''}">${esc(signMoney(v, 'EUR'))}</span></div>`;
+  return `${pills}
+    ${valueChart(days)}
+    <div class="set-list">
+      ${row(`Veränderung seit ${esc(fmtDate(days[0].d, { day: 'numeric', month: 'numeric' }))}`, diff)}
+      ${row('davon neue Karten', added)}
+      ${row('davon Preisänderungen', diff - added)}
+    </div>
+    <p class="muted small">Berechnet aus den Preisen, die die App an einzelnen Tagen gespeichert hat. Verkaufte oder entfernte Karten sind nicht mehr eingerechnet.</p>`;
+}
+function openValueSheet() {
+  if (prefs.hideValue) { toast('Der Wert ist ausgeblendet. Tipp auf das Auge, um ihn zu sehen.'); return; }
+  openSheet(`<h2 class="sheet-title">Wertverlauf</h2>
+    <p class="sheet-sub">Deine Sammlung: <b>${esc(fmtMoney(totalValue(cards)))}</b></p>
+    <div class="vh-body">${valueHistoryBody()}</div>`, (form) => {
+    form.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-range]');
+      if (!b) return;
+      valueRange = Number(b.dataset.range);
+      form.querySelector('.vh-body').innerHTML = valueHistoryBody();
+    });
+  });
+}
+
 function portfolioChartHtml(own) {
   if (!own.length || prefs.hideValue) return '';
-  const dateSet = new Set();
-  for (const c of own) {
-    for (const h of c.history || []) {
-      if (h?.d && Number.isFinite(h.v)) dateSet.add(h.d);
-    }
-  }
-  const dates = [...dateSet].sort().slice(-30);
-  if (dates.length < 2) return '';
-  const pts = dates.map((d) => {
-    let total = 0;
-    for (const c of own) {
-      const n = qtyOf(c);
-      if (c.ownValue > 0 && isSealed(c)) { total += c.ownValue * n; continue; }
-      const hList = (c.history || []).filter((h) => Number.isFinite(h.v) && h.d <= d);
-      const hit = hList.length ? hList[hList.length - 1] : null;
-      const curVal = hit ? Games.toEur(hit.v, hit.c || 'EUR') : (value(c) || 0);
-      total += curVal * n;
-    }
-    return { v: +total.toFixed(2), label: fmtDate(d, { day: 'numeric', month: 'numeric', year: '2-digit' }), short: fmtDate(d, { day: 'numeric', month: 'numeric' }) };
-  });
-  const first = pts[0].v;
-  const last = pts[pts.length - 1].v;
-  const diff = last - first;
-  const pct = first > 0 ? diff / first : 0;
+  const days = valueHistory(own);
+  if (days.length < 2) return '';
+  const first = days[0].v;
+  const pct = first > 0 ? (days[days.length - 1].v - first - days.slice(1).reduce((s, p) => s + p.added, 0)) / first : 0;
   return `<div class="hist-block">
     <div class="hist-head"><span>Depot-Verlauf</span>${movePill({ pct })}</div>
-    ${lineChart(pts, { currency: 'EUR', aria: 'Sammlungswert im Verlauf' })}
+    ${valueChart(days)}
   </div>`;
 }
 
@@ -4680,6 +4748,7 @@ app.addEventListener('click', async (e) => {
       render();
       break;
     case 'sort-sheet': openSortSheet(); break;
+    case 'value-history': openValueSheet(); break;
     case 'filter-sheet': openFilterSheet(); break;
     case 'filter-off': filterOff(el.dataset.k, el.dataset.v); render(); break;
     case 'filter-reset': setFilters({ ...FILTER0 }); render(); break;
