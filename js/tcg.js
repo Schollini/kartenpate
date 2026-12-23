@@ -149,6 +149,34 @@ export async function setCards(id, lang = 'de') {
   return (s?.cards || []).map((c) => ({ num: c.localId || '', name: c.name || '', id: c.id, image: c.image || '', lang: used }));
 }
 
+// Alle je gedruckten Karten zu einer Pokédex-Nummer. „eq:“ heißt genau diese Nummer
+// (ohne das würde 25 auch 125, 325 und 257 treffen). Gibt Kennung, Nummer, Name und Bild zurück.
+export async function dexCards(n) {
+  const list = (await get(`/en/cards?dexId=eq:${enc(n)}`)) || [];
+  return list.map((c) => ({ id: c.id, num: c.localId || '', name: c.name || '', image: c.image || '' }));
+}
+// Name des Pokémon in der Sprache der App: der häufigste Kartenname, sonst der englische
+export async function dexName(n, lang = 'de', enList = []) {
+  const pick = (l) => {
+    const cnt = new Map();
+    for (const c of l) cnt.set(c.name, (cnt.get(c.name) || 0) + 1);
+    return [...cnt.entries()].sort((a, b) => b[1] - a[1] || a[0].length - b[0].length)[0]?.[0] || '';
+  };
+  if (lang !== 'en') {
+    try { const de = (await get(`/${lang}/cards?dexId=eq:${enc(n)}`)) || []; const x = pick(de); if (x) return x; } catch { /* englisch */ }
+  }
+  return pick(enList);
+}
+// Reihenfolge der Sets nach Erscheinen (Kennung → Platz), damit die Karten eines Pokémon zeitlich geordnet sind
+export async function setOrder() {
+  try { return new Map((await setList('en')).map((x, i) => [x.id, i])); } catch { return new Map(); }
+}
+// Zu welchen Pokédex-Nummern gehört eine Karte (meist eine, bei Tag-Team-Karten mehrere)
+export async function dexOfCard(id) {
+  const c = await get(`/en/cards/${enc(id)}`);
+  return Array.isArray(c?.dexId) ? c.dexId.map(Number).filter(Number.isFinite) : [];
+}
+
 // Set-Namen für die Trefferliste der Suche (id → Name)
 export async function setNames(lang) {
   try { return new Map((await setList(lang)).map((s) => [s.id, s.name])); } catch { return new Map(); }

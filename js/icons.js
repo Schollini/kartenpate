@@ -41,6 +41,7 @@ export const icon = {
   gamePokemon: svg('<path d="M13.5 2.8L6 13.2h5.2l-1 8 7.8-10.6h-5.3z"/>', 'stroke-width="2.1"'),
   gameOnepiece: svg('<circle cx="12" cy="12" r="5.2"/><circle cx="12" cy="12" r="1.4"/><path d="M12 2.8v4M12 17.2v4M2.8 12h4M17.2 12h4M5.5 5.5l2.8 2.8M15.7 15.7l2.8 2.8M18.5 5.5l-2.8 2.8M8.3 15.7l-2.8 2.8"/>', 'stroke-width="1.9"'),
   gameYugioh: svg('<circle cx="12" cy="12" r="8.6"/><path d="M12 5.6l5.4 6.4-5.4 6.4L6.6 12z"/><circle cx="12" cy="12" r="1.5"/>', 'stroke-width="1.9"'),
+  pokemon: svg('<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h5.2M15.3 12h5.2"/><circle cx="12" cy="12" r="3.2"/>'),
   viewSets: svg('<rect x="3.5" y="4" width="17" height="5" rx="1.5"/><rect x="3.5" y="10.5" width="17" height="5" rx="1.5"/><path d="M5 19.5h14"/>'),
   album: svg('<path d="M5.5 4H16a3 3 0 0 1 3 3v13H8.5a3 3 0 0 1-3-3z"/><path d="M5.5 17a3 3 0 0 1 3-3H19"/>'),
   chart: svg('<path d="M4 17l5-5 4 3 7-8"/><path d="M15 7h5v5"/>'),

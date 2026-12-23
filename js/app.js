@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.16.0';
+export const APP_VERSION = '2.17.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -561,7 +561,7 @@ function scheduleFriendsPublish() {
 function renderTabbar(page) {
   const tabs = [
     { href: '#/', label: 'Scannen', ic: icon.scan, on: page === '' || page === 'stapel' || page === 'schnaeppchen' },
-    { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'album', 'wunsch'].includes(page) },
+    { href: '#/sammlung', label: 'Sammlung', ic: icon.cards, on: ['sammlung', 'karte', 'set', 'pokemon', 'album', 'wunsch'].includes(page) },
     { href: '#/freunde', label: 'Freunde', ic: icon.users, on: ['freunde', 'freund', 'tausch'].includes(page) },
     { href: '#/profil', label: 'Profil', ic: icon.user, on: ['profil', 'einstellungen', 'vitrine', 'verkaeufe', 'abzeichen'].includes(page) },
   ];
@@ -599,6 +599,7 @@ function render() {
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'schnaeppchen') html = viewDeals();
   else if (page === 'set') html = viewSet(arg);
+  else if (page === 'pokemon') html = viewDex(arg);
   else if (page === 'album') html = viewAlbum(arg);
   else if (page === 'vitrine') html = viewShowcaseEdit(arg);
   else if (page === 'scan') html = viewScan();
@@ -1526,7 +1527,7 @@ let query = '';
 // Ansicht der Sammlung: alle Karten, Sets oder Alben (früher war „Set“ eine Sortierung)
 function collView() {
   const v = ls.get('karten.view', '');
-  if (['all', 'sets', 'sealed', 'albums', 'kurse', 'wishes'].includes(v)) return v;
+  if (['all', 'sets', 'dex', 'sealed', 'albums', 'kurse', 'wishes'].includes(v)) return v;
   return prefs.sort === 'set' ? 'sets' : 'all';
 }
 function setCollView(v) {
@@ -1934,6 +1935,206 @@ function setsHtml() {
     <div id="setlist">${setListHtml()}</div>`;
 }
 
+// ---------- Pokémon: Sammlung nach Pokédex-Nummer, mit allen je gedruckten Karten (jede Karte aus jedem Set zählt einzeln)
+
+const DEX_OF = 'karten.dexOf';
+const DEX_LISTS = 'karten.dexLists';
+const DEX_MAX_AGE = 14 * 86400000;
+let dexOfMem = null;
+let dexListsMem = null;
+let dexRunning = false;
+let dexInfo = { done: 0, total: 0, failed: false };
+let dexFilter = 'all';
+let dexQuery = '';
+let dexNum = 0;
+let dexSetInfo = null;
+const dexSave = (key, obj) => { try { ls.set(key, JSON.stringify(obj)); } catch { /* voll: bleibt im Speicher */ } };
+function dexOfStore() {
+  if (!dexOfMem) { try { dexOfMem = JSON.parse(ls.get(DEX_OF, '{}')) || {}; } catch { dexOfMem = {}; } }
+  return dexOfMem;
+}
+function dexListsStore() {
+  if (!dexListsMem) { try { dexListsMem = JSON.parse(ls.get(DEX_LISTS, '{}')) || {}; } catch { dexListsMem = {}; } }
+  return dexListsMem;
+}
+// Gespeichert wird kurz: [Kennung, Nummer, Name, Bildpfad ohne Adresse]
+const DEX_IMG = 'https://assets.tcgdex.net/';
+const dexItem = (r) => ({ id: r[0], num: r[1], name: r[2], image: r[3] ? DEX_IMG + r[3] : '', lang: 'en' });
+const dexSetOf = (id) => TCG.setIdOf(id);
+
+// Eigene Pokémon-Karten je Pokédex-Nummer: Nummer → Karten
+function dexOwned() {
+  const store = dexOfStore();
+  const by = new Map();
+  let unknown = 0;
+  for (const c of gameCards('pokemon')) {
+    if (!c.tcgId) { unknown += 1; continue; }
+    const nums = store[c.tcgId];
+    if (!nums) { unknown += 1; continue; }
+    for (const n of nums) { if (!by.has(n)) by.set(n, []); by.get(n).push(c); }
+  }
+  return { by, unknown };
+}
+
+async function dexPool(items, worker, size = 4) {
+  let i = 0;
+  await Promise.all(Array.from({ length: Math.min(size, items.length) }, async () => {
+    while (i < items.length) { const it = items[i]; i += 1; await worker(it); }
+  }));
+}
+
+// Lädt im Hintergrund: erst zu jeder eigenen Karte die Pokédex-Nummer, dann zu jedem Pokémon alle Karten
+const dexTried = new Set(); // pro Sitzung nur einmal versuchen, sonst läuft es bei Fehlern endlos
+async function ensureDex() {
+  if (dexRunning) return;
+  {
+    const lists0 = dexListsStore();
+    const store0 = dexOfStore();
+    const todoIds = gameCards('pokemon').some((c) => c.tcgId && !store0[c.tcgId] && !dexTried.has(c.tcgId));
+    const todoNums = [...dexOwned().by.keys()].some((n) => (!lists0[n] || Date.now() - lists0[n].at > DEX_MAX_AGE) && !dexTried.has(`n${n}`));
+    if (!todoIds && !todoNums) return;
+  }
+  dexRunning = true;
+  dexInfo = { done: 0, total: 0, failed: false };
+  const refresh = () => {
+    const { page, arg } = parseRoute();
+    if ((page === 'sammlung' && collView() === 'dex') || (page === 'pokemon' && String(arg) === String(dexNum))) render();
+  };
+  try {
+    const store = dexOfStore();
+    const ids = [...new Set(gameCards('pokemon').map((c) => c.tcgId).filter((id) => id && !store[id] && !dexTried.has(id)))];
+    ids.forEach((id) => dexTried.add(id));
+    const lists = dexListsStore();
+    const lang = prefs.lang || 'de';
+    const needNums = () => [...dexOwned().by.keys()].filter((n) => (!lists[n] || Date.now() - lists[n].at > DEX_MAX_AGE) && !dexTried.has(`n${n}`));
+    dexInfo.total = ids.length + needNums().length;
+    let sinceRender = 0;
+    const tick = () => { dexInfo.done += 1; sinceRender += 1; if (sinceRender >= 8) { sinceRender = 0; refresh(); } };
+    await dexPool(ids, async (id) => {
+      try { store[id] = await TCG.dexOfCard(id); } catch { dexInfo.failed = true; }
+      tick();
+    });
+    dexSave(DEX_OF, store);
+    const nums = needNums();
+    nums.forEach((n) => dexTried.add(`n${n}`));
+    dexInfo.total = dexInfo.done + nums.length;
+    await dexPool(nums, async (n) => {
+      try {
+        const en = await TCG.dexCards(n);
+        if (en.length) {
+          const name = await TCG.dexName(n, lang, en);
+          lists[n] = { at: Date.now(), name, list: en.map((c) => [c.id, c.num, c.name, c.image.startsWith(DEX_IMG) ? c.image.slice(DEX_IMG.length) : c.image]) };
+        }
+      } catch { dexInfo.failed = true; }
+      tick();
+    });
+    dexSave(DEX_LISTS, lists);
+    if (!dexSetInfo) {
+      const [order, de, en] = await Promise.all([TCG.setOrder(), TCG.setNames('de'), TCG.setNames('en')]);
+      dexSetInfo = { order, name: (id) => de.get(id) || en.get(id) || id };
+    }
+  } catch { dexInfo.failed = true; }
+  dexRunning = false;
+  refresh();
+}
+
+function dexSort() { return ls.get('karten.dexSort', 'nr') || 'nr'; }
+const dexPct = (have, total) => (total ? Math.min(100, Math.round((have / total) * 100)) : 0);
+
+function dexStats(n, owned) {
+  const e = dexListsStore()[n];
+  if (!e) return null;
+  const ids = new Set(e.list.map((r) => r[0]));
+  const have = new Set(owned.map((c) => c.tcgId).filter((id) => ids.has(id)));
+  return { name: e.name, total: e.list.length, have: have.size };
+}
+
+function dexRowsHtml() {
+  const { by } = dexOwned();
+  const q = dexQuery.trim().toLowerCase();
+  let rows = [...by.entries()].map(([n, owned]) => ({ n, owned, st: dexStats(n, owned) }));
+  if (q) rows = rows.filter((r) => String(r.st?.name || '').toLowerCase().includes(q) || String(r.n) === q);
+  const sort = dexSort();
+  rows.sort((a, b) => {
+    if (sort === 'name') return String(a.st?.name || '').localeCompare(String(b.st?.name || ''), 'de') || a.n - b.n;
+    if (sort === 'pct') return dexPct(b.st?.have, b.st?.total) - dexPct(a.st?.have, a.st?.total) || a.n - b.n;
+    return a.n - b.n;
+  });
+  if (!rows.length) return `<p class="muted">${q ? `Kein Pokémon passt zu „${esc(dexQuery)}“.` : 'Noch keine Pokémon in der Sammlung.'}</p>`;
+  return `<div class="set-items">${rows.map(({ n, owned, st }) => {
+    const pct = st ? dexPct(st.have, st.total) : 0;
+    const sub = st ? `${st.have} von ${st.total} Karten · ${pct} %` : plural(owned.length, 'Karte', 'Karten');
+    return `<a class="set-item" href="#/pokemon/${n}">
+      <span class="set-logo-box dex-thumb">${cardImg(thumbSrc(owned[0]))}</span>
+      <span class="set-info"><b>${esc(st?.name || owned[0].name)}</b><span>Nr. ${String(n).padStart(3, '0')} · ${esc(sub)}</span>
+        ${st ? `<span class="set-bar" aria-hidden="true"><i style="width:${pct}%"></i></span>` : ''}</span>
+      ${icon.chevron}</a>`;
+  }).join('')}</div>`;
+}
+
+function dexListHtml() {
+  const { by, unknown } = dexOwned();
+  const loading = dexRunning && dexInfo.total ? `<p class="muted small set-miss-note">Alle Karten der Pokémon werden geladen … (${Math.min(dexInfo.done, dexInfo.total)} von ${dexInfo.total})</p>` : '';
+  const failed = !dexRunning && dexInfo.failed ? '<p class="muted small set-miss-note">Einiges konnte gerade nicht geladen werden. Mit Internet klappt es beim nächsten Öffnen.</p>' : '';
+  const sorts = [['nr', 'Nummer'], ['name', 'Name'], ['pct', 'Fortschritt']];
+  return `<div class="tools">
+      <label class="search tool-search"><span class="visually-hidden">Pokémon suchen</span>${icon.search}<input id="dex-search" type="search" placeholder="Pokémon suchen" value="${esc(dexQuery)}" autocomplete="off"></label>
+    </div>
+    <div class="pills sort-pills" role="group" aria-label="Sortieren">${sorts.map(([k, l]) => `<button class="pill" type="button" data-act="dex-sort" data-s="${k}" aria-pressed="${dexSort() === k}">${esc(l)}</button>`).join('')}</div>
+    ${loading}${failed}
+    <div id="dexlist">${dexRowsHtml()}</div>
+    ${by.size ? '' : '<p class="muted small">Die Pokémon werden gerade zugeordnet.</p>'}
+    ${unknown && !dexRunning ? `<p class="muted small">${plural(unknown, 'Karte', 'Karten')} ohne Zuordnung zu einem Pokémon (z. B. Trainer, Energie oder selbst eingetragen).</p>` : ''}`;
+}
+
+function dexMissTile(m, setName) {
+  return `<button class="tile miss-tile" type="button" data-act="dex-miss" data-id="${esc(m.id)}" aria-label="${esc(m.name)}, ${esc(setName)}, fehlt dir noch">
+    <span class="tile-img">${cardImg(TCG.imageCandidates(m.image, m.id, 'low', 'en'))}<span class="miss-badge" aria-hidden="true">Fehlt</span></span>
+    <span class="tile-name">${esc(m.name || 'Karte')}</span>
+    <span class="tile-price">${esc(setName)} · ${esc(m.num)}</span></button>`;
+}
+
+function viewDex(arg) {
+  const n = parseInt(arg, 10);
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-collection" aria-label="Zurück">${icon.back}</button></div>`;
+  const owned = dexOwned().by.get(n) || [];
+  const e = dexListsStore()[n];
+  if (dexNum !== n) { dexFilter = 'all'; dexNum = n; }
+  if (!e) {
+    document.title = 'Pokémon · Cultor TCG';
+    return `${top}<header class="page-hero"><div><p class="eyebrow">Pokédex Nr. ${String(n).padStart(3, '0')}</p><h1 class="display">${esc(owned[0]?.name || 'Pokémon')}</h1></div></header>
+      <p class="muted small set-miss-note">${dexRunning || !dexInfo.failed ? 'Alle Karten dieses Pokémon werden geladen …' : 'Die Karten konnten gerade nicht geladen werden. Mit Internet klappt es beim nächsten Öffnen.'}</p>`;
+  }
+  document.title = `${e.name} · Cultor TCG`;
+  const list = e.list.map(dexItem);
+  const ownedIds = new Set(owned.map((c) => c.tcgId));
+  const st = dexStats(n, owned);
+  const pct = dexPct(st.have, st.total);
+  const missing = list.filter((m) => !ownedIds.has(m.id));
+  const order = dexSetInfo?.order;
+  const setName = (id) => (dexSetInfo ? dexSetInfo.name(dexSetOf(id)) : dexSetOf(id));
+  const rank = (id) => (order?.get(dexSetOf(id)) ?? 9999);
+  const byRelease = (a, b) => rank(a.id) - rank(b.id) || String(a.num).localeCompare(String(b.num), 'de', { numeric: true });
+  const haveRows = owned.filter((c) => list.some((m) => m.id === c.tcgId)).map((c) => ({ id: c.tcgId, num: c.localId || '', html: tile(c) }));
+  const missRows = missing.map((m) => ({ id: m.id, num: m.num, html: dexMissTile(m, setName(m.id)) }));
+  const sortRows = (rows) => rows.sort(byRelease);
+  const filter = dexFilter;
+  const rows = filter === 'have' ? sortRows(haveRows) : filter === 'miss' ? sortRows(missRows) : sortRows([...haveRows, ...missRows]);
+  const note = filter === 'miss' && !missing.length ? '<div class="empty album-empty"><p>Dir fehlt keine Karte von diesem Pokémon. Glückwunsch!</p></div>' : '';
+  return `${top}
+    <header class="page-hero"><div>
+      <p class="eyebrow">${gameBadge('pokemon', 'inline')}Pokédex Nr. ${String(n).padStart(3, '0')}</p>
+      <h1 class="display">${esc(e.name)}</h1>
+      <p class="hero-sub">${plural(countOf(owned), 'Karte', 'Karten')}${valuePart(owned)}</p>
+    </div></header>
+    <div class="progress"><div class="progress-text"><b>${st.have} von ${st.total}</b> Karten dieses Pokémon gesammelt · ${pct} %</div>
+      <div class="progress-bar" role="progressbar" aria-valuemin="0" aria-valuemax="${st.total}" aria-valuenow="${st.have}" aria-label="Fortschritt bei diesem Pokémon"><span style="width:${pct}%"></span></div></div>
+    <p class="muted small set-miss-note">Jede Karte aus jedem Set zählt einzeln, auch Nachdrucke.</p>
+    <div class="pills sort-pills set-filter" role="group" aria-label="Karten zeigen">${[['all', 'Alle'], ['have', `Habe ich (${st.have})`], ['miss', `Fehlt mir (${missing.length})`]].map(([k, l]) => `<button class="pill" type="button" data-act="dex-filter" data-f="${k}" aria-pressed="${filter === k}">${esc(l)}</button>`).join('')}</div>
+    ${note}
+    <div class="card-grid">${rows.map((r) => r.html).join('')}</div>`;
+}
+
 // ---------- Alben (eigene Zusammenstellungen; eine Karte kann in mehreren stecken)
 
 function albums() {
@@ -1980,7 +2181,7 @@ function viewCollection() {
   </header>
   ${own.length ? priceNote() : ''}
   ${gameSwitch()}`;
-  const view = own.length ? collView() : ['wishes', 'sealed'].includes(collView()) ? collView() : '';
+  const view = own.length ? (collView() === 'dex' && prefs.game !== 'pokemon' ? 'all' : collView()) : ['wishes', 'sealed'].includes(collView()) ? collView() : '';
   const nWish = gameWishes().length;
   if (!view) {
     return `${hero}<div class="empty"><div class="ghost-card">${icon.plus}</div>
@@ -1990,9 +2191,10 @@ function viewCollection() {
       <button class="link-btn" type="button" data-act="coll-view" data-view="sealed">${icon.box}Sealed-Produkte</button>
       <button class="link-btn" type="button" data-act="coll-view" data-view="wishes">${icon.heart}Wunschliste${nWish ? ` (${nWish})` : ''}</button></div>`;
   }
-  const views = [['all', 'Karten', icon.cards], ['sets', 'Sets', icon.viewSets], ['sealed', 'Sealed', icon.box, ownSealed.length], ['albums', 'Alben', icon.album], ['kurse', 'Kurse', icon.chart], ['wishes', 'Wünsche', icon.heart, nWish]];
+  const views = [['all', 'Karten', icon.cards], ['sets', 'Sets', icon.viewSets], ...(prefs.game === 'pokemon' ? [['dex', 'Pokémon', icon.pokemon]] : []), ['sealed', 'Sealed', icon.box, ownSealed.length], ['albums', 'Alben', icon.album], ['kurse', 'Kurse', icon.chart], ['wishes', 'Wünsche', icon.heart, nWish]];
   let body;
   if (view === 'sets') body = setsHtml();
+  else if (view === 'dex' && prefs.game === 'pokemon') body = dexListHtml();
   else if (view === 'sealed') body = sealedHtml();
   else if (view === 'albums') body = albumsHtml();
   else if (view === 'kurse') body = moversHtml();
@@ -2117,7 +2319,9 @@ function openMissingSheet(key, num) {
   const game = key.split(':')[0];
   const g = setGroups(game).find((x) => x.key === key);
   const m = g && setCardsOf(g)?.find((x) => x.num === num);
-  if (!m) return;
+  if (m) openMissingFor(m, game);
+}
+function openMissingFor(m, game) {
   openSheet(`
     <h2 class="sheet-title">Fehlt dir noch</h2>
     <div data-body><p class="muted">Preis wird geladen …</p></div>`, async (form) => {
@@ -4841,6 +5045,19 @@ app.addEventListener('click', async (e) => {
       render();
       break;
     case 'set-miss': openMissingSheet(el.dataset.key, el.dataset.num); break;
+    case 'dex-filter':
+      dexFilter = el.dataset.f || 'all';
+      render();
+      break;
+    case 'dex-sort':
+      ls.set('karten.dexSort', el.dataset.s);
+      render();
+      break;
+    case 'dex-miss': {
+      const m = (dexListsStore()[dexNum]?.list || []).map(dexItem).find((x) => x.id === el.dataset.id);
+      if (m) openMissingFor(m, 'pokemon');
+      break;
+    }
     case 'album-new':
       openAlbumNameSheet({ onSave: (name) => {
         const a = createAlbum(name);
@@ -5222,6 +5439,12 @@ app.addEventListener('click', async (e) => {
 });
 
 app.addEventListener('input', (e) => {
+  if (e.target.id === 'dex-search') {
+    dexQuery = e.target.value;
+    const box = document.getElementById('dexlist');
+    if (box) box.innerHTML = dexRowsHtml();
+    return;
+  }
   if (e.target.id === 'set-search') {
     setQuery = e.target.value;
     const box = document.getElementById('setlist');
@@ -5238,6 +5461,7 @@ function afterRender(page) {
   app.querySelectorAll('[data-fan]').forEach((root) => layoutFan(root));
   if (page === 'sammlung' && collView() === 'sets') ensureSetMeta(prefs.game);
   if (page === 'set') ensureSetMeta(parseRoute().arg.split(':')[0] || 'pokemon');
+  if ((page === 'sammlung' && collView() === 'dex' && prefs.game === 'pokemon') || page === 'pokemon') ensureDex();
   if (page === 'einstellungen') updateStorageMonitor();
 }
 
