@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.17.0';
+export const APP_VERSION = '2.18.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1935,6 +1935,48 @@ function setsHtml() {
     <div id="setlist">${setListHtml()}</div>`;
 }
 
+// ---------- Schnellknopf „Hab ich“ (Kästchen neben dem Namen): antippen legt die Karte in die Sammlung, nochmal antippen fragt, ob sie gelöscht werden soll
+const quickBusy = new Set();
+function quickBox(tcgId, have) {
+  return `<button class="quick-have" type="button" data-act="quick-have" data-tid="${esc(tcgId)}" aria-pressed="${have}" aria-label="${have ? 'Habe ich. Antippen zum Entfernen' : 'Fehlt mir. Antippen, wenn ich sie habe'}">${have ? icon.check : ''}</button>`;
+}
+const withQuick = (html, tcgId, have) => `<div class="tile-wrap">${html}${quickBox(tcgId, have)}</div>`;
+async function quickHave(tcgId) {
+  if (!tcgId || quickBusy.has(tcgId)) return;
+  quickBusy.add(tcgId);
+  try {
+    const own = gameCards('pokemon').filter((c) => c.tcgId === tcgId);
+    if (!own.length) {
+      let d = null;
+      try { d = await TCG.loadCard(tcgId, 'en'); } catch { d = null; }
+      if (!d) { toast('Die Karte konnte gerade nicht geladen werden. Prüf deine Internetverbindung.'); return; }
+      await addWithoutPhoto(d, { stay: true });
+      render();
+      return;
+    }
+    const qty = own.reduce((n, c) => n + qtyOf(c), 0);
+    const ids = new Set(own.map((c) => c.id));
+    const inAlbums = albums().filter((a) => (a.cardIds || []).some((x) => ids.has(x))).length;
+    const parts = [
+      `„${own[0].name || 'Karte'}“ (${[own[0].setName, own[0].localId].filter(Boolean).join(' · ')}) aus der Sammlung löschen?`,
+      qty > 1 ? `Du hast ${qty} Exemplare${own.length > 1 ? ` in ${own.length} Einträgen` : ''}, alle werden gelöscht.` : '',
+      own.some((c) => ownPhotos.has(c.id)) ? 'Dein eigenes Foto der Karte wird mit gelöscht.' : '',
+      own.some((c) => c.condition) ? 'Der eingetragene Zustand geht verloren.' : '',
+      inAlbums ? `Sie steckt in ${plural(inAlbums, 'Album', 'Alben')}.` : '',
+    ].filter(Boolean);
+    if (!(await confirmDialog(parts.join(' '), { ok: 'Löschen', danger: true }))) return;
+    const saved = own.map((c) => ({ c, photo: ownPhotos.get(c.id) }));
+    for (const { c } of saved) { await DB.deleteCard(c.id); ownPhotos.delete(c.id); }
+    await loadCards();
+    render();
+    toast('Karte entfernt', { label: 'Rückgängig', run: async () => {
+      for (const { c, photo } of saved) { await DB.putCard(c); if (photo) await setOwnPhoto(c.id, photo.full, photo.thumb); }
+      await loadCards();
+      render();
+    } }, 6000);
+  } finally { quickBusy.delete(tcgId); }
+}
+
 // ---------- Pokémon: Sammlung nach Pokédex-Nummer, mit allen je gedruckten Karten (jede Karte aus jedem Set zählt einzeln)
 
 const DEX_OF = 'karten.dexOf';
@@ -2115,8 +2157,8 @@ function viewDex(arg) {
   const setName = (id) => (dexSetInfo ? dexSetInfo.name(dexSetOf(id)) : dexSetOf(id));
   const rank = (id) => (order?.get(dexSetOf(id)) ?? 9999);
   const byRelease = (a, b) => rank(a.id) - rank(b.id) || String(a.num).localeCompare(String(b.num), 'de', { numeric: true });
-  const haveRows = owned.filter((c) => list.some((m) => m.id === c.tcgId)).map((c) => ({ id: c.tcgId, num: c.localId || '', html: tile(c) }));
-  const missRows = missing.map((m) => ({ id: m.id, num: m.num, html: dexMissTile(m, setName(m.id)) }));
+  const haveRows = owned.filter((c) => list.some((m) => m.id === c.tcgId)).map((c) => ({ id: c.tcgId, num: c.localId || '', html: withQuick(tile(c), c.tcgId, true) }));
+  const missRows = missing.map((m) => ({ id: m.id, num: m.num, html: withQuick(dexMissTile(m, setName(m.id)), m.id, false) }));
   const sortRows = (rows) => rows.sort(byRelease);
   const filter = dexFilter;
   const rows = filter === 'have' ? sortRows(haveRows) : filter === 'miss' ? sortRows(missRows) : sortRows([...haveRows, ...missRows]);
@@ -2234,10 +2276,13 @@ function viewSet(key) {
   const missing = missingOf(g, sg);
   const filter = missing ? setFilter : 'all';
   let grid;
-  if (filter === 'have') grid = g.cards.map(tile).join('');
-  else if (filter === 'miss') grid = missing.map((m) => missTile(m, g)).join('');
+  const q = sg === 'pokemon';
+  const ownT = (c) => (q && c.tcgId ? withQuick(tile(c), c.tcgId, true) : tile(c));
+  const missT = (m) => (q && m.id ? withQuick(missTile(m, g), m.id, false) : missTile(m, g));
+  if (filter === 'have') grid = g.cards.map(ownT).join('');
+  else if (filter === 'miss') grid = missing.map(missT).join('');
   else {
-    const rows = [...g.cards.map((c) => ({ localId: c.localId || c.code || '', html: tile(c) })), ...(missing || []).map((m) => ({ localId: m.num, html: missTile(m, g) }))];
+    const rows = [...g.cards.map((c) => ({ localId: c.localId || c.code || '', html: ownT(c) })), ...(missing || []).map((m) => ({ localId: m.num, html: missT(m) }))];
     grid = rows.sort(byNumber).map((r) => r.html).join('');
   }
   let note = '';
@@ -5045,6 +5090,7 @@ app.addEventListener('click', async (e) => {
       render();
       break;
     case 'set-miss': openMissingSheet(el.dataset.key, el.dataset.num); break;
+    case 'quick-have': quickHave(el.dataset.tid); break;
     case 'dex-filter':
       dexFilter = el.dataset.f || 'all';
       render();

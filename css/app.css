@@ -1710,3 +1710,15 @@ button.emblem-pin:active { transform: scale(.93); }
 .sc-pick { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin: 8px 0; }
 .sc-pick-label { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; }
 .sc-pick-label svg { width: 20px; height: 20px; }
+
+/* Schnellknopf „Hab ich“ neben dem Namen (Kartenhöhe = 1,4 × Breite, darunter die Namenszeile) */
+.tile-wrap { position: relative; container-type: inline-size; min-width: 0; }
+.tile-wrap .tile-name { padding-right: 32px; }
+.quick-have {
+  appearance: none; cursor: pointer; position: absolute; right: 0; top: calc(100cqw * 1.397 + 1px);
+  width: 26px; height: 26px; border-radius: 8px; padding: 0; display: grid; place-items: center;
+  border: 2px solid var(--ink-2); background: var(--surface); color: var(--paper);
+}
+.quick-have svg { width: 16px; height: 16px; }
+.quick-have[aria-pressed="true"] { background: var(--accent, #2a5db0); border-color: var(--accent, #2a5db0); }
+.quick-have::after { content: ""; position: absolute; inset: -9px; } /* größere Tippfläche */
