@@ -17,8 +17,9 @@ import * as Sales from './sales.js';
 import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
+import * as Offers from './offers.js';
 
-export const APP_VERSION = '2.20.3';
+export const APP_VERSION = '2.21.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -44,13 +45,15 @@ const ls = {
   get(k, fallback = '') { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } },
   set(k, v) { try { if (v === null || v === undefined || v === '') localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* voll */ } },
 };
-// Welcher Preis aus dem Cardmarket-Preisführer als Wert gilt
+// Welcher Cardmarket-Preis als Wert gilt; der erste ist der Standard
 const PRICE_KINDS = [
-  ['trend', 'Trendpreis', 'Cardmarket-Preistrend über alle Sprachen und Zustände, Standard'],
+  ...(Offers.enabled() ? [['exact', 'Sprache + Zustand', 'Günstigstes Angebot in der Sprache und im Zustand deiner Karte, Standard']] : []),
+  ['trend', 'Trendpreis', `Cardmarket-Preistrend über alle Sprachen und Zustände${Offers.enabled() ? '' : ', Standard'}`],
   ['avg7', 'Ø 7 Tage', 'Durchschnitt der letzten 7 Tage'],
   ['avg30', 'Ø 30 Tage', 'Durchschnitt der letzten 30 Tage, ruhiger'],
   ['low', 'Ab-Preis', 'Der niedrigste Preis überhaupt, egal welche Sprache und welcher Zustand'],
 ];
+const STANDARD_KIND = PRICE_KINDS[0][0];
 const kindName = (k) => PRICE_KINDS.find(([x]) => x === k)?.[1] || PRICE_KINDS[0][1];
 const prefs = {
   // Zuletzt bei der Suche gewählte Sprache. Beim Scannen erkennt die KI die Sprache selbst.
@@ -59,8 +62,8 @@ const prefs = {
   get hideValue() { return ls.get('karten.hideValue', '') === '1'; },
   set hideValue(v) { ls.set('karten.hideValue', v ? '1' : ''); },
   // Welcher Cardmarket-Wert zählt (für alle Karten, pro Karte änderbar) und ob Sealed im Gesamtwert steckt
-  get priceKind() { const k = ls.get('karten.priceKind', 'trend'); return PRICE_KINDS.some(([x]) => x === k) ? k : 'trend'; },
-  set priceKind(v) { ls.set('karten.priceKind', v === 'trend' ? '' : v); },
+  get priceKind() { const k = ls.get('karten.priceKind', ''); return PRICE_KINDS.some(([x]) => x === k) ? k : STANDARD_KIND; },
+  set priceKind(v) { ls.set('karten.priceKind', v === STANDARD_KIND ? '' : v); },
   get countSealed() { return ls.get('karten.countSealed', '1') !== '0'; },
   set countSealed(v) { ls.set('karten.countSealed', v ? '' : '0'); },
   // Welches Spiel die Sammlung gerade zeigt
@@ -290,9 +293,11 @@ document.addEventListener('error', (e) => {
 // Nur Cardmarket-Preise kennen mehrere Werte, bei TCGplayer und Sealed bleibt es beim Marktpreis.
 const kindOf = (c) => (c?.priceKind && PRICE_KINDS.some(([x]) => x === c.priceKind) ? c.priceKind : prefs.priceKind);
 function unitPrice(c) {
+  const k = kindOf(c);
+  const x = k === 'exact' ? exactOf(c) : null;
+  if (x?.value > 0) return { value: x.value, currency: 'EUR', kind: 'exact' };
   const p = c?.price;
   if (!p?.value) return null;
-  const k = kindOf(c);
   const v = p.source === 'cardmarket' && !isSealed(c) && k !== 'trend' ? p[k] : null;
   return { value: v > 0 ? v : p.value, currency: p.currency, kind: v > 0 ? k : 'trend' };
 }
@@ -389,16 +394,28 @@ async function mergeCards(target, others) {
 }
 const numberLabel = (c) => (gameOf(c) !== 'pokemon' ? c.localId || c.code || c.ai?.cardCode || '' : numberLabelPokemon(c));
 const numberLabelPokemon = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
-const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : c.price ? `<b>${esc(fmtPrice(unitPrice(c).value, c.price.currency))}</b>` : 'Kein Preis');
-// Kleine Prozentangabe neben dem Preis: heutiger Trend gegenüber dem 7-Tage-Schnitt auf Cardmarket
+// Der Preis, der für die Karte zählt, als Text ('' = kein Preis)
+const priceText = (c) => { const u = unitPrice(c); return u ? fmtPrice(u.value, u.currency) : ''; };
+const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : priceText(c) ? `<b>${esc(priceText(c))}</b>` : 'Kein Preis');
+// Kleine Prozentangabe neben dem Preis: heutiger Trend gegenüber dem 7-Tage-Schnitt auf Cardmarket,
+// beim Angebot in Sprache und Zustand gegenüber dem vorigen Ablesen
 function tileMove(c) {
   const p = c.price;
-  if (!p?.value || !Number.isFinite(p.avg7) || p.avg7 <= 0) return '';
-  const pct = (p.value - p.avg7) / p.avg7;
+  let pct;
+  let than = 'dem 7-Tage-Schnitt';
+  if (isExact(c)) {
+    const m = exactChange(c);
+    if (!m) return '';
+    pct = m.pct;
+    than = `dem ${fmtDate(m.since, { day: 'numeric', month: 'numeric' })}`;
+  } else {
+    if (!p?.value || !Number.isFinite(p.avg7) || p.avg7 <= 0) return '';
+    pct = (p.value - p.avg7) / p.avg7;
+  }
   const dir = Math.abs(pct) < 0.0005 ? 'flat' : pct > 0 ? 'up' : 'down';
   const num = new Intl.NumberFormat('de-DE', { maximumFractionDigits: 1, minimumFractionDigits: 1 }).format(Math.abs(pct) * 100);
   const word = dir === 'up' ? 'gestiegen' : dir === 'down' ? 'gefallen' : 'unverändert';
-  return ` <span class="tile-move ${dir}" title="Gegenüber dem 7-Tage-Schnitt"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span>${dir === 'flat' ? '0 %' : `${num} %`}<span class="visually-hidden"> ${word} gegenüber dem 7-Tage-Schnitt</span></span>`;
+  return ` <span class="tile-move ${dir}" title="Gegenüber ${esc(than)}"><span aria-hidden="true">${dir === 'up' ? '▲' : dir === 'down' ? '▼' : '●'}</span>${dir === 'flat' ? '0 %' : `${num} %`}<span class="visually-hidden"> ${word} gegenüber ${esc(than)}</span></span>`;
 }
 const plural = (n, one, many) => `${n.toLocaleString('de-DE')} ${n === 1 ? one : many}`;
 // Sprache der Karte selbst (von der KI erkannt), nicht die Sprache der Datenbank-Abfrage
@@ -435,14 +452,64 @@ function applyPrice(card, { resetHistory = false, track = false } = {}) {
   card.price = gameOf(card) === 'pokemon' && !isSealed(card) ? TCG.priceFor(card.pricing, card.variantsDetailed, card.variant) : (card.priceData || null);
   card.priceAt = new Date().toISOString();
   if (resetHistory) card.history = [];
-  if (!card.price) return card;
+  if (card.price) noteToday(card, { v: card.price.value, c: card.price.currency });
+  return card;
+}
+// Verlauf der Karte: ein Eintrag pro Tag
+function noteToday(card, fields) {
   const h = (card.history ||= []);
   const d = todayISO();
-  const last = h[h.length - 1];
-  if (last && last.d === d) Object.assign(last, { v: card.price.value, c: card.price.currency });
-  else h.push({ d, v: card.price.value, c: card.price.currency });
+  if (h[h.length - 1]?.d !== d) h.push({ d });
+  Object.assign(h[h.length - 1], fields);
   if (h.length > 180) h.splice(0, h.length - 180);
-  return card;
+}
+
+// ---------- Preis nach Sprache und Zustand (js/offers.js)
+
+const cmIdOf = (c) => (gameOf(c) === 'pokemon' ? TCG.cardmarketProductId(c) : Games.cardmarketProductId(c)) || 0;
+const offerKey = (c) => (isSealed(c) ? '' : Offers.keyOf({ game: gameOf(c), cm: cmIdOf(c), lang: TCG.cardmarketLangId(c), reverse: TCG.cardmarketReverse(c) }));
+// Günstigstes Angebot in Sprache, Zustand und Ausführung der Karte, null = noch nicht abgelesen
+const exactOf = (c) => (Offers.enabled() && c?.offers ? Offers.best(c.offers, offerKey(c), c.condition) : null);
+// Zählt bei dieser Karte das Angebot in Sprache und Zustand?
+const isExact = (c) => unitPrice(c)?.kind === 'exact';
+
+// Im Verlauf steht der Preis (x) mit dem, wofür er galt (k): Verglichen wird nur Gleiches mit Gleichem
+const jobFor = (c) => Offers.jobOf(offerKey(c), c.condition);
+const exactHistory = (c) => { const k = jobFor(c); return (c.history || []).filter((h) => h.x > 0 && h.k === k); };
+// Veränderung gegenüber dem vorigen Ablesen, mit first gegenüber dem ersten
+function exactChange(c, { first = false } = {}) {
+  if (!isExact(c)) return null;
+  const { value: now, at } = exactOf(c);
+  const past = exactHistory(c).filter((h) => h.d < localDay(at));
+  const h = first ? past[0] : past.pop();
+  return h ? { from: h.x, to: now, diff: now - h.x, pct: (now - h.x) / h.x, since: h.d, currency: 'EUR' } : null;
+}
+
+// Karten, für die das Angebot in Sprache und Zustand zählen soll
+const wantsExact = (c) => Offers.enabled() && !isSealed(c) && !(c.ownValue > 0) && kindOf(c) === 'exact';
+// Was noch fehlt oder älter als eine Woche ist, die wertvollsten Karten zuerst und jede nur einmal
+function duePrices() {
+  const list = [...cards, ...wishes()].filter((c) => wantsExact(c) && Offers.isDue(c.offers, offerKey(c), c.condition));
+  return [...new Set(list.sort((a, b) => (value(b) || 0) - (value(a) || 0)).map(jobFor))];
+}
+// Abgelesene Preise zu den Karten legen. Gibt die Karten zurück, für die etwas dabei war.
+async function applyPrices(list) {
+  const take = (c) => {
+    const k = offerKey(c);
+    const mine = list.filter((r) => r.k === k);
+    if (!mine.length) return false;
+    c.offers = mine.reduce(Offers.merge, c.offers);
+    const x = exactOf(c);
+    if (x?.value > 0) noteToday(c, { x: x.value, k: jobFor(c) });
+    return true;
+  };
+  const mine = cards.filter(take);
+  await Promise.all(mine.map((c) => DB.putCard(c)));
+  const wl = wishes();
+  const wanted = wl.filter(take);
+  if (wanted.length) saveWishes(wl);
+  const seen = scan?.preview && take(scan.preview) ? [scan.preview] : [];
+  return [...mine, ...wanted, ...seen];
 }
 
 // ---------- Navigation
@@ -625,6 +692,7 @@ function render() {
   else if (page === 'profil') html = viewProfile();
   else if (page === 'einstellungen') html = viewSettings();
   else if (page === 'schnaeppchen') html = viewDeals();
+  else if (page === 'preise') html = viewPrices();
   else if (page === 'set') html = viewSet(arg);
   else if (page === 'pokemon') html = viewDex(arg);
   else if (page === 'album') html = viewAlbum(arg);
@@ -712,6 +780,7 @@ function viewStart() {
 
     ${AI.hasKey() ? '' : `<div class="notice">${icon.key}<div><p>Zum Erkennen brauchst du einen kostenlosen Gemini-Schlüssel, so wie bei Cultor Flora.</p>
       <button class="link-btn" type="button" data-act="key">Jetzt einrichten</button></div></div>`}
+    ${duePricesNotice()}
     ${wishHitsNotice()}
     ${dealsSection()}
     ${backupNotice()}
@@ -728,7 +797,9 @@ function viewStart() {
 }
 
 // Cardmarket verlangt, dass Nutzer offen erfahren, woher die Preise kommen
-const PRICE_NOTE = 'Preise: Cardmarket, einmal am Tag abgeglichen (bei manchen Karten TCGplayer).';
+const PRICE_NOTE = Offers.enabled()
+  ? 'Preise: günstigstes Cardmarket-Angebot in Sprache und Zustand deiner Karte. Wo es noch fehlt, der Trendpreis von heute.'
+  : 'Preise: Cardmarket, einmal am Tag abgeglichen (bei manchen Karten TCGplayer).';
 const priceNote = (cls = '') => `<p class="muted small price-note ${cls}">${PRICE_NOTE}</p>`;
 
 // Wertkarte oben auf der Startseite: Gesamtwert und Veränderung
@@ -737,8 +808,18 @@ function dayChange() {
   let then = 0;
   let now = 0;
   let since = '';
+  let read = false;
   for (const c of cards) {
     const p = c.price;
+    // Zählt das Angebot in Sprache und Zustand, ändert sich der Wert nur an dem Tag, an dem es abgelesen wurde
+    if (isExact(c)) {
+      const x = unitPrice(c).value;
+      const m = localDay(exactOf(c).at) === today ? exactChange(c) : null;
+      then += (m ? m.from : x) * qtyOf(c);
+      now += x * qtyOf(c);
+      read ||= !!m;
+      continue;
+    }
     if (!p?.value) continue;
     const h = (c.history || []).filter((x) => x.c === p.currency && x.d < today && Number.isFinite(x.v));
     const last = h[h.length - 1];
@@ -747,11 +828,10 @@ function dayChange() {
     now += Games.toEur(p.value, p.currency) * qtyOf(c);
     if (last.d > since) since = last.d;
   }
-  if (!then) return null;
-  const d = new Date(Date.now() - DAY);
-  const y = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  return { diff: now - then, pct: (now - then) / then, label: since === y ? 'seit gestern' : `seit ${fmtDate(since, { day: 'numeric', month: 'numeric' })}` };
+  if (!then || !(since || read)) return null;
+  return { diff: now - then, pct: (now - then) / then, label: read ? 'seit dem letzten Stand' : sinceText(since) };
 }
+const sinceText = (d) => (d === localDay(Date.now() - DAY) ? 'seit gestern' : `seit ${fmtDate(d, { day: 'numeric', month: 'numeric' })}`);
 function valueCard() {
   const hidden = prefs.hideValue;
   const ch = dayChange();
@@ -769,7 +849,7 @@ function valueCard() {
 
 // Größter Gewinner und Verlierer
 function moversStrip() {
-  const moves = cards.map((c) => ({ c, m: priceChange(c, '1') || priceChange(c, 'last') || priceChange(c, '7') })).filter((x) => x.m && Math.abs(x.m.pct) >= 0.005);
+  const moves = cards.map((c) => ({ c, m: isExact(c) ? exactChange(c) : priceChange(c, '1') || priceChange(c, 'last') || priceChange(c, '7') })).filter((x) => x.m && Math.abs(x.m.pct) >= 0.005);
   if (!moves.length) return '';
   moves.sort((a, b) => b.m.pct - a.m.pct);
   const top = moves[0].m.pct > 0 ? moves[0] : null;
@@ -782,6 +862,102 @@ function moversStrip() {
   };
   return `<section class="start-sec"><h2 class="sec-head"><span>Zuletzt bewegt</span><a href="#/sammlung" data-act="open-collection" data-view="kurse">Kurse</a></h2>
     <div class="mv-row">${[top, low].filter(Boolean).map(item).join('')}</div></section>`;
+}
+
+// ---------- Preise holen und einfügen (js/offers.js, ablesen/cultor-preise.js)
+
+const minutes = (n) => { const m = Math.round((n * 4) / 60); return !m ? 'ein paar Sekunden' : m === 1 ? 'etwa eine Minute' : `etwa ${m} Minuten`; };
+const HOW = (n) => [
+  'Auf der Cardmarket-Seite auf Teilen tippen (Quadrat mit Pfeil, manchmal hinter den drei Punkten), dann auf „Cultor Preise“. Steht es nicht gleich da, hilft „Mehr anzeigen“.',
+  n > 1 ? `Warten, bis „Fertig“ dasteht, das dauert ${minutes(n)}. Dann „Kopieren“.` : 'Kurz warten, dann „Kopieren“.',
+  'Zurück in Cultor TCG auf „Einfügen“ tippen und „Einsetzen“ bestätigen.',
+];
+const PASTE_KEY = 'karten.ablesenOffen'; // Startet das iPhone die App zwischendurch neu, liegt das Blatt wieder bereit
+// n: Karten in diesem Durchgang, 0 = der Text wird von Hand eingesetzt
+function openPasteSheet(n) {
+  ls.set(PASTE_KEY, n ? String(n) : '');
+  openSheet(`
+    <h2 class="sheet-title">${n === 1 ? 'Preis einfügen' : 'Preise einfügen'}</h2>
+    ${n ? `<ol class="steps-help">${HOW(n).map((t) => `<li>${esc(t)}</li>`).join('')}</ol>` : '<p class="sheet-sub">Halte das Feld gedrückt und tipp auf „Einsetzen“.</p>'}
+    <label class="field" data-manual ${n ? 'hidden' : ''}><span>Kopierter Text</span><textarea name="text" rows="3" autocomplete="off" autocapitalize="off" spellcheck="false"></textarea></label>
+    <p class="form-error" data-err></p>
+    <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Einfügen</button></div>`, (form) => {
+    form.closest('dialog').addEventListener('close', () => ls.set(PASTE_KEY, ''), { once: true });
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const err = form.querySelector('[data-err]');
+      const manual = form.querySelector('[data-manual]');
+      let text = form.text.value;
+      if (manual.hidden) {
+        try { text = await navigator.clipboard.readText(); } catch {
+          manual.hidden = false;
+          err.textContent = 'Die App durfte nicht nachsehen. Halte das Feld gedrückt und tipp auf „Einsetzen“.';
+          return;
+        }
+      }
+      try { await takePrices(text); } catch (ex) { err.textContent = ex.message; }
+    });
+  });
+}
+async function takePrices(text) {
+  const list = Offers.read(text);
+  const got = await applyPrices(list);
+  if (!got.length) throw new Error('Diese Preise gehören zu keiner Karte in deiner Sammlung.');
+  closeSheet();
+  render();
+  const c = list.length === 1 ? got[0] : null;
+  const left = duePrices().length;
+  toast(c ? (isExact(c) ? `${c.name}: ${priceText(c)}` : `${c.name}: gerade kein Angebot auf ${langName(langOf(c))} ab ${conditionName(Offers.condOf(c.condition))}`)
+    : `${plural(list.length, 'Preis', 'Preise')} übernommen.${left ? ` ${plural(left, 'Karte fehlt', 'Karten fehlen')} noch.` : ''}`,
+  !c && left ? { label: 'Weiter', run: () => { location.hash = '#/preise'; } } : null, 6000);
+}
+
+// Hinweis auf der Startseite, solange Preise fehlen oder älter als eine Woche sind
+function duePricesNotice() {
+  const jobs = Offers.enabled() ? duePrices() : [];
+  if (!jobs.length) return '';
+  return `<div class="notice">${icon.tag}<div><p>${jobs.length === 1 ? 'Bei einer Karte fehlt der aktuelle Preis' : `Bei ${jobs.length} Karten fehlt der aktuelle Preis`} nach Sprache und Zustand.</p>
+    ${pricesLink(jobs, jobs.length > Offers.MAX ? `Die ersten ${Offers.MAX} holen` : 'Jetzt holen', 'link-btn')}</div></div>`;
+}
+
+let priceScript = ''; // vorher laden: Kopieren klappt auf dem iPhone nur direkt nach dem Tipp
+function viewPrices() {
+  document.title = 'Genaue Preise · Cultor TCG';
+  if (!priceScript) fetch('./ablesen/cultor-preise.js').then((r) => (r.ok ? r.text() : '')).then((t) => { priceScript = t; }).catch(() => {});
+  const setup = `<ol class="setup">
+      <li><b>Code kopieren</b><button class="btn ghost small" type="button" data-act="prices-copy">Kopieren</button></li>
+      <li><b>Kurzbefehl anlegen</b><span>Der Knopf öffnet einen neuen Kurzbefehl. Such dort „JavaScript auf Webseite ausführen“ und tipp darauf. Lösch den Beispieltext und setz den Code ein.</span>
+        <a class="btn ghost small" href="shortcuts://create-shortcut">Neuer Kurzbefehl</a></li>
+      <li><b>Ins Teilen-Menü holen</b><span>Tipp oben auf den Namen und nenn ihn „Cultor Preise“. Tipp dann auf das kleine i und schalte „Im Share-Sheet anzeigen“ ein.</span></li>
+      <li><b>Skripte erlauben</b><span>iPhone-Einstellungen, Apps, Kurzbefehle, Erweitert: „Ausführen von Skripten erlauben“ einschalten.</span></li>
+    </ol>
+    <p class="muted small">Beim ersten Mal fragt das iPhone, ob der Kurzbefehl auf Cardmarket zugreifen darf: „Immer erlauben“. Anmelden musst du dich dort nicht.</p>
+    <p class="muted small">Gut zu wissen: Cardmarket hat dem Ablesen nicht ausdrücklich zugestimmt. Im schlimmsten Fall sperrt es dein Konto dort. Fragt Cardmarket nach oder bittet um eine Pause, hört der Kurzbefehl sofort auf.</p>`;
+  const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
+    <header class="page-hero"><div><h1 class="display">Genaue Preise</h1>
+      <p class="muted">Das günstigste Angebot auf Cardmarket in Sprache und Zustand deiner Karte. Dein iPhone liest es dort ab, kostenlos und ohne Konto.</p></div></header>`;
+  if (!Offers.enabled()) {
+    return `${top}
+    <h2 class="sub-title">Einmal einrichten, etwa 5 Minuten</h2>
+    ${setup}
+    <div class="btn-col"><button class="btn primary block" type="button" data-act="prices-on">Fertig, einschalten</button></div>`;
+  }
+  const all = [...cards, ...wishes()].filter((c) => wantsExact(c) && offerKey(c));
+  const fresh = all.filter((c) => !Offers.isDue(c.offers, offerKey(c), c.condition)).length;
+  const jobs = duePrices();
+  const now = Math.min(jobs.length, Offers.MAX);
+  const noLang = cards.filter((c) => wantsExact(c) && !langOf(c)).length;
+  return `${top}
+    <p>${!all.length ? 'Noch keine Karte mit Sprache und Cardmarket-Seite.' : jobs.length ? `<b>${fresh} von ${all.length}</b> Karten haben einen genauen Preis, der höchstens 7 Tage alt ist.` : `Alle ${all.length} Karten haben einen aktuellen genauen Preis.`}</p>
+    ${jobs.length ? `<ol class="steps-help">${['„Preise holen“ tippen, Cardmarket geht auf.', ...HOW(now)].map((t) => `<li>${esc(t)}</li>`).join('')}</ol>` : ''}
+    <div class="btn-col">
+      ${jobs.length ? pricesLink(jobs, now === 1 ? 'Preis holen' : `Preise holen (${now} ${jobs.length > now ? `von ${jobs.length} ` : ''}Karten)`) : ''}
+      <button class="btn outline block" type="button" data-act="prices-paste">Einfügen</button>
+    </div>
+    ${jobs.length > now ? `<p class="muted small">Pro Durchgang sind es höchstens ${Offers.MAX} Karten, die wertvollsten zuerst.</p>` : ''}
+    ${noLang ? `<p class="muted small">Bei ${plural(noLang, 'Karte', 'Karten')} fehlt die Sprache, dort bleibt es beim Trendpreis.</p>` : ''}
+    <details class="privacy-box"><summary><span class="priv-k">${icon.info}<span>Kurzbefehl neu einrichten</span></span>${icon.chevron}</summary><div class="privacy-body">${setup}</div></details>
+    <div class="btn-col"><button class="link-btn danger" type="button" data-act="prices-off">Ausschalten, wieder Trendpreise zeigen</button></div>`;
 }
 
 // ---------- Schnäppchen-Alarm (auffällige Angebote über alle Karten, js/deals.js)
@@ -962,13 +1138,13 @@ function notifyBgScan(s) {
     const i = bgScans.indexOf(s);
     if (i >= 0) bgScans.splice(i, 1);
     const c = byId(s.savedId);
-    const price = c?.price?.value ? ` · ${fmtPrice(c.price.value, c.price.currency)}` : '';
+    const price = priceText(c) ? ` · ${priceText(c)}` : '';
     toast(`${c?.name || 'Karte'} ${s.merged ? 'als weiteres Exemplar gezählt' : 'gespeichert'}${price}`, { label: 'Ansehen', run: () => openBgScan(s) }, 7000);
   } else if (s.status === 'priced' || s.status === 'pricedMany') {
     const i = bgScans.indexOf(s);
     if (i >= 0) bgScans.splice(i, 1);
     const text = s.status === 'priced'
-      ? `${s.preview?.name || 'Karte'} · ${s.preview?.price ? fmtPrice(s.preview.price.value, s.preview.price.currency) : 'kein Preis'}`
+      ? `${s.preview?.name || 'Karte'} · ${priceText(s.preview) || 'kein Preis'}`
       : `${s.list.length} Karten · zusammen ${fmtMoney(s.list.reduce((t, x) => t + (value(x.c) || 0), 0))}`;
     toast(text, { label: 'Ansehen', run: () => openBgScan(s) }, 7000);
   } else if (s.status === 'later') {
@@ -1176,7 +1352,7 @@ async function buildScanCard(ai, detail, card) {
   const game = detail?.game || ai?.game || 'pokemon';
   card.nameEn = ai?.nameEn || card.nameEn || '';
   // Zustand: Schätzung der KI, solange man ihn nicht selbst festgelegt hat
-  if (card.conditionBy !== 'user' && ai?.condition) Object.assign(card, { condition: ai.condition, conditionBy: 'ai', conditionNote: ai.conditionNote || '' });
+  if (card.conditionBy !== 'user' && ai?.condition) Object.assign(card, { condition: ai.condition, conditionBy: ai.conditionBy || 'ai', conditionNote: ai.conditionNote || '' });
   // Die Sprache, die die KI auf der Karte erkannt hat, wird mit der Karte gespeichert
   const aiLang = TCG.LANGS.includes(ai?.language) ? ai.language : '';
   card.language = aiLang || card.language || detail?.lang || '';
@@ -1291,7 +1467,7 @@ function viewScan() {
       <ol class="b-list">${s.list.map((x) => `<li class="b-row${x.sure ? '' : ' b-check'}"><span class="b-main">
         <span class="b-thumb">${cardImg(x.c ? thumbSrc(x.c) : s.photoUrl, '')}</span>
         <span class="b-info"><b>${esc(x.c?.name || x.ai.name || 'Nicht gefunden')}</b><span>${esc(x.c ? [x.c.setName, numberLabel(x.c)].filter(Boolean).join(' · ') : [x.ai.number, x.ai.total].filter(Boolean).join('/'))}</span>${x.sure ? '' : '<span class="b-note">Nicht ganz sicher</span>'}</span></span>
-        <span class="b-actions"><span class="b-price">${x.c?.price ? esc(fmtPrice(x.c.price.value, x.c.price.currency)) : 'Kein Preis'}</span></span></li>`).join('')}</ol>
+        <span class="b-actions"><span class="b-price">${esc(priceText(x.c) || 'Kein Preis')}</span></span></li>`).join('')}</ol>
       <div class="btn-col">
         <button class="btn primary block" type="button" data-act="price-check">${icon.scan}Nächstes Foto prüfen</button>
         <button class="btn outline block" type="button" data-act="scan-keep-all">${icon.plus}Alle in meine Sammlung</button>
@@ -1355,7 +1531,7 @@ function choiceBtn(d, act, idx, likely = false) {
 
 // ---------- Preis anzeigen
 
-function priceMomentumBlock(c, overrideCurVal = null) {
+function priceMomentumBlock(c, overrideCurVal = null, { range = true } = {}) {
   const p = c?.price;
   if (!p || !Number.isFinite(p.value)) return '';
   const cur = p.currency;
@@ -1377,6 +1553,7 @@ function priceMomentumBlock(c, overrideCurVal = null) {
     </div>`;
   }).join('')}</div>` : '';
 
+  if (!range) return cardsHtml;
   const curVal = overrideCurVal ?? p.value;
   const pool = [p.low, p.avg30, p.avg7, p.avg1, p.mid, p.high, curVal].filter((v) => Number.isFinite(v) && v > 0);
   let rangeHtml = '';
@@ -1396,11 +1573,56 @@ function priceMomentumBlock(c, overrideCurVal = null) {
   return cardsHtml + rangeHtml;
 }
 
+const ownValueNote = (c) => (c.ownValue > 0 ? `<p class="price-source"><b>Dein eigener Wert: ${esc(fmtMoney(c.ownValue))}.</b> Er zählt in deinen Summen statt des Marktpreises.</p>` : '');
+const changeHtml = (m, label = '') => (m && Math.abs(m.pct) >= 0.0005 ? `<span class="price-change ${m.diff > 0 ? 'up' : 'down'}">${m.diff > 0 ? '▲ +' : '▼ −'}${esc(fmtMoney(Math.abs(m.diff)))} (${esc(fmtPct(m.pct))})${label ? ` ${esc(label)}` : ''}</span>` : '');
+
+// Was gesucht ist, in Worten: „Deutsch · ab Near Mint · Reverse Holo“
+const exactWords = (c) => [langName(langOf(c)), `ab ${conditionName(Offers.condOf(c.condition))}`, c.variant && c.variant !== 'normal' ? TCG.VARIANT_NAMES[c.variant] : ''].filter(Boolean).join(' · ');
+// Link zu Cardmarket mit dem Auftrag für den Kurzbefehl; das Blatt zum Einfügen liegt bereit, wenn man zurückkommt
+const pricesLink = (jobs, label, cls = 'btn primary block') => `<a class="${cls}" href="${esc(Offers.startUrl(jobs))}" target="_blank" rel="noopener" data-act="prices-fetch" data-n="${Math.min(jobs.length, Offers.MAX)}">${icon.refresh}${esc(label)}</a>`;
+// Günstigstes Angebot in Sprache und Zustand der Karte, darunter die besseren Zustände, soweit abgelesen
+function exactPriceBlock(c, x) {
+  const p = c.price;
+  const has = x.value > 0;
+  const cond = Offers.condOf(c.condition);
+  const steps = Offers.ladder(c.offers, offerKey(c)).filter(([, v]) => v !== undefined);
+  const lang = langName(langOf(c));
+  const m = exactChange(c);
+  const stand = new Date(x.at).toLocaleString('de-DE', { day: 'numeric', month: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const old = Offers.isOld(x.at);
+  const none = `Auf ${lang} ab ${conditionName(cond)} gibt es gerade kein Angebot.${p ? ' Deshalb zählt der Trendpreis über alle Sprachen und Zustände.' : ''}`;
+  const hint = c.wish ? '' : !c.condition ? 'Der Zustand fehlt noch, gerechnet wird mit Near Mint.' : c.conditionBy === 'ai' ? 'Zustand von der KI geschätzt.' : '';
+  const facts = p?.source === 'cardmarket' ? [['Trend', p.trend ?? p.value], ['Ab', p.low], ['Ø 30 Tage', p.avg30]] : p ? [['TCGplayer (USA)', p.value]] : [];
+  return `<div class="price-block exact">
+    <div class="price-label">${has ? 'Günstigstes Angebot auf Cardmarket' : p ? 'Trendpreis auf Cardmarket' : 'Gerade kein Angebot'}</div>
+    <div class="price-main"><span class="price-big">${has || p ? esc(has ? fmtMoney(x.value) : fmtPrice(p.value, p.currency)) : '–'}</span>${m ? changeHtml(m, sinceText(m.since)) : ''}</div>
+    <div class="price-label strong">${esc(exactWords(c))}</div>
+    ${has ? '' : `<p class="price-source">${esc(none)}</p>`}
+    ${steps.filter(([, v]) => v > 0).length > 1 ? `<div class="ladder" role="group" aria-label="Preis je Zustand auf ${esc(lang)}">${steps.map(([k, v]) => `<button type="button" data-act="ladder" data-id="${esc(c.id)}" data-v="${k}" aria-pressed="${k === cond}"><span>${esc(conditionName(k))}</span><b>${v > 0 ? esc(fmtMoney(v)) : '–'}</b></button>`).join('')}</div>` : ''}
+    ${hint ? `<p class="price-source">${esc(hint)} <button class="link-btn inline" type="button" data-act="condition" data-id="${esc(c.id)}">${c.condition ? 'Ändern' : 'Eintragen'}</button></p>` : ''}
+    ${ownValueNote(c)}
+    <p class="price-source">Abgelesen am ${esc(stand)} Uhr${old ? ' (schon älter)' : ''}${has ? ` · ${plural(x.count, 'Angebot', 'Angebote')}` : ''} ${pricesLink([jobFor(c)], 'Neu holen', 'link-btn inline')}</p>
+    ${facts.some(([, v]) => v > 0) ? `<div class="price-market"><p>Alle Sprachen und Zustände zusammen</p>
+      <dl class="price-facts">${facts.map(([k, v]) => `<div><dt>${esc(k)}</dt><dd>${v > 0 ? esc(fmtPrice(v, p.currency)) : '–'}</dd></div>`).join('')}</dl>
+      ${priceMomentumBlock(c, null, { range: false })}</div>` : ''}
+  </div>`;
+}
+// Warum hier noch nicht der Preis nach Sprache und Zustand steht, mit dem Weg dorthin
+function exactMissing(c) {
+  if (!wantsExact(c)) return '';
+  if (!langOf(c)) return `<p class="price-source">Für den genauen Preis fehlt die Sprache der Karte. ${byId(c.id) ? `<button class="link-btn inline" type="button" data-act="set-language" data-id="${esc(c.id)}">Eintragen</button>` : ''}</p>`;
+  if (!offerKey(c)) return '<p class="price-source">Einen Preis nach Sprache und Zustand gibt es hier nicht, die App kennt die Cardmarket-Seite dieser Karte nicht.</p>';
+  return `<p class="price-source">Noch nicht abgelesen: <b>${esc(exactWords(c))}</b></p>${pricesLink([jobFor(c)], 'Genauen Preis holen')}`;
+}
+
 function priceBlock(c) {
   const p = c.price;
+  const x = kindOf(c) === 'exact' ? exactOf(c) : null;
+  if (x) return exactPriceBlock(c, x);
+  const missing = exactMissing(c);
   if (!p) {
     return `<div class="price-block"><p class="price-none">Kein Preis gefunden</p>
-      <p class="price-source">${c.matched === false ? 'Die Karte ist keiner Karte im Katalog zugeordnet. Über „Andere Karte zuordnen“ kannst du sie selbst auswählen.' : 'Für diese Karte gibt es gerade keinen Preis.'}</p></div>`;
+      <p class="price-source">${c.matched === false ? 'Die Karte ist keiner Karte im Katalog zugeordnet. Über „Andere Karte zuordnen“ kannst du sie selbst auswählen.' : 'Für diese Karte gibt es gerade keinen Preis.'}</p>${missing}</div>`;
   }
   const cur = p.currency;
   const game = gameOf(c);
@@ -1414,12 +1636,7 @@ function priceBlock(c) {
       ? [['Ab', p.low, cur], ['Ø 7 Tage', p.avg7, cur], ['Ø 30 Tage', p.avg30, cur]]
       : [['Niedrig', p.low, cur], ['Mittel', p.mid, cur], ['Hoch', p.high, cur]];
   const dayM = priceChange(c, '1') || priceChange(c, 'scan');
-  let change = '';
-  if (dayM && Math.abs(dayM.pct) >= 0.0005) {
-    const dir = dayM.pct > 0 ? 'up' : 'down';
-    const eurDiff = Games.toEur(dayM.diff, dayM.currency);
-    change = `<span class="price-change ${dir}">${dayM.pct > 0 ? '▲ +' : '▼ −'}${esc(fmtMoney(Math.abs(eurDiff)))} (${esc(fmtPct(dayM.pct))})</span>`;
-  }
+  const change = dayM ? changeHtml({ diff: Games.toEur(dayM.diff, dayM.currency), pct: dayM.pct }) : '';
   const stand = fmtDate(p.updated || c.priceAt);
   const source = game === 'pokemon' ? `${p.source === 'cardmarket' ? 'Cardmarket-Preisführer' : 'TCGplayer'}, über TCGdex`
     : p.source === 'cardmarket' && p.productId
@@ -1429,7 +1646,8 @@ function priceBlock(c) {
   return `<div class="price-block">
     <div class="price-main"><span class="price-big">${esc(fmtPrice(unitPrice(c).value, cur))}</span>${change}</div>
     <div class="price-label">${unitPrice(c).kind !== 'trend' ? `${esc(kindName(unitPrice(c).kind))} auf Cardmarket` : label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
-    ${c.ownValue > 0 ? `<p class="price-source"><b>Dein eigener Wert: ${esc(fmtMoney(c.ownValue))}.</b> Er zählt in deinen Summen statt des Marktpreises.</p>` : ''}
+    ${missing}
+    ${ownValueNote(c)}
     ${priceMomentumBlock(c)}
     ${facts.length ? `<dl class="price-facts">${facts.map(([k, v, fc]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtPrice(v, fc || cur)) : '–'}</dd></div>`).join('')}</dl>` : ''}
     <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${esc(source)}${esc(fxNote)}</p>
@@ -1580,7 +1798,7 @@ const CARD_SORTS = [
   ['move', 'Größter Anstieg', 'Anstieg'],
 ];
 const sortShort = (k) => CARD_SORTS.find(([x]) => x === k)?.[2] || 'Neueste';
-const moveOf = (c) => (priceChange(c, '7') || priceChange(c, 'last'))?.pct ?? -Infinity;
+const moveOf = (c) => (isExact(c) ? exactChange(c) : priceChange(c, '7') || priceChange(c, 'last'))?.pct ?? -Infinity;
 function sortCards(list, sort) {
   const out = [...list];
   if (sort === 'value') out.sort((a, b) => (value(b) ?? -1) - (value(a) ?? -1));
@@ -2578,7 +2796,7 @@ const wishHit = (w) => { const v = value(w); const t = wishTarget(w); return v !
 const gameWishes = (game = prefs.game) => wishes().filter((w) => gameOf(w) === game);
 
 function wishTile(w) {
-  const m = priceChange(w, 'scan');
+  const m = isExact(w) ? exactChange(w, { first: true }) : priceChange(w, 'scan');
   const dir = m && Math.abs(m.pct) >= 0.0005 ? (m.pct > 0 ? 'up' : 'down') : '';
   return `<a class="tile" href="#/wunsch/${esc(w.id)}"><span class="tile-img">${cardImg(thumbSrc(w))}${wishHit(w) ? '<span class="tile-qty hit">Ziel erreicht</span>' : ''}</span>
     <span class="tile-name">${esc(w.name || 'Unbekannte Karte')}</span>
@@ -2653,13 +2871,14 @@ function viewWish(id) {
     ${cmEditionButton(w)}
     ${variantPills(w, 'wish-variant')}
     <div class="set-list mine">
+      ${wantsExact(w) ? `<button class="set-row" type="button" data-act="condition" data-id="${esc(w.id)}"><span class="k">${icon.sparkle}Mindestzustand</span><span class="v">${esc(conditionName(Offers.condOf(w.condition)))}${icon.chevron}</span></button>` : ''}
       <button class="set-row" type="button" data-act="wish-target"><span class="k">${icon.tag}Zielpreis</span>
         <span class="v">${t != null ? `${esc(fmtMoney(t))}${wishHit(w) ? '<span class="ai-chip hit">erreicht</span>' : v != null ? ` · noch ${esc(fmtMoney(v - t))} drüber` : ''}` : 'Festlegen'}${icon.chevron}</span></button>
     </div>
     ${priceHistoryBlock(w, { since: 'Seit du sie dir wünschst', start: 'Der Verlauf beginnt am' })}
     <div class="btn-col">
       <button class="btn primary block" type="button" data-act="wish-own">${icon.check}Hab ich jetzt · in die Sammlung</button>
-      ${w.tcgId ? `<button class="btn outline block" type="button" data-act="wish-refresh">${icon.refresh}Preis aktualisieren</button>` : ''}
+      ${w.tcgId && !(wantsExact(w) && offerKey(w)) ? `<button class="btn outline block" type="button" data-act="wish-refresh">${icon.refresh}Preis aktualisieren</button>` : ''}
       ${cardmarketLinksHtml(w)}
       <button class="link-btn danger" type="button" data-act="wish-remove">${icon.trash}Von der Wunschliste nehmen</button>
     </div>`;
@@ -2694,7 +2913,7 @@ function openWishTargetSheet(id) {
 async function wishToCollection(id) {
   const w = wishById(id);
   if (!w) return;
-  const { wish, target, hitAt, ...rest } = w;
+  const { wish, target, hitAt, condition, ...rest } = w; // Der gewünschte Mindestzustand ist nicht der Zustand deiner Karte
   const card = { ...rest, id: uuid(), createdAt: new Date().toISOString(), qty: 1 };
   applyPrice(card, { resetHistory: true });
   await DB.putCard(card);
@@ -3025,7 +3244,7 @@ function batchRow(it) {
   else if (it.status === 'done' && c) {
     title = c.name;
     sub = [c.setName, numberLabel(c)].filter(Boolean).join(' · ');
-    actions = `<span class="b-price">${c.price ? esc(fmtPrice(c.price.value, c.price.currency)) : 'Kein Preis'}</span>`;
+    actions = `<span class="b-price">${esc(priceText(c) || 'Kein Preis')}</span>`;
   } else if (it.status === 'done') { title = 'Entfernt'; sub = ''; }
   else if (it.status === 'check' && it.guess) {
     title = it.guess.name;
@@ -3212,7 +3431,7 @@ async function refreshPrices({ silent = false } = {}) {
     const moves = cards.map((c) => priceChange(c, 'last')).filter(Boolean);
     const up = moves.filter((m) => m.diff >= 0.005).length;
     const down = moves.filter((m) => m.diff <= -0.005).length;
-    let msg = failed ? `${done - failed} von ${done} Preisen aktualisiert.` : `Alle Preise aktuell: ${up} gestiegen, ${down} gefallen.`;
+    let msg = failed ? `${done - failed} von ${done} Preisen aktualisiert.` : `${Offers.enabled() ? 'Trendpreise' : 'Alle Preise'} aktuell: ${up} gestiegen, ${down} gefallen.`;
     if (hitsNow.length) {
       toast(hitsNow.length === 1 ? `Wunschliste: ${hitsNow[0].name} ist jetzt unter deinem Zielpreis.` : `Wunschliste: ${hitsNow.length} Karten sind jetzt unter deinem Zielpreis.`, { label: 'Ansehen', run: () => { location.hash = hitsNow.length === 1 ? `#/wunsch/${hitsNow[0].id}` : '#/sammlung'; if (hitsNow.length > 1) { prefs.game = gameOf(hitsNow[0]); setCollView('wishes'); render(); } } }, 8000);
       return;
@@ -3300,30 +3519,33 @@ function valueHistory(list) {
   const today = todayISO();
   const items = list.map((c) => {
     const own = c.ownValue > 0;
-    const hist = own ? [] : (c.history || []).filter((h) => h.d && Number.isFinite(h.v));
-    return { c, hist, added: localDay(c.createdAt) || hist[0]?.d || today };
+    const exact = !own && isExact(c);
+    const hist = own ? [] : (c.history || []).filter((h) => h.d && (Number.isFinite(h.v) || (exact && h.x > 0)));
+    const read = exact ? hist.filter((h) => h.x > 0) : [];
+    // Ab diesem Tag zählt das Angebot in Sprache und Zustand, davor galt der Trendpreis
+    const since = exact ? read[0]?.d || today : '';
+    return { c, hist, read, since, added: localDay(c.createdAt) || hist[0]?.d || today };
   }).filter((x) => value(x.c) != null);
   const dates = new Set([today]);
   for (const x of items) {
     dates.add(x.added);
     for (const h of x.hist) if (h.d > x.added) dates.add(h.d);
   }
-  const valueAt = (x, d) => {
-    let hit = x.hist[0];
-    for (const h of x.hist) { if (h.d > d) break; hit = h; }
-    const v = d >= today || !hit ? value(x.c) : Games.toEur(hit.v, hit.c || 'EUR');
-    return v * qtyOf(x.c);
-  };
+  const lastAt = (list, d) => { let hit = null; for (const h of list) { if (h.d > d) break; hit = h; } return hit; };
+  const trendAt = (x, d) => { const h = lastAt(x.hist, d) || x.hist[0]; return h && Number.isFinite(h.v) ? Games.toEur(h.v, h.c || 'EUR') : null; };
+  const valueAt = (x, d) => (d >= today ? value(x.c) : lastAt(x.read, d)?.x ?? trendAt(x, d) ?? value(x.c)) * qtyOf(x.c);
   return [...dates].filter((d) => d <= today).sort().map((d) => {
     let v = 0;
     let added = 0; // Anteil durch Karten, die an diesem Tag dazukamen
+    let switched = 0; // Anteil durch die Umstellung vom Trendpreis auf Sprache + Zustand, keine echte Preisänderung
     for (const x of items) {
       if (x.added > d) continue;
       const now = valueAt(x, d);
       v += now;
       if (x.added === d) added += now;
+      else if (x.since === d) switched += now - (trendAt(x, d) ?? now / qtyOf(x.c)) * qtyOf(x.c);
     }
-    return { d, v: +v.toFixed(2), added };
+    return { d, v: +v.toFixed(2), added, switched };
   });
 }
 const dayPoint = (p, from, span) => ({
@@ -3352,13 +3574,15 @@ function valueHistoryBody() {
   if (days.length < 2) return `${pills}<p class="muted">Noch zu wenig Werte für einen Verlauf. Ab morgen siehst du hier eine Linie.</p>`;
   const diff = days[days.length - 1].v - days[0].v;
   const added = days.slice(1).reduce((sum, p) => sum + p.added, 0);
+  const switched = days.slice(1).reduce((sum, p) => sum + p.switched, 0);
   const row = (label, v) => `<div class="set-row static"><span class="k">${label}</span><span class="v gain ${v > 0.004 ? 'up' : v < -0.004 ? 'down' : ''}">${esc(signMoney(v, 'EUR'))}</span></div>`;
   return `${pills}
     ${valueChart(days)}
     <div class="set-list">
       ${row(`Veränderung seit ${esc(fmtDate(days[0].d, { day: 'numeric', month: 'numeric' }))}`, diff)}
       ${row('davon neue Karten', added)}
-      ${row('davon Preisänderungen', diff - added)}
+      ${Math.abs(switched) > 0.004 ? row('davon Umstellung auf Sprache + Zustand', switched) : ''}
+      ${row('davon Preisänderungen', diff - added - switched)}
     </div>
     <p class="muted small">Berechnet aus den Preisen, die die App an einzelnen Tagen gespeichert hat. Verkaufte oder entfernte Karten sind nicht mehr eingerechnet.</p>`;
 }
@@ -3381,7 +3605,7 @@ function portfolioChartHtml(own) {
   const days = valueHistory(own);
   if (days.length < 2) return '';
   const first = days[0].v;
-  const pct = first > 0 ? (days[days.length - 1].v - first - days.slice(1).reduce((s, p) => s + p.added, 0)) / first : 0;
+  const pct = first > 0 ? (days[days.length - 1].v - first - days.slice(1).reduce((s, p) => s + p.added + p.switched, 0)) / first : 0;
   return `<div class="hist-block">
     <div class="hist-head"><span>Depot-Verlauf</span>${movePill({ pct })}</div>
     ${valueChart(days)}
@@ -3417,7 +3641,7 @@ function moversHtml() {
       <div class="move-total-main">${prefs.hideValue ? '' : `<span class="move-total-val">${esc(signMoney(salesSum.totalProfit, 'EUR'))}</span>`}<span class="move ${salesProfitCls}">Ansehen ${icon.chevron}</span></div>
     </a>` : ''}
     ${portfolioChartHtml(own)}
-    <p class="muted small move-note">${esc(periodNote(movePeriod))}${prefs.game !== 'pokemon' && (movePeriod === '7' || movePeriod === '30') ? ' Für One Piece und Yu-Gi-Oh! gibt es keine Durchschnittspreise, dort klappen „Heute / 1T“, „Seit letztem Mal“ und „Seit Scan“.' : ''}</p>
+    <p class="muted small move-note">${prefs.priceKind === 'exact' ? 'Kurse zeigen, wie sich der Trendpreis über alle Sprachen und Zustände bewegt. ' : ''}${esc(periodNote(movePeriod))}${prefs.game !== 'pokemon' && (movePeriod === '7' || movePeriod === '30') ? ' Für One Piece und Yu-Gi-Oh! gibt es keine Durchschnittspreise, dort klappen „Heute / 1T“, „Seit letztem Mal“ und „Seit Scan“.' : ''}</p>
     ${!rows.length ? `<div class="empty album-empty"><p>${movePeriod === 'last' ? 'Noch kein Vergleich möglich. Tipp auf „Kurse aktualisieren“, dann siehst du hier, was sich seitdem getan hat.' : movePeriod === 'scan' || movePeriod === '1' ? 'Noch kein Vergleich möglich. Ab dem nächsten Aktualisieren siehst du hier die Veränderung pro Tag.' : 'Für deine Karten gibt es noch keine Cardmarket-Durchschnitte.'}</p></div>` : ''}
     ${up.length ? `<h2 class="sub-title">Gestiegen <span class="count">${up.length}</span></h2><div class="mover-list">${up.map((x) => moverRow(x.c, x.m, maxAbs)).join('')}</div>` : ''}
     ${down.length ? `<h2 class="sub-title">Gefallen <span class="count">${down.length}</span></h2><div class="mover-list">${down.map((x) => moverRow(x.c, x.m, maxAbs)).join('')}</div>` : ''}
@@ -3446,7 +3670,7 @@ function mineBlock(c) {
         <span class="v">${cond ? `${esc(cond)}${c.conditionBy === 'ai' ? '<span class="ai-chip">geschätzt</span>' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="own-value" data-id="${esc(c.id)}"><span class="k">${icon.edit}Eigener Wert</span>
         <span class="v">${c.ownValue > 0 ? esc(fmtMoney(c.ownValue)) : 'Optional'}${icon.chevron}</span></button>
-      ${c.price?.source === 'cardmarket' && !c.ownValue ? `<button class="set-row" type="button" data-act="price-kind" data-id="${esc(c.id)}"><span class="k">${icon.filter}Preisart</span>
+      ${(c.price?.source === 'cardmarket' || exactOf(c)) && !c.ownValue ? `<button class="set-row" type="button" data-act="price-kind" data-id="${esc(c.id)}"><span class="k">${icon.filter}Preisart</span>
         <span class="v">${esc(c.priceKind ? kindName(c.priceKind) : `Standard (${kindName(prefs.priceKind)})`)}${icon.chevron}</span></button>` : ''}
       <button class="set-row" type="button" data-act="buy" data-id="${esc(c.id)}"><span class="k">${icon.tag}Kaufpreis</span>
         <span class="v">${b != null ? `${esc(fmtMoney(b))}${n > 1 ? ' pro Stück' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
@@ -3457,13 +3681,14 @@ function mineBlock(c) {
 }
 
 function openConditionSheet(id) {
-  const c = byId(id);
+  const c = byId(id) || wishById(id) || (scan?.preview?.id === id ? scan.preview : null);
   if (!c) return;
+  const steps = exactOf(c) ? Object.fromEntries(Offers.ladder(c.offers, offerKey(c))) : {};
   openSheet(`
     <h2 class="sheet-title">Zustand</h2>
     <p class="sheet-sub">Nach der Skala von Cardmarket.${c.conditionBy === 'ai' && c.condition ? ` Die KI hat ${esc(conditionName(c.condition))} geschätzt${c.conditionNote ? ` (${esc(c.conditionNote)})` : ''}.` : ''}</p>
     <div class="set-list">${CONDITIONS.map(([k, name, desc]) => `<button class="set-row" type="button" data-v="${k}" aria-pressed="${c.condition === k}">
-      <span class="k cond-k"><b>${esc(name)}</b><small>${esc(desc)}</small></span><span class="v">${c.condition === k ? icon.check : ''}</span></button>`).join('')}
+      <span class="k cond-k"><b>${esc(name)}</b><small>${esc(desc)}</small></span><span class="v">${steps[k] > 0 ? esc(fmtMoney(steps[k])) : ''}${c.condition === k ? icon.check : ''}</span></button>`).join('')}
       <button class="set-row" type="button" data-v="" aria-pressed="${!c.condition}"><span class="k">Weiß ich nicht</span><span class="v">${!c.condition ? icon.check : ''}</span></button>
     </div>
     <div class="sheet-actions single"><button class="btn outline" type="button" data-close>Abbrechen</button></div>`, (form) => {
@@ -3471,12 +3696,29 @@ function openConditionSheet(id) {
       const b = e.target.closest('[data-v]');
       if (!b) return;
       e.preventDefault();
-      Object.assign(c, { condition: b.dataset.v, conditionBy: b.dataset.v ? 'user' : '', conditionNote: '' });
-      await DB.putCard(c);
       closeSheet();
-      render();
+      await setCondition(id, b.dataset.v);
     });
   });
+}
+// Zustand festlegen (Sammlung, Wunschliste oder nur angesehene Karte). Der Preis geht sofort mit.
+async function setCondition(id, v) {
+  const c = byId(id);
+  if (c) {
+    const { condition = '', conditionBy = '', conditionNote = '' } = c;
+    if (condition === v && conditionBy === 'user') return;
+    const apply = async (fields) => { Object.assign(c, fields); await DB.putCard(c); render(); };
+    await apply({ condition: v, conditionBy: v ? 'user' : '', conditionNote: '' });
+    if (isExact(c) && condition !== v) toast(`${conditionName(v) || 'Ohne Zustand'}: ${priceText(c)}`, { label: 'Rückgängig', run: () => apply({ condition, conditionBy, conditionNote }) }, 5000);
+  } else if (wishById(id)) {
+    updateWish(id, (w) => { w.condition = v; });
+    render();
+  } else if (scan?.preview?.id === id) {
+    Object.assign(scan.preview, { condition: v, conditionBy: 'user', conditionNote: '' });
+    // Kommt die Karte doch in die Sammlung, gilt der gewählte Zustand
+    if (scan.ai) Object.assign(scan.ai, { condition: v, conditionBy: 'user', conditionNote: '' });
+    render();
+  }
 }
 
 function openBuySheet(id) {
@@ -3518,20 +3760,32 @@ function openBuySheet(id) {
 
 function priceHistoryBlock(c, { since = 'Seit du die Karte hast', start = 'Dein eigener Verlauf beginnt am' } = {}) {
   const p = c.price;
-  if (!p) return '';
-  const cur = p.currency;
+  const exact = isExact(c) ? exactHistory(c) : [];
+  if (!p && !exact.length) return '';
   let out = '<h2 class="sub-title">Preisentwicklung</h2>';
+  if (exact.length >= 2) {
+    const span = Date.parse(exact[exact.length - 1].d) - Date.parse(exact[0].d);
+    const from = exact[0].x;
+    out += `<div class="hist-block">
+      <div class="hist-head"><span>${esc(exactWords(c))}</span>${movePill({ pct: (exact[exact.length - 1].x - from) / from })}</div>
+      ${lineChart(exact.map((h) => dayPoint({ d: h.d, v: h.x }, Date.parse(exact[0].d), span)), { currency: 'EUR', aria: `Günstigstes Angebot seit ${fmtDate(exact[0].d)}` })}
+      <p class="muted small">Günstigstes Angebot auf Cardmarket seit ${esc(fmtDate(exact[0].d))}.</p>
+    </div>`;
+  } else if (exact.length) out += `<p class="muted small hist-empty">Der Verlauf für ${esc(exactWords(c))} beginnt am ${esc(fmtDate(exact[0].d))}. Jedes Mal, wenn du den Preis holst, kommt ein Punkt dazu.</p>`;
+  if (!p) return out;
+  const cur = p.currency;
   // Aus Cardmarket sofort verfügbar: Durchschnitte über 30, 7 und 1 Tag und der heutige Trend
   if (p.source === 'cardmarket' && [p.avg30, p.avg7, p.avg1, p.trend].filter(Number.isFinite).length >= 3) {
     const m = priceChange(c, '30');
     const pts = [['Ø 30 Tage', p.avg30], ['Ø 7 Tage', p.avg7], ['Gestern', p.avg1], ['Heute', p.trend ?? p.value]]
       .filter(([, v]) => Number.isFinite(v)).map(([label, v]) => ({ label, short: label, v }));
     out += `<div class="hist-block">
-      <div class="hist-head"><span>Laut Cardmarket</span>${m ? movePill(m) : ''}</div>
+      <div class="hist-head"><span>${exact.length ? 'Trendpreis, alle Sprachen und Zustände' : 'Laut Cardmarket'}</span>${m ? movePill(m) : ''}</div>
       ${lineChart(pts, { currency: cur, axis: 'all', aria: `Preis laut Cardmarket: ${pts.map((x) => `${x.label} ${fmtMoney(x.v, cur)}`).join(', ')}` })}
       <p class="muted small">${m ? `Heute ${esc(fmtPct(m.pct))} gegenüber dem 30-Tage-Schnitt.` : ''} Die ersten Punkte sind Durchschnitte, kein Tageskurs.</p>
     </div>`;
   }
+  if (exact.length) return out;
   // Eigene Aufzeichnung: ein Punkt pro Tag, an dem aktualisiert wurde
   const hist = (c.history || []).filter((h) => h.c === cur && Number.isFinite(h.v));
   if (hist.length >= 2) {
@@ -3629,7 +3883,7 @@ function viewCard(id) {
     <div class="btn-col">
       <button class="btn primary block" type="button" data-act="sell" data-id="${esc(c.id)}">${icon.tag}Als verkauft markieren</button>
       ${showcasePicker(c)}
-      ${c.tcgId ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
+      ${c.tcgId && !(wantsExact(c) && offerKey(c)) ? `<button class="btn outline block" type="button" data-act="refresh-one">${icon.refresh}Preis aktualisieren</button>` : ''}
       ${cardmarketLinksHtml(c)}
       <button class="btn outline block" type="button" data-act="own-photo" ${ownBusy === c.id ? 'disabled' : ''}>${icon.image}${ownBusy === c.id ? 'Bild wird zugeschnitten …' : ownPhotos.has(c.id) ? 'Eigenes Bild ersetzen' : 'Eigenes Bild einfügen'}</button>
       ${ownPhotos.has(c.id) ? `<button class="btn outline block" type="button" data-act="own-remove">${icon.cards}Wieder Katalogbild verwenden</button>` : ''}
@@ -3645,7 +3899,7 @@ async function refreshOne(id) {
     if (!(await fetchFresh(c, { force: true }))) throw new Error(isSealed(c) ? 'Für dieses Produkt gibt es gerade keinen neuen Preis.' : 'Für diese Karte gibt es gerade keinen neuen Preis.');
     await DB.putCard(c);
     render();
-    toast(c.price ? `Aktueller Preis: ${fmtPrice(c.price.value, c.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
+    toast(priceText(c) ? `Aktueller Preis: ${priceText(c)}` : 'Gerade gibt es keinen Preis für diese Karte.');
   } catch (ex) {
     toast(ex.message);
   }
@@ -4567,7 +4821,7 @@ function viewShowcaseEdit(arg) {
       </span></li>`).join('')}</ol>` : '<p class="muted">Noch leer. Tipp unten auf eine Karte, um sie hineinzustellen.</p>'}
     <h2 class="sub-title">Aus deiner Sammlung ${full ? '<span class="count">Vitrine ist voll</span>' : ''}</h2>
     ${others.length ? `<div class="choice-grid">${others.map((c) => `<button class="choice" type="button" data-act="sc-add" data-game="${game}" data-n="${n}" data-id="${esc(c.id)}" ${full ? 'disabled' : ''} aria-label="${esc(c.name)} in die Vitrine">
-      ${cardImg(thumbSrc(c))}<span><b>${esc(c.name)}</b>${c.price ? esc(fmtPrice(c.price.value, c.price.currency)) : ''}</span></button>`).join('')}</div>`
+      ${cardImg(thumbSrc(c))}<span><b>${esc(c.name)}</b>${esc(priceText(c))}</span></button>`).join('')}</div>`
       : `<p class="muted">${gameCards(game).length ? 'Alle Karten stehen schon in der Vitrine.' : `Du hast noch keine ${esc(Games.gameName(game))}-Karten.`}</p>`}
     <div class="btn-col"><button class="btn primary block" type="button" data-act="back-profile">Fertig</button></div>`;
 }
@@ -4587,6 +4841,7 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
       <button class="set-row" type="button" data-act="price-kind-all"><span class="k">${icon.filter}Preisart für Werte</span><span class="v">${esc(kindName(prefs.priceKind))}${icon.chevron}</span></button>
+      <a class="set-row" href="#/preise"><span class="k">${icon.tag}Preis nach Sprache und Zustand</span><span class="v">${Offers.enabled() ? 'An' : 'Einrichten'}${icon.chevron}</span></a>
       <button class="set-row" type="button" data-act="toggle-sealed" aria-pressed="${prefs.countSealed}"><span class="k">${icon.box}Sealed im Gesamtwert</span><span class="v">${prefs.countSealed ? 'Zählt mit' : 'Zählt nicht'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
       <a class="set-row" href="#/verkaeufe"><span class="k">${icon.tag}Verkäufe &amp; Gewinn</span><span class="v">${sSum.count ? `${plural(sSum.count, 'Verkauf', 'Verkäufe')} · ${esc(signMoney(sSum.totalProfit, 'EUR'))}` : 'Noch keine'}${icon.chevron}</span></a>
@@ -4611,7 +4866,7 @@ function viewSettings() {
       <div class="privacy-body">
         <p><strong>Auf deinem Gerät:</strong> Sammlung, Fotos, Kaufpreise, Verkäufe, Alben, Wunschliste und dein Gemini-Schlüssel bleiben lokal auf diesem Gerät. Es gibt kein Konto und keine Werbung.</p>
         <p><strong>Google Gemini (KI):</strong> Nur wenn du aktiv scannst, wird das Foto mit deinem eigenen API-Schlüssel direkt an Google Gemini gesendet.</p>
-        <p><strong>Preise &amp; Katalog:</strong> Marktpreise in Euro kommen von Cardmarket (Pokémon über TCGdex, One Piece, Yu-Gi-Oh! und Sealed über den täglichen Abgleich); Kartendaten und Bilder liefern TCGdex, optcgapi.com, YGOPRODeck und tcgcsv.com, der Fallback-Dollarkurs Frankfurter.dev.</p>
+        <p><strong>Preise &amp; Katalog:</strong> Marktpreise in Euro kommen von Cardmarket (Pokémon über TCGdex, One Piece, Yu-Gi-Oh! und Sealed über den täglichen Abgleich); Kartendaten und Bilder liefern TCGdex, optcgapi.com, YGOPRODeck und tcgcsv.com, der Fallback-Dollarkurs Frankfurter.dev.${Offers.enabled() ? ` Preise nach Sprache und Zustand liest dein Handy selbst auf Cardmarket ab, wenn du „Preise holen“ antippst. Cardmarket sieht das wie einen normalen Besuch von dir, die Preise bleiben auf deinem Gerät.` : ''}</p>
         <p><strong>Freunde (optional):</strong> Nur freigegebene Sammlungsdaten werden vor dem Senden verschlüsselt und über Firebase geteilt. Kaufpreise, Verkäufe und Gewinne verlassen niemals dein Gerät.</p>
       </div>
     </details>
@@ -4913,6 +5168,7 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'condition': openConditionSheet(el.dataset.id || arg); break;
+    case 'ladder': await setCondition(el.dataset.id, el.dataset.v); break;
     case 'buy': openBuySheet(el.dataset.id || arg); break;
     case 'merge-card': {
       const c = byId(el.dataset.id || arg);
@@ -4959,7 +5215,7 @@ app.addEventListener('click', async (e) => {
         if (!(await fetchFresh(w, { force: true }))) throw new Error('Für diese Karte gibt es gerade keinen neuen Preis.');
         updateWish(arg, (x) => Object.assign(x, { pricing: w.pricing, variantsDetailed: w.variantsDetailed, cmId: w.cmId ?? x.cmId, cmExp: w.cmExp ?? x.cmExp, nameEn: w.nameEn || x.nameEn, priceData: w.priceData, price: w.price, priceAt: w.priceAt, history: w.history, prev: w.prev }));
         render();
-        toast(w.price ? `Aktueller Preis: ${fmtPrice(w.price.value, w.price.currency)}` : 'Gerade gibt es keinen Preis für diese Karte.');
+        toast(priceText(w) ? `Aktueller Preis: ${priceText(w)}` : 'Gerade gibt es keinen Preis für diese Karte.');
       } catch (ex) { toast(ex.message); }
       finally { el.disabled = false; }
       break;
@@ -5175,6 +5431,27 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'card-albums': openCardAlbumsSheet(el.dataset.id); break;
+    // Der Link selbst öffnet Cardmarket
+    case 'prices-fetch': openPasteSheet(Number(el.dataset.n)); break;
+    case 'prices-paste': {
+      const text = await navigator.clipboard.readText().catch(() => null);
+      if (text === null) openPasteSheet(0);
+      else await takePrices(text).catch((ex) => toast(ex.message));
+      break;
+    }
+    case 'prices-copy':
+      try {
+        if (!priceScript) throw new Error('leer');
+        await navigator.clipboard.writeText(priceScript);
+        toast('Code kopiert. Jetzt im Kurzbefehl einsetzen.');
+      } catch { toast('Das Kopieren hat nicht geklappt. Versuch es gleich noch einmal.'); }
+      break;
+    case 'prices-on':
+    case 'prices-off':
+      Offers.setEnabled(act === 'prices-on');
+      prefs.priceKind = ''; // Es gilt wieder der Standard
+      location.reload();
+      break;
     case 'price-kind-all':
       openChoiceSheet('Preisart für Werte', PRICE_KINDS.map(([k, n, d]) => [k, `${n}: ${d}`]), prefs.priceKind, (v) => { prefs.priceKind = v; toast(`Werte nach „${kindName(v)}“`); },
         'Welcher Cardmarket-Wert zählt für Karten, Sammlungswert und Tausch. Eine Karte kann davon abweichen, und ein eigener Wert geht immer vor.');
@@ -5701,6 +5978,7 @@ async function start() {
   }
   render();
   hideSplash();
+  if (Offers.enabled() && ls.get(PASTE_KEY)) openPasteSheet(Number(ls.get(PASTE_KEY)));
   if (FriendsNet.needsConnection()) {
     FriendsNet.ensureConnected((f) => FriendsUI.buildSnapshotFor(f, friendsCtx()));
   }

@@ -1,7 +1,7 @@
 // Offline-Unterstützung (wie bei Pflanzpate).
 // Normal gilt: erst das Netz, damit neue Versionen sofort ankommen. Antwortet das Netz beim Start
 // nicht schnell genug, startet die App aus dem Zwischenspeicher, komplett aus einem Stand.
-const CACHE = 'karten-2.20.3';
+const CACHE = 'karten-2.21.0';
 const ASSETS = [
   './',
   './index.html',
@@ -20,6 +20,8 @@ const ASSETS = [
   './js/games.js',
   './js/icons.js',
   './js/images.js',
+  './js/offers.js',
+  './ablesen/cultor-preise.js',
   './js/sealed.js',
   './js/sales.js',
   './js/badges.js',

@@ -469,14 +469,14 @@ const CM_COND = { MT: 1, NM: 2, EX: 3, GD: 4, LP: 5, PL: 6, PO: 7 };
 export const cardmarketCondId = (card) => CM_COND[card?.condition] || 0;
 
 // Normale und Reverse-Holo-Karte teilen sich auf Cardmarket meist eine Seite und unterscheiden sich nur durch diesen
-// Filter. Gibt es die Karte nur in einer Ausführung oder hat Reverse ein eigenes Produkt, kennt die Seite ihn nicht.
-function reverseFilter(card) {
+// Filter (Y oder N). Gibt es die Karte nur in einer Ausführung oder hat Reverse ein eigenes Produkt, kennt die Seite ihn nicht.
+export function cardmarketReverse(card) {
   const v = card?.variants || {};
   if (!v.reverse || !(v.normal || v.holo)) return '';
-  if (card.variant !== 'reverse') return '&isReverseHolo=N';
+  if (card.variant !== 'reverse') return 'N';
   const base = card.pricing?.cardmarket?.idProduct;
   const own = card.price?.productId;
-  return !base || !own || base === own ? '&isReverseHolo=Y' : '';
+  return !base || !own || base === own ? 'Y' : '';
 }
 
 // Filter für die Angebotsliste: Sprache, Mindestzustand und Ausführung der Karte.
@@ -484,7 +484,8 @@ function reverseFilter(card) {
 export function cardmarketFilter(card) {
   const lang = cardmarketLangId(card);
   const cond = cardmarketCondId(card);
-  return `${lang ? `&language=${lang}` : ''}${cond ? `&minCondition=${cond}` : ''}${reverseFilter(card)}`;
+  const reverse = cardmarketReverse(card);
+  return `${lang ? `&language=${lang}` : ''}${cond ? `&minCondition=${cond}` : ''}${reverse ? `&isReverseHolo=${reverse}` : ''}`;
 }
 
 // Mit Produktnummer öffnet Cardmarket die Karte gleich passend gefiltert (siehe cardmarketFilter)
