@@ -866,7 +866,7 @@ function moversStrip() {
 
 // ---------- Preise holen und einfügen (js/offers.js, ablesen/cultor-preise.js)
 
-const minutes = (n) => { const m = Math.max(1, Math.round((n * 4) / 60)); return m === 1 ? 'etwa eine Minute' : `etwa ${m} Minuten`; };
+const minutes = (n) => { const m = Math.round((n * 4) / 60); return !m ? 'ein paar Sekunden' : m === 1 ? 'etwa eine Minute' : `etwa ${m} Minuten`; };
 const HOW = (n) => [
   'Auf der Cardmarket-Seite auf Teilen tippen (Quadrat mit Pfeil, manchmal hinter den drei Punkten), dann auf „Cultor Preise“.',
   n > 1 ? `Warten, bis „Fertig“ dasteht, das dauert ${minutes(n)}. Dann „Kopieren“.` : 'Kurz warten, dann „Kopieren“.',
