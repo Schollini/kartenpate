@@ -494,38 +494,43 @@ function exactChange(c, from = null) {
 }
 const weekAgo = () => localDay(Date.now() - 7 * DAY);
 
+const offersKnown = new Map(); // schon geholt, z. B. beim Preis-Check für die Karte, die danach gespeichert wird
 const offersLoading = new Set(); // werden gerade geholt
 const offersTried = new Map(); // letzter Versuch, damit eine Störung nicht zu Dauerabfragen führt
-// Angebote holen, wenn sie fehlen oder älter als ein Tag sind. Gibt true zurück, wenn etwas gefragt wurde.
+// Angebote holen, wenn sie fehlen oder älter als ein Tag sind. Gibt true zurück, wenn etwas dazukam.
 async function updateOffers(list, { force = false } = {}) {
-  if (!Offers.enabled() || !navigator.onLine) return false;
+  if (!Offers.enabled()) return false;
   const now = Date.now();
-  const items = new Map();
+  const known = new Map();
+  const ask = new Map();
   for (const c of list) {
     const k = offerKey(c);
-    if (!k || offersLoading.has(k)) continue;
-    if (!force && (!Offers.isDue(c.offers, k, now) || now - (offersTried.get(k) || 0) < 10 * 60000)) continue;
-    offersLoading.add(k);
-    offersTried.set(k, now);
-    items.set(k, offerItem(c));
+    if (!k || (!force && !Offers.isDue(c.offers, k, now))) continue;
+    const o = offersKnown.get(k);
+    if (o && !force && !Offers.isDue(o, k, now)) known.set(k, o);
+    else if (navigator.onLine && !offersLoading.has(k) && (force || now - (offersTried.get(k) || 0) > 10 * 60000)) ask.set(k, offerItem(c));
   }
-  if (!items.size) return false;
-  try {
-    await Offers.fetchOffers([...items.values()], async (got) => {
-      const take = (c) => {
-        const o = got.get(offerKey(c));
-        if (!o || c.offers === o) return false;
-        c.offers = o;
-        noteExact(c);
-        return true;
-      };
-      const changed = cards.filter(take);
-      const wl = wishes();
-      if (wl.filter(take).length) saveWishes(wl);
-      list.forEach(take); // nur angesehene Karten und Kopien, die gerade aktualisiert werden
-      await Promise.all(changed.map((c) => DB.putCard(c)));
-    });
-  } finally { for (const k of items.keys()) offersLoading.delete(k); }
+  const give = async (got) => {
+    const take = (c) => {
+      const o = got.get(offerKey(c));
+      if (!o || c.offers === o) return false;
+      c.offers = o;
+      noteExact(c);
+      return true;
+    };
+    for (const [k, o] of got) offersKnown.set(k, o);
+    const changed = cards.filter(take);
+    const wl = wishes();
+    if (wl.filter(take).length) saveWishes(wl);
+    list.forEach(take); // nur angesehene Karten und Kopien, die gerade aktualisiert werden
+    await Promise.all(changed.map((c) => DB.putCard(c)));
+  };
+  if (known.size) await give(known);
+  if (ask.size) {
+    for (const k of ask.keys()) { offersLoading.add(k); offersTried.set(k, now); }
+    try { await Offers.fetchOffers([...ask.values()], give); } finally { for (const k of ask.keys()) offersLoading.delete(k); }
+  }
+  if (!known.size && !ask.size) return false;
   scheduleFriendsPublish();
   return true;
 }
