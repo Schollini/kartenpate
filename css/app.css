@@ -335,6 +335,18 @@ button { font: inherit; color: inherit; }
 .price-facts dt { font-size: 13px; color: var(--ink-2); }
 .price-facts dd { margin: 2px 0 0; font-weight: 650; font-variant-numeric: tabular-nums; }
 .price-source { margin: 14px 0 0; font-size: 13px; color: var(--ink-2); }
+/* Günstigstes Angebot in Sprache und Zustand; ein Tipp auf einen anderen Zustand wechselt ihn */
+.price-block.exact .price-main { margin: 4px 0 6px; }
+.price-label.strong { color: var(--ink); font-weight: 600; }
+.ladder { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; margin-top: 16px; }
+.ladder button { min-height: 52px; padding: 7px 2px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: inherit; font: inherit; text-align: center; cursor: pointer; }
+.ladder span { display: block; font-size: 11.5px; color: var(--ink-2); white-space: nowrap; }
+.ladder b { display: block; margin-top: 2px; font-size: 14px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.ladder button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+.ladder button[aria-pressed="true"] span { color: inherit; opacity: .75; }
+.price-market { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.price-market > p { margin: 0; font-size: 13px; color: var(--ink-2); }
+.price-market .price-facts { margin-top: 10px; }
 .spark { width: 100%; height: 56px; margin-top: 14px; display: block; color: var(--accent); }
 
 .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 18px; }
@@ -906,13 +918,13 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 /* ---------- Ansichten als Symbol-Leiste */
 
 .views { display: flex; padding: 4px; margin: 0 0 14px; border-radius: 16px; background: color-mix(in srgb, var(--ink) 7%, var(--paper)); }
-.v {
+.views .v {
   appearance: none; border: 0; background: none; cursor: pointer; font: inherit;
   flex: 1; min-width: 0; position: relative; display: grid; justify-items: center; gap: 3px;
   padding: 8px 0 7px; border-radius: 12px; color: var(--ink-2); font-size: 11.5px; font-weight: 650;
 }
-.v svg { width: 20px; height: 20px; }
-.v[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 5px rgba(22, 27, 36, .1); }
+.views .v svg { width: 20px; height: 20px; }
+.views .v[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 5px rgba(22, 27, 36, .1); }
 .v-n { position: absolute; top: 4px; left: calc(50% + 7px); min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px; background: var(--down); color: #fff; font-size: 10px; line-height: 16px; font-weight: 700; }
 
 /* ---------- Werkzeugleiste: Suche, Sortieren, Filter */
@@ -1124,8 +1136,8 @@ html.standalone[data-theme="dark"] #splash span { color: #EEF1F5; }
 .sealed-types { margin-top: 12px; }
 .sealed-results { max-height: none; }
 @media (max-width: 360px) {
-  .v { font-size: 10.5px; letter-spacing: -0.01em; }
-  .v > span:not(.v-n) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .views .v { font-size: 10.5px; letter-spacing: -0.01em; }
+  .views .v > span:not(.v-n) { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 }
 
 /* Vorschau eines Suchtreffers vor dem Übernehmen (Wunschliste) */

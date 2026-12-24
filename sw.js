@@ -20,6 +20,7 @@ const ASSETS = [
   './js/games.js',
   './js/icons.js',
   './js/images.js',
+  './js/offers.js',
   './js/sealed.js',
   './js/sales.js',
   './js/badges.js',

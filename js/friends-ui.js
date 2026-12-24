@@ -43,7 +43,8 @@ export function cardIdentityKey(c) {
 
 // Kopiert ausschließlich ungefährliche Anzeige-Felder.
 // Einkaufspreise, Gewinn, Zielpreise, private Notizen, KI-Daten und lokale Fototexte werden NIE kopiert.
-export function packCard(c, { includePrice = false, includeCondition = true, extra = null } = {}) {
+// priceOf: welcher Marktpreis zählt (Einstellung „Preisart“), nie der selbst eingetragene Wert
+export function packCard(c, { includePrice = false, includeCondition = true, priceOf = (x) => x.price, extra = null } = {}) {
   if (!c) return null;
   const rawCmId = Number(c.cmId || c.price?.productId || c.pricing?.cardmarket?.idProduct);
   const out = {
@@ -64,10 +65,11 @@ export function packCard(c, { includePrice = false, includeCondition = true, ext
     lang: String(c.lang || '').slice(0, 10),
     price: null,
   };
-  if (includePrice && c.price && Number.isFinite(Number(c.price.value)) && Number(c.price.value) >= 0) {
+  const price = includePrice ? priceOf(c) : null;
+  if (price && Number.isFinite(Number(price.value)) && Number(price.value) >= 0) {
     out.price = {
-      value: Math.round(Number(c.price.value) * 100) / 100,
-      currency: c.price.currency === 'USD' ? 'USD' : 'EUR',
+      value: Math.round(Number(price.value) * 100) / 100,
+      currency: price.currency === 'USD' ? 'USD' : 'EUR',
     };
   }
   if (extra && typeof extra === 'object') Object.assign(out, extra);
@@ -109,7 +111,7 @@ export function buildSnapshotFor(friend, ctx, overridePrivacy = null) {
     const v = eurValue(c);
     return v == null || v <= cap;
   };
-  const packOpts = { includePrice: p.prices, includeCondition: p.condition };
+  const packOpts = { includePrice: p.prices, includeCondition: p.condition, ...(ctx.unitPrice ? { priceOf: ctx.unitPrice } : {}) };
 
   const cards = Array.isArray(ctx.cards) ? ctx.cards : [];
   const albums = Array.isArray(ctx.albums) ? ctx.albums : [];
