@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.19.1';
+export const APP_VERSION = '2.20.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -44,12 +44,25 @@ const ls = {
   get(k, fallback = '') { try { return localStorage.getItem(k) ?? fallback; } catch { return fallback; } },
   set(k, v) { try { if (v === null || v === undefined || v === '') localStorage.removeItem(k); else localStorage.setItem(k, v); } catch { /* voll */ } },
 };
+// Welcher Preis aus dem Cardmarket-Preisführer als Wert gilt
+const PRICE_KINDS = [
+  ['trend', 'Trendpreis', 'Cardmarket-Preistrend, Standard'],
+  ['avg7', 'Ø 7 Tage', 'Durchschnitt der letzten 7 Tage'],
+  ['avg30', 'Ø 30 Tage', 'Durchschnitt der letzten 30 Tage, ruhiger'],
+  ['low', 'Günstigstes Angebot', 'Der niedrigste Preis („Ab“), egal welche Sprache'],
+];
+const kindName = (k) => PRICE_KINDS.find(([x]) => x === k)?.[1] || PRICE_KINDS[0][1];
 const prefs = {
   // Zuletzt bei der Suche gewählte Sprache. Beim Scannen erkennt die KI die Sprache selbst.
   get lang() { return ls.get('karten.lang', 'de') || 'de'; },
   set lang(v) { ls.set('karten.lang', v); },
   get hideValue() { return ls.get('karten.hideValue', '') === '1'; },
   set hideValue(v) { ls.set('karten.hideValue', v ? '1' : ''); },
+  // Welcher Cardmarket-Wert zählt (für alle Karten, pro Karte änderbar) und ob Sealed im Gesamtwert steckt
+  get priceKind() { const k = ls.get('karten.priceKind', 'trend'); return PRICE_KINDS.some(([x]) => x === k) ? k : 'trend'; },
+  set priceKind(v) { ls.set('karten.priceKind', v === 'trend' ? '' : v); },
+  get countSealed() { return ls.get('karten.countSealed', '1') !== '0'; },
+  set countSealed(v) { ls.set('karten.countSealed', v ? '' : '0'); },
   // Welches Spiel die Sammlung gerade zeigt
   get game() { const g = ls.get('karten.game', 'pokemon'); return Games.GAMES.some((x) => x.id === g) ? g : 'pokemon'; },
   set game(v) { ls.set('karten.game', v); },
@@ -273,7 +286,21 @@ document.addEventListener('error', (e) => {
 
 // Wert in Euro; Dollar-Preise (One Piece, Yu-Gi-Oh!) werden zum aktuellen Kurs umgerechnet
 // Sealed: Ein selbst eingetragener Wert geht vor (z. B. ohne Cardmarket-Preis)
-const value = (c) => (c?.ownValue > 0 ? c.ownValue : c?.price?.value ? Games.toEur(c.price.value, c.price.currency) : null);
+// Welcher Wert einer Karte zählt: die Preisart der Karte, sonst die allgemeine Einstellung. Fehlt der Wert, gilt der Trendpreis.
+// Nur Cardmarket-Preise kennen mehrere Werte, bei TCGplayer und Sealed bleibt es beim Marktpreis.
+const kindOf = (c) => (c?.priceKind && PRICE_KINDS.some(([x]) => x === c.priceKind) ? c.priceKind : prefs.priceKind);
+function unitPrice(c) {
+  const p = c?.price;
+  if (!p?.value) return null;
+  const k = kindOf(c);
+  const v = p.source === 'cardmarket' && !isSealed(c) && k !== 'trend' ? p[k] : null;
+  return { value: v > 0 ? v : p.value, currency: p.currency, kind: v > 0 ? k : 'trend' };
+}
+const value = (c) => {
+  if (c?.ownValue > 0) return c.ownValue;
+  const u = unitPrice(c);
+  return u ? Games.toEur(u.value, u.currency) : null;
+};
 const isSealed = (c) => c?.kind === 'sealed';
 const gameOf = Games.gameOf;
 // Betrag anzeigen: Euro direkt, Dollar als „≈ … €“
@@ -282,7 +309,7 @@ const fmtPrice = (v, cur) => (cur === 'USD' ? `≈ ${fmtMoney(Games.toEur(v, 'US
 const qtyOf = (c) => Math.max(1, Math.round(Number(c?.qty) || 1));
 const lineValue = (c) => { const v = value(c); return v == null ? null : v * qtyOf(c); };
 const countOf = (list) => list.reduce((n, c) => n + qtyOf(c), 0);
-const totalValue = (list) => list.reduce((sum, c) => sum + (lineValue(c) || 0), 0);
+const totalValue = (list) => list.reduce((sum, c) => sum + (!prefs.countSealed && isSealed(c) ? 0 : lineValue(c) || 0), 0);
 
 // Zustand nach der Cardmarket-Skala; die KI schätzt ihn beim Scannen, man kann ihn ändern
 const CONDITIONS = [
@@ -362,7 +389,7 @@ async function mergeCards(target, others) {
 }
 const numberLabel = (c) => (gameOf(c) !== 'pokemon' ? c.localId || c.code || c.ai?.cardCode || '' : numberLabelPokemon(c));
 const numberLabelPokemon = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
-const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : c.price ? `<b>${esc(fmtPrice(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
+const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : c.price ? `<b>${esc(fmtPrice(unitPrice(c).value, c.price.currency))}</b>` : 'Kein Preis');
 // Kleine Prozentangabe neben dem Preis: heutiger Trend gegenüber dem 7-Tage-Schnitt auf Cardmarket
 function tileMove(c) {
   const p = c.price;
@@ -1400,8 +1427,9 @@ function priceBlock(c) {
       : game === 'onepiece' ? 'TCGplayer, über optcgapi.com' : 'TCGplayer und Cardmarket, über YGOPRODeck';
   const fxNote = cur === 'USD' ? ` · ${fmtMoney(p.value, 'USD')}, umgerechnet mit 1 $ = ${Games.usdToEur().toLocaleString('de-DE', { maximumFractionDigits: 4 })} €` : '';
   return `<div class="price-block">
-    <div class="price-main"><span class="price-big">${esc(fmtPrice(p.value, cur))}</span>${change}</div>
-    <div class="price-label">${label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
+    <div class="price-main"><span class="price-big">${esc(fmtPrice(unitPrice(c).value, cur))}</span>${change}</div>
+    <div class="price-label">${unitPrice(c).kind !== 'trend' ? `${esc(kindName(unitPrice(c).kind))} auf Cardmarket` : label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
+    ${c.ownValue > 0 ? `<p class="price-source"><b>Dein eigener Wert: ${esc(fmtMoney(c.ownValue))}.</b> Er zählt in deinen Summen statt des Marktpreises.</p>` : ''}
     ${priceMomentumBlock(c)}
     ${facts.length ? `<dl class="price-facts">${facts.map(([k, v, fc]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtPrice(v, fc || cur)) : '–'}</dd></div>`).join('')}</dl>` : ''}
     <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${esc(source)}${esc(fxNote)}</p>
@@ -3270,7 +3298,7 @@ const localDay = (v) => {
 function valueHistory(list) {
   const today = todayISO();
   const items = list.map((c) => {
-    const own = isSealed(c) && c.ownValue > 0;
+    const own = c.ownValue > 0;
     const hist = own ? [] : (c.history || []).filter((h) => h.d && Number.isFinite(h.v));
     return { c, hist, added: localDay(c.createdAt) || hist[0]?.d || today };
   }).filter((x) => value(x.c) != null);
@@ -3415,6 +3443,10 @@ function mineBlock(c) {
       ${n > 1 && unit != null && !prefs.hideValue ? `<div class="set-row static"><span class="k">${icon.tag}Wert zusammen</span><span class="v">${n} × ${esc(fmtMoney(unit))} = <b>${esc(fmtMoney(unit * n))}</b></span></div>` : ''}
       <button class="set-row" type="button" data-act="condition" data-id="${esc(c.id)}"><span class="k">${icon.sparkle}Zustand</span>
         <span class="v">${cond ? `${esc(cond)}${c.conditionBy === 'ai' ? '<span class="ai-chip">geschätzt</span>' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="own-value" data-id="${esc(c.id)}"><span class="k">${icon.edit}Eigener Wert</span>
+        <span class="v">${c.ownValue > 0 ? esc(fmtMoney(c.ownValue)) : 'Optional'}${icon.chevron}</span></button>
+      ${c.price?.source === 'cardmarket' && !c.ownValue ? `<button class="set-row" type="button" data-act="price-kind" data-id="${esc(c.id)}"><span class="k">${icon.filter}Preisart</span>
+        <span class="v">${esc(c.priceKind ? kindName(c.priceKind) : `Standard (${kindName(prefs.priceKind)})`)}${icon.chevron}</span></button>` : ''}
       <button class="set-row" type="button" data-act="buy" data-id="${esc(c.id)}"><span class="k">${icon.tag}Kaufpreis</span>
         <span class="v">${b != null ? `${esc(fmtMoney(b))}${n > 1 ? ' pro Stück' : ''}` : 'Eintragen'}${icon.chevron}</span></button>
       ${g ? `<div class="set-row static"><span class="k">${icon.up}${g.diff >= 0 ? 'Gewinn' : 'Verlust'}</span><span class="v gain ${g.diff > 0.004 ? 'up' : g.diff < -0.004 ? 'down' : ''}">${esc(signMoney(g.diff, 'EUR'))}${g.pct != null ? ` (${esc(fmtPct(g.pct))})` : ''}</span></div>` : ''}
@@ -4043,7 +4075,7 @@ function openOwnValueSheet(id) {
   const cur = c.ownValue > 0 ? c.ownValue : null;
   openSheet(`
     <h2 class="sheet-title">Eigener Wert</h2>
-    <p class="sheet-sub">Was ist ${qtyOf(c) > 1 ? 'ein Stück' : 'das Produkt'} für dich wert? Dieser Wert zählt dann statt des Cardmarket-Preises für deine Summen.</p>
+    <p class="sheet-sub">Was ist ${qtyOf(c) > 1 ? 'ein Stück' : isSealed(c) ? 'das Produkt' : 'die Karte'} für dich wert? Dieser Wert zählt dann statt des Cardmarket-Preises für deine Summen.</p>
     <label class="field"><span>Wert${qtyOf(c) > 1 ? ' pro Stück' : ''}</span><input name="v" inputmode="decimal" autocomplete="off" placeholder="z. B. 149,90" value="${cur != null ? esc(cur.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 2 })) : ''}"></label>
     <p class="form-error" data-err></p>
     <div class="sheet-actions"><button class="btn outline" type="button" data-close>Abbrechen</button><button class="btn primary" type="submit">Speichern</button></div>
@@ -4553,6 +4585,8 @@ function viewSettings() {
       <button class="set-row" type="button" data-act="key"><span class="k">${icon.key}Gemini-Schlüssel</span><span class="v">${AI.hasKey() ? '<span class="ok-dot"></span>Eingetragen' : '<span class="warn-dot"></span>Fehlt'}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="model"><span class="k">${icon.sparkle}KI-Modell</span><span class="v">${esc(AI.modelName(AI.getModel()))}${icon.chevron}</span></button>
       <button class="set-row" type="button" data-act="toggle-value" aria-pressed="${!prefs.hideValue}"><span class="k">${prefs.hideValue ? icon.eyeOff : icon.eye}Gesamtwert anzeigen</span><span class="v">${prefs.hideValue ? 'Aus' : 'An'}</span></button>
+      <button class="set-row" type="button" data-act="price-kind-all"><span class="k">${icon.filter}Preisart für Werte</span><span class="v">${esc(kindName(prefs.priceKind))}${icon.chevron}</span></button>
+      <button class="set-row" type="button" data-act="toggle-sealed" aria-pressed="${prefs.countSealed}"><span class="k">${icon.box}Sealed im Gesamtwert</span><span class="v">${prefs.countSealed ? 'Zählt mit' : 'Zählt nicht'}</span></button>
       <button class="set-row" type="button" data-act="theme"><span class="k">${icon.moon}Darstellung</span><span class="v">${esc(themeName)}${icon.chevron}</span></button>
       <a class="set-row" href="#/verkaeufe"><span class="k">${icon.tag}Verkäufe &amp; Gewinn</span><span class="v">${sSum.count ? `${plural(sSum.count, 'Verkauf', 'Verkäufe')} · ${esc(signMoney(sSum.totalProfit, 'EUR'))}` : 'Noch keine'}${icon.chevron}</span></a>
       <a class="set-row" href="#/schnaeppchen"><span class="k">${icon.tag}Schnäppchen-Alarm</span><span class="v">${Deals.getPrefs().on ? `An · ${esc(Deals.levelName(Deals.getPrefs().level))}` : 'Aus'}${icon.chevron}</span></a>
@@ -5140,6 +5174,25 @@ app.addEventListener('click', async (e) => {
       break;
     }
     case 'card-albums': openCardAlbumsSheet(el.dataset.id); break;
+    case 'price-kind-all':
+      openChoiceSheet('Preisart für Werte', PRICE_KINDS.map(([k, n, d]) => [k, `${n}: ${d}`]), prefs.priceKind, (v) => { prefs.priceKind = v; toast(`Werte nach „${kindName(v)}“`); },
+        'Welcher Cardmarket-Wert zählt für Karten, Sammlungswert und Tausch. Eine Karte kann davon abweichen, und ein eigener Wert geht immer vor.');
+      break;
+    case 'price-kind': {
+      const c = byId(el.dataset.id || arg);
+      if (!c) break;
+      openChoiceSheet('Preisart dieser Karte', [['', `Standard (${kindName(prefs.priceKind)})`], ...PRICE_KINDS.map(([k, n, d]) => [k, `${n}: ${d}`])], c.priceKind || '', async (v) => {
+        if (v) c.priceKind = v; else delete c.priceKind;
+        await DB.putCard(c);
+        render();
+      });
+      break;
+    }
+    case 'toggle-sealed':
+      prefs.countSealed = !prefs.countSealed;
+      render();
+      toast(prefs.countSealed ? 'Sealed zählt im Gesamtwert mit' : 'Sealed zählt nicht im Gesamtwert');
+      break;
     case 'toggle-value':
       prefs.hideValue = !prefs.hideValue;
       render();
