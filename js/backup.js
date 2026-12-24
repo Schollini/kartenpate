@@ -6,8 +6,7 @@ export async function createBackup(appVersion) {
   const cards = await DB.allCards();
   // Eigene Kartenbilder (nur wo eins hinterlegt ist) als data:-Text mitsichern
   const own = new Map((await DB.allPhotos().catch(() => [])).filter((r) => typeof r.full === 'string').map((r) => [r.id, r]));
-  // Angebote (offers) holt die App neu, sie müssen nicht in die Datei
-  const out = cards.map(({ photo, thumb, offers, ...c }) => (own.has(c.id) ? { ...c, photo: own.get(c.id).full, thumb: own.get(c.id).thumb } : c));
+  const out = cards.map(({ photo, thumb, ...c }) => (own.has(c.id) ? { ...c, photo: own.get(c.id).full, thumb: own.get(c.id).thumb } : c));
   let profile = {};
   try { profile = JSON.parse(localStorage.getItem('karten.profile') || '{}') || {}; } catch { /* leer */ }
   let albums = [];

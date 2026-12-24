@@ -21,6 +21,7 @@ const ASSETS = [
   './js/icons.js',
   './js/images.js',
   './js/offers.js',
+  './ablesen/cultor-preise.js',
   './js/sealed.js',
   './js/sales.js',
   './js/badges.js',

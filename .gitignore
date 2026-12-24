@@ -1,4 +1,1 @@
 .deals-state/
-worker/node_modules/
-worker/.cloudflare/
-worker/.wrangler/
