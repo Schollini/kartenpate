@@ -6,11 +6,11 @@ export default defineConfig({
     name: 'cultor-tcg-preise',
     entrypoint,
     compatibilityDate: '2026-12-18',
+    // TCGGRAPH_KEY, der Zugang zur Preisquelle, steht absichtlich nicht hier: Er wird nur bei Cloudflare als
+    // Geheimnis eingetragen und bleibt beim Veröffentlichen erhalten. Ohne ihn antwortet der Helfer mit „zugang: false“.
     env: {
       // Zwischenspeicher für Preise und Tageszähler
       DB: bindings.d1({ name: 'cultor-tcg-preise' }),
-      // Zugang zur Preisquelle, wird nur bei Cloudflare eingetragen (nie hier)
-      TCGGRAPH_KEY: bindings.secret(),
       // Anfragen pro Minute und Anschluss
       LIMIT: bindings.rateLimit({ namespace: '2001', simple: { limit: 60, period: 60 } }),
     },
