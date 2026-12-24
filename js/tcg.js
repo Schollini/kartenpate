@@ -189,6 +189,27 @@ export const isDigital = (cardId) => /^([A-Z]\d|P-[A-Z])/.test(setIdOf(cardId));
 
 function uniq(list) { return [...new Set(list.filter(Boolean))]; }
 
+// Nachdruck-Sets mit Jubiläums-Aufdruck: Die Karten sehen aus wie die alten, tragen aber die alte Nummer
+// des Originals und haben eine eigene Nummerierung (und einen eigenen Preis) in der Datenbank.
+const CLASSIC_SETS = ['30th-c', 'cel25cc'];
+const ANNIVERSARY_SETS = ['30th-c', 'cel25cc', '30th', 'cel25'];
+
+// Karten der Classic-Collection-Sets, deren Name zum gelesenen passt
+async function classicHits(ai, langs) {
+  const names = uniq([ai.name, ai.nameEn]);
+  const out = new Map();
+  for (const lang of uniq([...langs, 'en'])) {
+    const sets = await Promise.all(CLASSIC_SETS.map((id) => get(`/${lang}/sets/${enc(id)}`).catch(() => null)));
+    for (const set of sets) {
+      for (const c of set?.cards || []) {
+        if (out.has(c.id)) continue;
+        if (names.some((n) => similarity(n, c.name) >= 0.95)) out.set(c.id, { ...c, lang });
+      }
+    }
+  }
+  return [...out.values()];
+}
+
 // ai: Ergebnis aus ai.identifyCard, prefLang: Sprache aus den Einstellungen
 // Gibt { best, candidates } zurück. best ist gesetzt, wenn eine Karte klar vorne liegt.
 export async function findCard(ai, prefLang = 'de') {
@@ -196,6 +217,8 @@ export async function findCard(ai, prefLang = 'de') {
   const total = parseInt(ai.total, 10) || 0;
   const langs = uniq([LANGS.includes(ai.language) ? ai.language : null, prefLang, 'en']);
   const found = new Map(); // id → { id, lang, localId, name, image }
+  // Trägt die Karte ein Jubiläums-Logo, kann sie aus der Classic Collection sein (30 Jahre, Celebrations)
+  const classic = ai.anniversary ? await classicHits(ai, langs).catch(() => []) : [];
 
   const add = (c, lang, extra = {}) => { if (!isDigital(c.id) && !found.has(c.id)) found.set(c.id, { ...c, lang, ...extra }); };
 
@@ -243,7 +266,7 @@ export async function findCard(ai, prefLang = 'de') {
     if (found.size) break;
   }
 
-  if (!found.size) return { best: null, candidates: [] };
+  if (!found.size && !classic.length) return { best: null, candidates: [] };
 
   // Details laden und bewerten (Treffer mit passendem Set-Kürzel zuerst)
   const list = [...found.values()].sort((a, b) => (b.codeHit ? 1 : 0) - (a.codeHit ? 1 : 0)).slice(0, 24);
@@ -262,6 +285,17 @@ export async function findCard(ai, prefLang = 'de') {
 
   const candidates = scored.map((x) => x.card);
   const [first, second] = scored;
+  // Classic Collection: Die Karte unterscheidet sich vom Original nur durch das Logo. Gehört die beste Karte schon
+  // zu einem Jubiläums-Set mit passender Nummer, bleibt es dabei; sonst kommen die Nachdrucke nach vorn.
+  const anniv = first && ANNIVERSARY_SETS.includes(first.card.set?.id) && matchQuality(ai, first.card).num;
+  if (classic.length && !anniv) {
+    const cd = (await Promise.all(classic.slice(0, 8).map((c) => loadCard(c.id, c.lang).catch(() => null)))).filter(Boolean);
+    const byHp = ai.hp ? cd.filter((d) => !d.hp || Number(d.hp) === ai.hp) : cd;
+    const pool = byHp.length ? byHp : cd;
+    const all = [...pool, ...candidates.filter((c) => !pool.some((p) => p.id === c.id))];
+    // Nie ohne Nachfrage speichern: Das Logo könnte falsch erkannt sein, und die Preise von Original und Nachdruck liegen weit auseinander
+    return { best: pool.length === 1 ? pool[0] : null, candidates: all, sure: false, classic: true };
+  }
   // Nummer und Kartenzahl allein reichen nicht: Der Name muss zumindest ungefähr passen,
   // sonst landet bei einer falsch gelesenen Nummer irgendeine Karte aus dem Set in der Sammlung.
   const q = first ? matchQuality(ai, first.card) : null;

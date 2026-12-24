@@ -280,11 +280,12 @@ const SCHEMA = {
     box: { type: 'array', items: { type: 'integer' }, description: 'Umriss der Karte im Foto als [ymin, xmin, ymax, xmax], jeweils 0 bis 1000' },
     corners: { type: 'array', items: { type: 'integer' }, description: 'Die vier Ecken der Karte als 8 Zahlen [y, x, y, x, y, x, y, x] von 0 bis 1000: oben links, oben rechts, unten rechts, unten links der aufrecht gelesenen Karte (Name oben)' },
     nameSide: { type: 'string', enum: ['oben', 'rechts', 'unten', 'links'], description: 'Zu welchem Rand des Fotos die Oberkante der Karte (mit dem Kartennamen) zeigt. oben: Karte liegt aufrecht. rechts: Der Name steht am rechten Rand des Fotos, die Schrift läuft von oben nach unten. unten: Karte steht kopf. links: Der Name steht am linken Rand, die Schrift läuft von unten nach oben.' },
+    anniversary: { type: 'boolean', description: 'Pokémon: true, wenn auf einer sonst alten Karte (oder einem Nachdruck) ein kleines Jubiläums-Logo (z. B. 25 oder 30 Jahre, Pikachu-Kopf mit Zahl) aufgedruckt ist, wie bei den Classic-Collection-Nachdrucken. Sonst false' },
     problem: { type: 'string', description: 'Kurzer Hinweis auf Deutsch, falls etwas nicht lesbar ist, z. B. Die Nummer unten ist verdeckt. Sonst leer' },
     condition: { type: 'string', enum: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO', 'unknown'], description: 'Geschätzter Zustand nach der Cardmarket-Skala, nur nach dem, was auf dem Foto zu sehen ist' },
     conditionNote: { type: 'string', description: 'Ein kurzer Satz auf Deutsch, was am Zustand auffällt, z. B. Leicht weiße Kante oben rechts. Leer, wenn nichts auffällt oder nicht beurteilbar' },
   },
-  required: ['isCard', 'game', 'cardCode', 'rarityMark', 'version', 'power', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'nameSide', 'problem', 'condition', 'conditionNote'],
+  required: ['isCard', 'game', 'cardCode', 'rarityMark', 'version', 'power', 'altArt', 'name', 'nameEn', 'language', 'number', 'total', 'setCode', 'setName', 'hp', 'finish', 'box', 'corners', 'nameSide', 'anniversary', 'problem', 'condition', 'conditionNote'],
 };
 
 const CARD_RULES = [
@@ -302,6 +303,7 @@ const CARD_RULES = [
   '- hp: Pokémon-KP, sonst 0.',
   '- box und corners: der Umriss und die vier Ecken der Karte möglichst genau auf der äußeren Kante, damit die App die Karte bei Bedarf ausschneiden und gerade ziehen kann. Liegt die Karte schräg oder gedreht, gib die Ecken so an, wie die Karte aufrecht gelesen wird: oben links ist die Ecke links neben dem Kartennamen.',
   '- condition: Schätze den Zustand der Vorderseite nach der Cardmarket-Skala: MT (makellos), NM (höchstens winzige Spuren), EX (leichte Spuren an Kanten oder Ecken), GD (deutliche Spuren, kleine Kratzer), LP (sichtbar bespielt, weiße Kanten), PL (starke Gebrauchsspuren), PO (Knick, Riss, Wasserschaden). Achte auf weiße Stellen an Kanten und Ecken, Kratzer, Dellen und Knicke. Sei eher vorsichtig: Ohne sichtbare Mängel NM, nicht MT. Steckt die Karte in einer Hülle mit Spiegelungen, ist das Foto unscharf oder zu klein, dann „unknown“. conditionNote nennt kurz, was dir auffällt.',
+  '- anniversary (nur Pokémon): true nur, wenn ein kleines Jubiläums-Logo (25 oder 30 Jahre) auf der Karte zu sehen ist, meist klein in der Ecke des Bildes oder am unteren Rand. Das gilt vor allem für Nachdrucke alter Karten („Classic Collection“, „Celebrations“, „30 Jahre“). Trage dann trotzdem Name, Nummer und Kartenzahl so ein, wie sie auf der Karte stehen. Im Zweifel false.',
   '- Rate keine Zahlen oder Codes. Ist etwas nicht lesbar, lass das Feld leer und schreib in problem, was fehlt.',
 ];
 
@@ -402,6 +404,7 @@ function normalize(raw) {
     box: Array.isArray(raw?.box) && raw.box.length === 4 ? raw.box.map(Number) : null,
     corners: Array.isArray(raw?.corners) && raw.corners.length === 8 && raw.corners.every((v) => Number.isFinite(Number(v))) ? raw.corners.map(Number) : null,
     rotation: { oben: 0, rechts: 90, unten: 180, links: 270 }[raw?.nameSide] ?? null,
+    anniversary: raw?.anniversary === true,
     problem: s(raw?.problem),
     condition: ['MT', 'NM', 'EX', 'GD', 'LP', 'PL', 'PO'].includes(raw?.condition) ? raw.condition : '',
     conditionNote: s(raw?.conditionNote),
