@@ -19,7 +19,7 @@ import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 import * as Offers from './offers.js';
 
-export const APP_VERSION = '2.21.0';
+export const APP_VERSION = '2.21.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -4866,7 +4866,7 @@ function viewSettings() {
       <div class="privacy-body">
         <p><strong>Auf deinem Gerät:</strong> Sammlung, Fotos, Kaufpreise, Verkäufe, Alben, Wunschliste und dein Gemini-Schlüssel bleiben lokal auf diesem Gerät. Es gibt kein Konto und keine Werbung.</p>
         <p><strong>Google Gemini (KI):</strong> Nur wenn du aktiv scannst, wird das Foto mit deinem eigenen API-Schlüssel direkt an Google Gemini gesendet.</p>
-        <p><strong>Preise &amp; Katalog:</strong> Marktpreise in Euro kommen von Cardmarket (Pokémon über TCGdex, One Piece, Yu-Gi-Oh! und Sealed über den täglichen Abgleich); Kartendaten und Bilder liefern TCGdex, optcgapi.com, YGOPRODeck und tcgcsv.com, der Fallback-Dollarkurs Frankfurter.dev.${Offers.enabled() ? ` Preise nach Sprache und Zustand liest dein Handy selbst auf Cardmarket ab, wenn du „Preise holen“ antippst. Cardmarket sieht das wie einen normalen Besuch von dir, die Preise bleiben auf deinem Gerät.` : ''}</p>
+        <p><strong>Preise &amp; Katalog:</strong> Marktpreise in Euro kommen von Cardmarket (Pokémon über TCGdex, One Piece, Yu-Gi-Oh! und Sealed über den täglichen Abgleich); Kartendaten und Bilder liefern TCGdex, optcgapi.com, YGOPRODeck und tcgcsv.com, der Fallback-Dollarkurs Frankfurter.dev.${Offers.enabled() ? ` Preise nach Sprache und Zustand liest dein Handy selbst auf Cardmarket ab, wenn du „Preise holen“ antippst und dort den Kurzbefehl startest. Cardmarket sieht dabei, welche Kartenseiten dein Handy öffnet. Die Preise bleiben auf deinem Gerät.` : ''}</p>
         <p><strong>Freunde (optional):</strong> Nur freigegebene Sammlungsdaten werden vor dem Senden verschlüsselt und über Firebase geteilt. Kaufpreise, Verkäufe und Gewinne verlassen niemals dein Gerät.</p>
       </div>
     </details>
