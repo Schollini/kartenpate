@@ -19,7 +19,7 @@ import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 import * as Offers from './offers.js';
 
-export const APP_VERSION = '2.20.2';
+export const APP_VERSION = '2.20.3';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
