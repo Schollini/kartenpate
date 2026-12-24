@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.19.0';
+export const APP_VERSION = '2.19.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -273,12 +273,7 @@ document.addEventListener('error', (e) => {
 
 // Wert in Euro; Dollar-Preise (One Piece, Yu-Gi-Oh!) werden zum aktuellen Kurs umgerechnet
 // Sealed: Ein selbst eingetragener Wert geht vor (z. B. ohne Cardmarket-Preis)
-// Der Cardmarket-Preisführer kennt keinen Zustand: Sein Trendpreis gilt für Karten in gutem Zustand (etwa NM/EX).
-// Hat man den Zustand selbst eingetragen, rechnet die App den Wert mit einem Richtwert herunter.
-// Die Schätzung der KI ändert den Wert nicht, sie ist nur ein Hinweis.
-const CONDITION_FACTOR = { MT: 1, NM: 1, EX: 0.9, GD: 0.75, LP: 0.6, PL: 0.45, PO: 0.3 };
-const condFactor = (c) => (c?.kind !== 'sealed' && c?.conditionBy === 'user' ? CONDITION_FACTOR[c.condition] ?? 1 : 1);
-const value = (c) => (c?.ownValue > 0 ? c.ownValue : c?.price?.value ? Games.toEur(c.price.value, c.price.currency) * condFactor(c) : null);
+const value = (c) => (c?.ownValue > 0 ? c.ownValue : c?.price?.value ? Games.toEur(c.price.value, c.price.currency) : null);
 const isSealed = (c) => c?.kind === 'sealed';
 const gameOf = Games.gameOf;
 // Betrag anzeigen: Euro direkt, Dollar als „≈ … €“
@@ -367,7 +362,7 @@ async function mergeCards(target, others) {
 }
 const numberLabel = (c) => (gameOf(c) !== 'pokemon' ? c.localId || c.code || c.ai?.cardCode || '' : numberLabelPokemon(c));
 const numberLabelPokemon = (c) => (c.localId ? (c.setTotal ? `${c.localId}/${c.setTotal}` : c.localId) : [c.ai?.number, c.ai?.total].filter(Boolean).join('/'));
-const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : c.price ? `<b>${esc(fmtPrice(c.price.value * condFactor(c), c.price.currency))}</b>` : 'Kein Preis');
+const priceShort = (c) => (c.ownValue > 0 ? `<b>${esc(fmtMoney(c.ownValue))}</b>` : c.price ? `<b>${esc(fmtPrice(c.price.value, c.price.currency))}</b>` : 'Kein Preis');
 // Kleine Prozentangabe neben dem Preis: heutiger Trend gegenüber dem 7-Tage-Schnitt auf Cardmarket
 function tileMove(c) {
   const p = c.price;
@@ -1405,9 +1400,8 @@ function priceBlock(c) {
       : game === 'onepiece' ? 'TCGplayer, über optcgapi.com' : 'TCGplayer und Cardmarket, über YGOPRODeck';
   const fxNote = cur === 'USD' ? ` · ${fmtMoney(p.value, 'USD')}, umgerechnet mit 1 $ = ${Games.usdToEur().toLocaleString('de-DE', { maximumFractionDigits: 4 })} €` : '';
   return `<div class="price-block">
-    <div class="price-main"><span class="price-big">${esc(fmtPrice(p.value * condFactor(c), cur))}</span>${change}</div>
-    <div class="price-label">${condFactor(c) !== 1 ? `Richtwert für ${esc(conditionName(c.condition))}` : label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
-    ${condFactor(c) !== 1 ? `<p class="price-source">Cardmarket-Trendpreis für Karten in gutem Zustand: ${esc(fmtPrice(p.value, cur))}. Dein Zustand ist ${esc(conditionName(c.condition))}, deshalb rechnet die App ${Math.round((1 - condFactor(c)) * 100)} % ab (Richtwert, kein Cardmarket-Preis).</p>` : ''}
+    <div class="price-main"><span class="price-big">${esc(fmtPrice(p.value, cur))}</span>${change}</div>
+    <div class="price-label">${label}${c.variant && c.variant !== 'normal' ? ` · ${esc(TCG.VARIANT_NAMES[c.variant])}` : ''}</div>
     ${priceMomentumBlock(c)}
     ${facts.length ? `<dl class="price-facts">${facts.map(([k, v, fc]) => `<div><dt>${esc(k)}</dt><dd>${v ? esc(fmtPrice(v, fc || cur)) : '–'}</dd></div>`).join('')}</dl>` : ''}
     <p class="price-source">${stand ? `Stand ${esc(stand)} · ` : ''}${esc(source)}${esc(fxNote)}</p>
@@ -3434,7 +3428,7 @@ function openConditionSheet(id) {
   if (!c) return;
   openSheet(`
     <h2 class="sheet-title">Zustand</h2>
-    <p class="sheet-sub">Nach der Skala von Cardmarket. Ein selbst gewählter Zustand ändert den Wert der Karte (Richtwert, z. B. Poor etwa −70 %).${c.conditionBy === 'ai' && c.condition ? ` Die KI hat ${esc(conditionName(c.condition))} geschätzt${c.conditionNote ? ` (${esc(c.conditionNote)})` : ''}.` : ''}</p>
+    <p class="sheet-sub">Nach der Skala von Cardmarket.${c.conditionBy === 'ai' && c.condition ? ` Die KI hat ${esc(conditionName(c.condition))} geschätzt${c.conditionNote ? ` (${esc(c.conditionNote)})` : ''}.` : ''}</p>
     <div class="set-list">${CONDITIONS.map(([k, name, desc]) => `<button class="set-row" type="button" data-v="${k}" aria-pressed="${c.condition === k}">
       <span class="k cond-k"><b>${esc(name)}</b><small>${esc(desc)}</small></span><span class="v">${c.condition === k ? icon.check : ''}</span></button>`).join('')}
       <button class="set-row" type="button" data-v="" aria-pressed="${!c.condition}"><span class="k">Weiß ich nicht</span><span class="v">${!c.condition ? icon.check : ''}</span></button>
