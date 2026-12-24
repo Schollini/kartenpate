@@ -53,9 +53,8 @@
     return ZUSTAND.indexOf(kurz) + 1 || ZUSTAND.indexOf((/condition-([a-z]{2})\b/i.exec(el?.className) || [])[1]?.toUpperCase()) + 1;
   };
   // Sprache und Ausführung stehen als Beschriftung an kleinen Bildern
-  const merkmale = (zeile) => [...(zeile.querySelector('.product-attributes') || zeile).querySelectorAll('*')]
-    .map((el) => ['aria-label', 'title', 'data-bs-original-title', 'data-original-title', 'data-bs-title'].map((a) => el.getAttribute(a)).find(Boolean) || '')
-    .map((t) => t.trim().toLowerCase());
+  const schild = (el) => (['aria-label', 'title', 'data-bs-original-title', 'data-original-title', 'data-bs-title'].map((a) => el.getAttribute(a)).find(Boolean) || '').trim();
+  const merkmale = (zeile) => [...(zeile.querySelector('.product-attributes') || zeile).querySelectorAll('*')].map((el) => schild(el).toLowerCase());
   const da = (el) => !!el && !el.hidden && !el.classList.contains('d-none') && !/display:\s*none/i.test(el.getAttribute('style') || '');
 
   // Ergebnis: { name, angebote: [[Cent, Zustand 1–7]], mehr } oder null, wenn die Seite nicht zu verstehen ist
@@ -84,6 +83,28 @@
       angebote.push([preis, zustand]);
     }
     return { name, angebote, mehr: zeilen.length >= SEITE || da(doc.querySelector('#loadMoreButton')) };
+  };
+  // Ist die Seite nicht zu verstehen, hilft ihr Aufbau beim Reparieren: Bausteine, Beträge, Zustände und Sprachen.
+  // Alle anderen Texte (etwa Namen von Verkäufern) werden zu „…“.
+  const WORTE = [...NAMEN, ...ZUSTAND, 'Mint', 'Near Mint', 'Excellent', 'Good', 'Light Played', 'Played', 'Poor', 'Reverse Holo'].map((w) => w.toLowerCase());
+  const BETRAG = /\d[\d.,]*\s*[€$£]|[€$£]\s*\d[\d.,]*/;
+  const nurBekanntes = (t) => (/^\d{0,4}$/.test(t) || WORTE.includes(t.toLowerCase()) ? t : BETRAG.exec(t)?.[0] || '…');
+  const baustein = (el) => el.localName + [...el.classList].slice(0, 8).map((c) => `.${c}`).join('');
+  const skizze = (el) => {
+    const text = el.children.length ? '' : el.textContent.trim();
+    return baustein(el) + (schild(el) && `[${nurBekanntes(schild(el))}]`) + (text && `"${nurBekanntes(text)}"`)
+      + (el.children.length ? `(${[...el.children].slice(0, 12).map(skizze).join(' ')})` : '');
+  };
+  const berichtVon = (doc, suche) => {
+    const blaetter = [...doc.body.querySelectorAll('*')].filter((e) => !e.children.length);
+    // Vom ersten Zustand nach oben, bis auch ein Betrag dabei ist: das ist die Zeile eines Angebots
+    const zustand = blaetter.find((e) => ZUSTAND.includes(e.textContent.trim().toUpperCase()));
+    let el = zustand || blaetter.filter((e) => BETRAG.test(e.textContent)).pop() || doc.body;
+    for (let i = 0; i < 12 && el !== doc.body && (zustand ? !BETRAG.test(el.textContent) : i < 5); i += 1) el = el.parentElement;
+    const kette = [];
+    for (let e = el; e && e !== doc.body; e = e.parentElement) kette.unshift(baustein(e));
+    return JSON.stringify({ cultor: 'bericht', fassung: FASSUNG, filter: suche, titel: doc.title.slice(0, 80), ueberschrift: !!doc.querySelector('h1'),
+      zeilen: doc.querySelectorAll('.article-row').length, leer: !!doc.querySelector('.noResults'), kette: kette.join(' > ').slice(0, 800), aufbau: skizze(el).slice(0, 3000) });
   };
   // Je Zustand „in diesem oder besser“: günstigstes Angebot in Cent und Anzahl. 0 = keins, -1 = steht vielleicht weiter hinten
   const stufen = (k, s) => ZUSTAND.slice(0, k.zustand).map((_, i) => {
@@ -133,11 +154,14 @@ textarea{width:100%;height:80px;margin-top:10px;border-radius:12px;border:1px so
 
   // ---------- Ablauf
   const preise = [];
+  let bericht = '';
   let stopp = false;
+  let fertig = false;
   let wach = null;
-  const kopieren = async (e) => {
+  // Bildschirm anlassen. Klappt es direkt nach dem Teilen-Menü noch nicht, dann bei der nächsten Karte.
+  const wachBleiben = () => { if (!wach || wach.released) navigator.wakeLock?.request('screen').then((w) => { if (fertig) w.release(); else wach = w; }).catch(() => {}); };
+  const kopierer = (text, danach) => async (e) => {
     const b = e.currentTarget;
-    const text = JSON.stringify({ cultor: 1, fassung: FASSUNG, preise });
     try { await navigator.clipboard.writeText(text); } catch {
       // Zwischenablage gesperrt: Text zum Selbstkopieren zeigen
       const feld = bau('textarea');
@@ -146,16 +170,20 @@ textarea{width:100%;height:80px;margin-top:10px;border-radius:12px;border:1px so
       kasten.insertBefore(feld, tasten);
       feld.focus();
       feld.select();
-      zeige('Bitte selbst kopieren', 'Halte den Text gedrückt, dann „Kopieren“. Danach geh zurück zu Cultor TCG und tipp auf „Einfügen“.');
+      zeige('Bitte selbst kopieren', `Halte den Text gedrückt, dann „Kopieren“. ${danach}`);
       return;
     }
     b.textContent = 'Kopiert ✓';
-    zeige('Kopiert', 'Geh zurück zu Cultor TCG und tipp dort auf „Einfügen“.');
+    zeige('Kopiert', danach);
   };
   const schluss = (t, s) => {
+    fertig = true;
     wach?.release().catch(() => {});
     zeige(t, s);
-    tasten.replaceChildren(...(preise.length ? [taste('Kopieren', kopieren, true)] : []), taste('Schließen', () => halter.remove()));
+    const knoepfe = [taste('Schließen', () => halter.remove())];
+    if (bericht) knoepfe.unshift(taste('Bericht', kopierer(bericht, 'Schick den Text dem Entwickler von Cultor TCG. Darin steht nur, wie die Seite aufgebaut ist.'), !preise.length));
+    if (preise.length) knoepfe.unshift(taste('Kopieren', kopierer(JSON.stringify({ cultor: 1, fassung: FASSUNG, preise }), 'Geh zurück zu Cultor TCG und tipp dort auf „Einfügen“.'), true));
+    tasten.replaceChildren(...knoepfe);
   };
   const warte = (ms) => new Promise((r) => { setTimeout(r, ms); });
   // „Nur einen Moment…“: Die Sicherheitsabfrage von Cardmarket beantwortest nur du selbst
@@ -169,9 +197,9 @@ textarea{width:100%;height:80px;margin-top:10px;border-radius:12px;border:1px so
     if (!karten.length) { schluss('Keine Karten dabei', 'Tipp in Cultor TCG auf „Preise holen“. Dann weiß ich, welche Karten du brauchst.'); return; }
     const alle = karten.length === 1 ? '1 Karte' : `${karten.length} Karten`;
     tasten.replaceChildren(taste('Stopp', () => { stopp = true; }));
-    navigator.wakeLock?.request('screen').then((w) => { wach = w; }, () => {}); // Bildschirm anlassen
     let unklar = 0;
     for (const [i, k] of karten.entries()) {
+      wachBleiben();
       zeige('Preise werden abgelesen', `Karte ${i + 1} von ${karten.length}. Lass die Seite so lange offen.`);
       fuell.style.width = `${Math.round((i / karten.length) * 100)}%`;
       let doc = document;
@@ -193,8 +221,9 @@ textarea{width:100%;height:80px;margin-top:10px;border-radius:12px;border:1px so
       const s = lesen(doc, k, suche);
       if (!s) {
         zeile(`Karte ${k.cm}`, 'nicht lesbar', 'x');
+        bericht ||= berichtVon(doc, suche);
         unklar += 1;
-        if (unklar === 3) { schluss('Seite nicht erkannt', 'Vielleicht hat Cardmarket etwas umgebaut. Dann braucht „Cultor Preise“ eine neue Fassung.'); return; }
+        if (unklar === 3) break;
         continue;
       }
       unklar = 0;
@@ -204,8 +233,12 @@ textarea{width:100%;height:80px;margin-top:10px;border-radius:12px;border:1px so
       zeile(s.name, c > 0 ? euro(c) : 'kein Angebot', c > 0 ? '' : 'x');
     }
     if (!halter.isConnected) return;
-    fuell.style.width = '100%';
-    schluss(stopp ? 'Angehalten' : 'Fertig', `${preise.length} von ${alle} abgelesen. Jetzt „Kopieren“, dann zurück zu Cultor TCG.`);
+    if (!stopp && (unklar === 3 || !preise.length)) {
+      schluss('Seite nicht erkannt', 'Sie ist anders aufgebaut als gedacht. Tipp auf „Bericht“ und schick den kopierten Text dem Entwickler, dann lässt sich das reparieren.');
+      return;
+    }
+    if (!stopp) fuell.style.width = '100%';
+    schluss(stopp ? 'Angehalten' : 'Fertig', `${preise.length} von ${alle} abgelesen.${preise.length ? ' Jetzt „Kopieren“, dann zurück zu Cultor TCG.' : ''}`);
   };
   los().catch((e) => schluss('Da ging etwas schief', String(e?.message || e)));
   // Vom Kurzbefehl gestartet: gleich zurückmelden, das Ablesen läuft auf der Seite weiter

@@ -19,7 +19,7 @@ import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 import * as Offers from './offers.js';
 
-export const APP_VERSION = '2.20.3';
+export const APP_VERSION = '2.21.0';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -868,9 +868,9 @@ function moversStrip() {
 
 const minutes = (n) => { const m = Math.round((n * 4) / 60); return !m ? 'ein paar Sekunden' : m === 1 ? 'etwa eine Minute' : `etwa ${m} Minuten`; };
 const HOW = (n) => [
-  'Auf der Cardmarket-Seite auf Teilen tippen (Quadrat mit Pfeil, manchmal hinter den drei Punkten), dann auf „Cultor Preise“.',
+  'Auf der Cardmarket-Seite auf Teilen tippen (Quadrat mit Pfeil, manchmal hinter den drei Punkten), dann auf „Cultor Preise“. Steht es nicht gleich da, hilft „Mehr anzeigen“.',
   n > 1 ? `Warten, bis „Fertig“ dasteht, das dauert ${minutes(n)}. Dann „Kopieren“.` : 'Kurz warten, dann „Kopieren“.',
-  'Zurück in Cultor TCG auf „Einfügen“.',
+  'Zurück in Cultor TCG auf „Einfügen“ tippen und „Einsetzen“ bestätigen.',
 ];
 const PASTE_KEY = 'karten.ablesenOffen'; // Startet das iPhone die App zwischendurch neu, liegt das Blatt wieder bereit
 // n: Karten in diesem Durchgang, 0 = der Text wird von Hand eingesetzt
@@ -926,10 +926,13 @@ function viewPrices() {
   if (!priceScript) fetch('./ablesen/cultor-preise.js').then((r) => (r.ok ? r.text() : '')).then((t) => { priceScript = t; }).catch(() => {});
   const setup = `<ol class="setup">
       <li><b>Code kopieren</b><button class="btn ghost small" type="button" data-act="prices-copy">Kopieren</button></li>
-      <li><b>Kurzbefehl anlegen</b><span>Öffne die App „Kurzbefehle“, tipp auf + und such die Aktion „JavaScript auf Webseite ausführen“. Lösch den Beispieltext darin, setz den Code ein und nenn den Kurzbefehl „Cultor Preise“.</span>
-        <a class="btn ghost small" href="shortcuts://create-shortcut">Kurzbefehle öffnen</a></li>
-      <li><b>Skripte erlauben</b><span>iPhone-Einstellungen, Apps, Kurzbefehle, Erweitert: „Ausführen von Skripten erlauben“ einschalten. Beim ersten Mal fragt das iPhone, ob der Kurzbefehl auf Cardmarket zugreifen darf: „Immer erlauben“. Anmelden musst du dich dort nicht.</span></li>
-    </ol>`;
+      <li><b>Kurzbefehl anlegen</b><span>Der Knopf öffnet einen neuen Kurzbefehl. Such dort „JavaScript auf Webseite ausführen“ und tipp darauf. Lösch den Beispieltext und setz den Code ein.</span>
+        <a class="btn ghost small" href="shortcuts://create-shortcut">Neuer Kurzbefehl</a></li>
+      <li><b>Ins Teilen-Menü holen</b><span>Tipp oben auf den Namen und nenn ihn „Cultor Preise“. Tipp dann auf das kleine i und schalte „Im Share-Sheet anzeigen“ ein.</span></li>
+      <li><b>Skripte erlauben</b><span>iPhone-Einstellungen, Apps, Kurzbefehle, Erweitert: „Ausführen von Skripten erlauben“ einschalten.</span></li>
+    </ol>
+    <p class="muted small">Beim ersten Mal fragt das iPhone, ob der Kurzbefehl auf Cardmarket zugreifen darf: „Immer erlauben“. Anmelden musst du dich dort nicht.</p>
+    <p class="muted small">Gut zu wissen: Cardmarket hat dem Ablesen nicht ausdrücklich zugestimmt. Im schlimmsten Fall sperrt es dein Konto dort. Fragt Cardmarket nach oder bittet um eine Pause, hört der Kurzbefehl sofort auf.</p>`;
   const top = `<div class="top-bar"><button class="glass-btn" type="button" data-act="back-profile" aria-label="Zurück">${icon.back}</button></div>
     <header class="page-hero"><div><h1 class="display">Genaue Preise</h1>
       <p class="muted">Das günstigste Angebot auf Cardmarket in Sprache und Zustand deiner Karte. Dein iPhone liest es dort ab, kostenlos und ohne Konto.</p></div></header>`;
