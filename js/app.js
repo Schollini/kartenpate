@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.20.0';
+export const APP_VERSION = '2.20.1';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -1461,7 +1461,8 @@ function cardmarketLinkInfo(c) {
 
 function cardmarketLinksHtml(c) {
   const { mainUrl, searchUrl, hasDirect } = cardmarketLinkInfo(c);
-  return `<a class="btn outline block" href="${esc(mainUrl)}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen</a>
+  const lname = /[?&]language=/.test(mainUrl) ? langName(langOf(c)) : '';
+  return `<a class="btn outline block" href="${esc(mainUrl)}" target="_blank" rel="noopener">${icon.external}Auf Cardmarket ansehen${lname ? ` (${esc(lname)})` : ''}</a>
     ${hasDirect && searchUrl ? `<a class="link-btn" href="${esc(searchUrl)}" target="_blank" rel="noopener">${icon.search}Ähnliche Karten &amp; Artworks suchen</a>` : ''}`;
 }
 

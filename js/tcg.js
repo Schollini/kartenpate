@@ -459,7 +459,14 @@ export function cardmarketProductId(card) {
 
 export const cardmarketSearchUrl = (card) => `https://www.cardmarket.com/de/Pokemon/Products/Search?searchString=${enc(card?.nameEn || card?.name || '')}`;
 
+// Sprachen in der Nummerierung von Cardmarket (Parameter „language“ in der Adresse)
+const CM_LANG = { en: 1, fr: 2, de: 3, es: 4, it: 5, 'zh-cn': 6, ja: 7, pt: 8, ru: 9, ko: 10, 'zh-tw': 11, nl: 12, pl: 13 };
+// Sprache der Karte (so, wie sie in der Sammlung steht) als Cardmarket-Nummer, sonst 0
+export const cardmarketLangId = (card) => CM_LANG[card?.language || card?.ai?.language || card?.lang] || 0;
+
+// Mit Produktnummer öffnet Cardmarket die Karte gleich gefiltert auf die Sprache der Karte (Angebote nur in dieser Sprache)
 export const cardmarketUrl = (card) => {
   const id = cardmarketProductId(card);
-  return id ? `https://www.cardmarket.com/de/Pokemon/Products?idProduct=${id}` : cardmarketSearchUrl(card);
+  const lang = cardmarketLangId(card);
+  return id ? `https://www.cardmarket.com/de/Pokemon/Products?idProduct=${id}${lang ? `&language=${lang}` : ''}` : cardmarketSearchUrl(card);
 };

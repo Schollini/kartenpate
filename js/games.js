@@ -2,7 +2,7 @@
 // Marktpreise in Euro aus dem täglichen Cardmarket-Abgleich (js/cm-prices.js),
 // mit TCGplayer/YGOPRODeck als Fallback. Pokémon läuft über tcg.js (TCGdex, Cardmarket).
 import * as CM from './cm-prices.js';
-import { similarity } from './tcg.js';
+import { similarity, cardmarketLangId } from './tcg.js';
 
 export const GAMES = [
   { id: 'pokemon', name: 'Pokémon', short: 'Pokémon', cardmarket: 'Pokemon' },
@@ -644,6 +644,6 @@ export const cardmarketArtworkSearch = (card) => {
 export const cardmarketUrl = (card) => {
   const g = GAMES.find((x) => x.id === gameOf(card)) || GAMES[0];
   const id = cardmarketProductId(card);
-  if (id) return `https://www.cardmarket.com/de/${g.cardmarket}/Products?idProduct=${id}`;
+  if (id) { const lang = cardmarketLangId(card); return `https://www.cardmarket.com/de/${g.cardmarket}/Products?idProduct=${id}${lang ? `&language=${lang}` : ''}`; }
   return cardmarketSearch(g.id, (g.id === 'onepiece' ? card?.code : '') || card?.nameEn || card?.name);
 };
