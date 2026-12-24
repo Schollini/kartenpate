@@ -18,7 +18,7 @@ import * as Badges from './badges.js';
 import * as CM from './cm-prices.js';
 import * as Deals from './deals.js';
 
-export const APP_VERSION = '2.20.2';
+export const APP_VERSION = '2.20.3';
 
 const app = document.getElementById('app');
 const tabbar = document.getElementById('tabbar');
@@ -46,10 +46,10 @@ const ls = {
 };
 // Welcher Preis aus dem Cardmarket-Preisführer als Wert gilt
 const PRICE_KINDS = [
-  ['trend', 'Trendpreis', 'Cardmarket-Preistrend, Standard'],
+  ['trend', 'Trendpreis', 'Cardmarket-Preistrend über alle Sprachen und Zustände, Standard'],
   ['avg7', 'Ø 7 Tage', 'Durchschnitt der letzten 7 Tage'],
   ['avg30', 'Ø 30 Tage', 'Durchschnitt der letzten 30 Tage, ruhiger'],
-  ['low', 'Günstigstes Angebot', 'Der niedrigste Preis („Ab“), egal welche Sprache'],
+  ['low', 'Ab-Preis', 'Der niedrigste Preis überhaupt, egal welche Sprache und welcher Zustand'],
 ];
 const kindName = (k) => PRICE_KINDS.find(([x]) => x === k)?.[1] || PRICE_KINDS[0][1];
 const prefs = {
